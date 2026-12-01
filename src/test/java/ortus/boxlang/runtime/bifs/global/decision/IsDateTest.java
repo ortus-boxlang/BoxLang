@@ -294,4 +294,15 @@ public class IsDateTest {
 		assertFalse( variables.getAsBoolean( Key.of( "result7" ) ) );
 	}
 
+	@DisplayName( "It tests the that the default output of dateFormat and timeFormat will be detected as a date" )
+	@Test
+	public void testDefaultFormatDetected() {
+		instance.executeSource(
+		    """
+		    result = IsDate( "02-Apr-2024 06:50 PM" );
+		      		""",
+		    context );
+		assertTrue( variables.getAsBoolean( result ) );
+	}
+
 }
