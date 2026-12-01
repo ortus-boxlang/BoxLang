@@ -65,8 +65,8 @@ public class LoggingServiceTest {
 	@DisplayName( "Logging events include the SLF4J diagnostic context" )
 	@Test
 	public void testLoggingEventIncludesMdc() {
-		var logger = loggingService.getLoggerContext().getLogger( "test.mdc" );
-		var appender = new ListAppender<ILoggingEvent>();
+		var	logger		= loggingService.getLoggerContext().getLogger( "test.mdc" );
+		var	appender	= new ListAppender<ILoggingEvent>();
 		appender.setContext( loggingService.getLoggerContext() );
 		appender.start();
 		logger.addAppender( appender );
