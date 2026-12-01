@@ -27,6 +27,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.apache.commons.io.FilenameUtils;
 import org.slf4j.ILoggerFactory;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -34,7 +35,6 @@ import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.encoder.JsonEncoder;
 import ch.qos.logback.classic.encoder.PatternLayoutEncoder;
 import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.classic.util.LogbackMDCAdapterSimple;
 import ch.qos.logback.core.Appender;
 import ch.qos.logback.core.ConsoleAppender;
 import ch.qos.logback.core.encoder.EncoderBase;
@@ -339,7 +339,9 @@ public class LoggingService {
 		}
 
 		this.loggerContext.reset();
-		this.loggerContext.setMDCAdapter( new LogbackMDCAdapterSimple() );
+		if ( this.loggerContext.getMDCAdapter() == null ) {
+			this.loggerContext.setMDCAdapter( MDC.getMDCAdapter() );
+		}
 
 		// Name it
 		this.loggerContext.setName( CONTEXT_NAME );
