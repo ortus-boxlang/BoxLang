@@ -623,6 +623,68 @@ public class OutputTest {
 	}
 
 	@Test
+	@DisplayName( "It can handle two sibling nested loops inside a grouped query loop" )
+	public void testTwoSiblingNestedOutputLoopsInGroup() {
+		instance.executeSource(
+		    """
+		    recordSet = queryNew( 'cat,name', 'varchar,varchar', [
+		      { cat: 'A', name: 'Alice' },
+		      { cat: 'A', name: 'John' },
+		      { cat: 'A', name: 'Frank' },
+		      { cat: 'A', name: 'Joe' },
+		      { cat: 'B', name: 'Bob' },
+		      { cat: 'B', name: 'Charlie' }
+		    ]);
+		    result = '';
+		    bx:output query=recordSet group='cat' output='false' {
+		    	count = 0;
+		    	bx:output output='false' {
+		    		count = count + 1;
+		    	}
+		    	result &= '[' & cat & '(' & count & '):';
+		    	bx:output output='false' {
+		    		result &= name & ',';
+		    	}
+		    	result &= ']';
+		    }
+		    """, context, BoxSourceType.BOXSCRIPT );
+
+		assertThat( variables.getAsString( result ) )
+		    .isEqualTo( "[A(4):Alice,John,Frank,Joe,][B(2):Bob,Charlie,]" );
+	}
+
+	@Test
+	@DisplayName( "It can handle two sibling nested loops inside a grouped loop" )
+	public void testTwoSiblingNestedLoopInGroup() {
+		instance.executeSource(
+		    """
+		    recordSet = queryNew( 'cat,name', 'varchar,varchar', [
+		      { cat: 'A', name: 'Alice' },
+		      { cat: 'A', name: 'John' },
+		      { cat: 'A', name: 'Frank' },
+		      { cat: 'A', name: 'Joe' },
+		      { cat: 'B', name: 'Bob' },
+		      { cat: 'B', name: 'Charlie' }
+		    ]);
+		    result = '';
+		    bx:loop query=recordSet group='cat' {
+		    	count = 0;
+		    	bx:loop {
+		    		count = count + 1;
+		    	}
+		    	result &= '[' & cat & '(' & count & '):';
+		    	bx:loop {
+		    		result &= name & ',';
+		    	}
+		    	result &= ']';
+		    }
+		    """, context, BoxSourceType.BOXSCRIPT );
+
+		assertThat( variables.getAsString( result ) )
+		    .isEqualTo( "[A(4):Alice,John,Frank,Joe,][B(2):Bob,Charlie,]" );
+	}
+
+	@Test
 	public void testAssignUnscopedQueryColumnName() {
 		instance.executeSource(
 		    """

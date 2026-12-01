@@ -488,7 +488,7 @@ public class Loop extends Component {
 				    groupData.getQuery(),
 				    group,
 				    groupCaseSensitive,
-				    groupData.getCurrentRow() + 1,
+				    groupData.getGroupStartRow() + 1,
 				    // Inherit the same end row as our parent loop
 				    parentComponent.getAsInteger( Key.endRow ),
 				    null,
