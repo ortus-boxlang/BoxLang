@@ -18,7 +18,6 @@
 package ortus.boxlang.runtime.types;
 
 import java.io.BufferedReader;
-import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.MalformedURLException;
@@ -116,11 +115,7 @@ public class BoxFile implements IType, IReferenceable, IBoxBinaryRepresentable {
 	 */
 	protected BufferedReader				reader			= null;
 	/**
-	 * The the writer object when mode is write
-	 */
-	protected BufferedWriter				writer			= null;
-	/**
-	 * The the writer object when mode is write and seekable is set to true
+	 * The byte channel used for binary reads and for all writes, seekable or not
 	 */
 	protected SeekableByteChannel			byteChannel		= null;
 	/**
@@ -364,15 +359,23 @@ public class BoxFile implements IType, IReferenceable, IBoxBinaryRepresentable {
 					break;
 				case WRITE :
 					if ( this.seekable ) {
+						// Seekable write positions at the start of an existing file and writes in place; a new file is created
 						this.byteChannel = Files.newByteChannel( this.path,
-						    Files.exists( this.path ) ? StandardOpenOption.WRITE : StandardOpenOption.CREATE_NEW );
+						    Files.exists( this.path ) ? new StandardOpenOption[] { StandardOpenOption.WRITE }
+						        : new StandardOpenOption[] { StandardOpenOption.WRITE, StandardOpenOption.CREATE_NEW } );
 					} else {
-						this.writer = Files.newBufferedWriter( this.path,
-						    Files.exists( this.path ) ? StandardOpenOption.APPEND : StandardOpenOption.CREATE_NEW );
+						// Write mode replaces the file contents (matching CFML). A byte channel is used so binary data is
+						// written as-is instead of being decoded and re-encoded through a character stream.
+						this.byteChannel = Files.newByteChannel( this.path, new StandardOpenOption[] {
+						    StandardOpenOption.WRITE, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING
+						} );
 					}
 					break;
 				case APPEND :
-					this.writer = Files.newBufferedWriter( this.path, Files.exists( this.path ) ? StandardOpenOption.APPEND : StandardOpenOption.CREATE_NEW );
+					// Append keeps the existing content; the byte channel also keeps binary data byte-exact
+					this.byteChannel = Files.newByteChannel( this.path, new StandardOpenOption[] {
+					    StandardOpenOption.WRITE, StandardOpenOption.CREATE, StandardOpenOption.APPEND
+					} );
 					break;
 				case NONE :
 					break;
@@ -542,24 +545,14 @@ public class BoxFile implements IType, IReferenceable, IBoxBinaryRepresentable {
 	 * @return This file object
 	 */
 	public BoxFile writeLine( String content ) {
+		if ( this.byteChannel == null ) {
+			throw new BoxRuntimeException( "This file object is not writeable.  Operation disallowed." );
+		}
 		try {
-			Boolean isNewFile = LongCaster.cast( Files.size( this.path ) ).equals( 0l );
-			if ( this.byteChannel != null ) {
-				if ( isNewFile ) {
-					this.byteChannel.write( ByteBuffer.wrap( content.getBytes() ) );
-				} else {
-					this.byteChannel.write( ByteBuffer.wrap( ( lineSeparator + content ).getBytes() ) );
-				}
-			} else if ( this.writer != null ) {
-				if ( !isNewFile ) {
-					this.writer.newLine();
-				}
-				this.writer.append( content );
-				// flush the writer so the file size changes
-				this.writer.flush();
-			} else {
-				throw new BoxRuntimeException( "This file object is not writeable.  Operation disallowed." );
-			}
+			boolean		isNewFile	= Files.size( this.path ) == 0;
+			Charset		charset		= Charset.forName( this.charset );
+			ByteBuffer	buffer		= ByteBuffer.wrap( ( isNewFile ? content : lineSeparator + content ).getBytes( charset ) );
+			this.byteChannel.write( buffer );
 		} catch ( IOException e ) {
 			throw new BoxIOException( e );
 		}
@@ -574,15 +567,11 @@ public class BoxFile implements IType, IReferenceable, IBoxBinaryRepresentable {
 	 * @return
 	 */
 	public BoxFile append( String content ) {
+		if ( this.byteChannel == null ) {
+			throw new BoxRuntimeException( "This file object is not writeable.  Operation disallowed." );
+		}
 		try {
-			if ( this.byteChannel != null ) {
-				this.byteChannel.write( ByteBuffer.wrap( content.getBytes() ) );
-
-			} else {
-				this.writer.append( content );
-				// flush the writer so the file size changes
-				this.writer.flush();
-			}
+			this.byteChannel.write( ByteBuffer.wrap( content.getBytes( Charset.forName( this.charset ) ) ) );
 		} catch ( IOException e ) {
 			throw new BoxIOException( e );
 		}
@@ -592,6 +581,8 @@ public class BoxFile implements IType, IReferenceable, IBoxBinaryRepresentable {
 	/**
 	 * Writes data to the file's open stream. Supports both String and byte[] data.
 	 * The file must be opened in a write or append mode.
+	 * <p>
+	 * Binary data is always written byte-for-byte. String data is encoded using the file's charset.
 	 *
 	 * @param data The data to write — either a String or byte[]
 	 *
@@ -601,25 +592,15 @@ public class BoxFile implements IType, IReferenceable, IBoxBinaryRepresentable {
 		if ( !this.mode.isWriteMode() ) {
 			throw new BoxRuntimeException( "Cannot write to file [" + this.filepath + "] — it is not opened in a write or append mode." );
 		}
+		if ( this.byteChannel == null ) {
+			throw new BoxRuntimeException( "This file object is not writeable. Operation disallowed." );
+		}
 		try {
 			if ( data instanceof byte[] bytes ) {
-				if ( this.byteChannel != null ) {
-					this.byteChannel.write( ByteBuffer.wrap( bytes ) );
-				} else {
-					// No byte channel, need to write through the writer
-					this.writer.write( new String( bytes, Charset.forName( this.charset ) ) );
-					this.writer.flush();
-				}
+				this.byteChannel.write( ByteBuffer.wrap( bytes ) );
 			} else {
 				String str = data instanceof String s ? s : StringCaster.cast( data );
-				if ( this.byteChannel != null ) {
-					this.byteChannel.write( ByteBuffer.wrap( str.getBytes( Charset.forName( this.charset ) ) ) );
-				} else if ( this.writer != null ) {
-					this.writer.write( str );
-					this.writer.flush();
-				} else {
-					throw new BoxRuntimeException( "This file object is not writeable. Operation disallowed." );
-				}
+				this.byteChannel.write( ByteBuffer.wrap( str.getBytes( Charset.forName( this.charset ) ) ) );
 			}
 		} catch ( IOException e ) {
 			throw new BoxIOException( e );
@@ -673,10 +654,6 @@ public class BoxFile implements IType, IReferenceable, IBoxBinaryRepresentable {
 			if ( this.reader != null ) {
 				reader.close();
 				this.reader = null;
-			}
-			if ( this.writer != null ) {
-				writer.close();
-				this.writer = null;
 			}
 			if ( this.byteChannel != null ) {
 				this.byteChannel.close();
