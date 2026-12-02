@@ -445,8 +445,17 @@ public class BoxFile implements IType, IReferenceable, IBoxBinaryRepresentable {
 		}
 	}
 
-	/*
-	 * Reads a specified number of bytes from a file
+	/**
+	 * Reads up to the specified number of characters or bytes from the file's open read stream, starting at
+	 * the current position.
+	 * <p>
+	 * In text mode (READ) this returns up to {@code len} characters as a String, or an empty String at EOF.
+	 * In binary mode (READBINARY) this returns up to {@code len} bytes as a byte[], or an empty byte[] at EOF.
+	 * Fewer than {@code len} characters/bytes are returned when the end of the file is reached first.
+	 *
+	 * @param len The maximum number of characters (text) or bytes (binary) to read
+	 *
+	 * @return The characters read as a String, or the bytes read as a byte[]
 	 */
 	public Object read( Integer len ) {
 		try {
@@ -460,8 +469,11 @@ public class BoxFile implements IType, IReferenceable, IBoxBinaryRepresentable {
 				return buffer.toString();
 			} else if ( this.byteChannel != null ) {
 				ByteBuffer buffer = ByteBuffer.allocate( len );
-				this.byteChannel.read( ByteBuffer.allocate( len ) );
-				return ( byte[] ) buffer.array();
+				this.byteChannel.read( buffer );
+				buffer.flip();
+				byte[] bytes = new byte[ buffer.remaining() ];
+				buffer.get( bytes );
+				return bytes;
 			} else {
 				throw new BoxRuntimeException( "This file object was not opened in read mode" );
 			}
