@@ -27,7 +27,7 @@ plugins {
     // Download task
     id "de.undercouch.download" version "5.7.0"
 	// CycloneDX SBOM
-	id "org.cyclonedx.bom" version "3.5.1"
+	id "org.cyclonedx.bom" version "3.6.1"
 }
 
 /**
