@@ -37,6 +37,7 @@ import ortus.boxlang.runtime.BoxRuntime;
 import ortus.boxlang.runtime.config.segments.CacheConfig;
 import ortus.boxlang.runtime.config.segments.ModuleConfig;
 import ortus.boxlang.runtime.scopes.Key;
+import ortus.boxlang.runtime.types.Array;
 import ortus.boxlang.runtime.types.IStruct;
 import ortus.boxlang.runtime.types.Struct;
 import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
@@ -168,6 +169,71 @@ class ConfigLoaderTest {
 	void testItCanLoadACustomConfig() {
 		Configuration config = ConfigLoader.getInstance().loadFromFile( "src/test/resources/test-boxlang.json" );
 		assertConfigTest( config );
+	}
+
+	@DisplayName( "Configuration placeholders support missing values and empty defaults" )
+	@Test
+	void testMissingConfigurationPlaceholder() throws Exception {
+		String name = "BOXLANG_TEST_MISSING_PLACEHOLDER_2832";
+		assertThat( System.getenv( name ) ).isNull();
+		assertThat( System.getProperty( name ) ).isNull();
+		Path configFile = Files.createTempFile( "boxlang-missing-placeholder", ".json" );
+		try {
+			Files.writeString( configFile,
+			    """
+			    {
+			      "classGenerationDirectory": "before${BOXLANG_TEST_MISSING_PLACEHOLDER_2832}middle${BOXLANG_TEST_MISSING_PLACEHOLDER_2832:}after-${java.io.tmpdir:}-${BOXLANG_TEST_MISSING_PLACEHOLDER_2832:fallback}"
+			    }
+			    """,
+			    StandardCharsets.UTF_8 );
+
+			Configuration config = ConfigLoader.getInstance().loadFromFile( configFile );
+			assertThat( config.classGenerationDirectory ).isEqualTo( "beforemiddleafter-" + System.getProperty( "java.io.tmpdir" ) + "-fallback" );
+		} finally {
+			Files.deleteIfExists( configFile );
+		}
+	}
+
+	@DisplayName( "Module settings placeholders support an empty default, including when the variable is set" )
+	@Test
+	void testModuleSettingEmptyDefaultPlaceholder() throws Exception {
+		String name = "BOXLANG_TEST_MISSING_SETTING_2832";
+		assertThat( System.getenv( name ) ).isNull();
+		assertThat( System.getProperty( name ) ).isNull();
+		// env.PATH is always present, so it exercises the "variable is set" half of the ticket.
+		String	path		= System.getenv( "PATH" );
+
+		Path	configFile	= Files.createTempFile( "boxlang-module-setting-placeholder", ".json" );
+		try {
+			Files.writeString( configFile,
+			    """
+			    {
+			      "modules": {
+			        "test": {
+			          "settings": {
+			            "setWithEmptyDefault": "${env.PATH:}",
+			            "unsetWithEmptyDefault": "${%s:}",
+			            "unsetWithDefault": "${%s:fallback}",
+			            "nested": { "values": [ "${%s}", "${env.PATH:}" ] }
+			          }
+			        }
+			      }
+			    }
+			    """.formatted( name, name, name ),
+			    StandardCharsets.UTF_8 );
+
+			Configuration	config	= ConfigLoader.getInstance().loadFromFile( configFile );
+			ModuleConfig	module	= ( ModuleConfig ) config.modules.get( Key.of( "test" ) );
+
+			assertThat( module ).isNotNull();
+			assertThat( module.settings.getAsString( Key.of( "setWithEmptyDefault" ) ) ).isEqualTo( path );
+			assertThat( module.settings.getAsString( Key.of( "unsetWithEmptyDefault" ) ) ).isEqualTo( "" );
+			assertThat( module.settings.getAsString( Key.of( "unsetWithDefault" ) ) ).isEqualTo( "fallback" );
+			IStruct nested = module.settings.getAsStruct( Key.of( "nested" ) );
+			assertThat( ( Array ) nested.get( Key.of( "values" ) ) ).containsExactly( "", path ).inOrder();
+		} finally {
+			Files.deleteIfExists( configFile );
+		}
 	}
 
 	@DisplayName( "It can load a custom config file using a URL" )

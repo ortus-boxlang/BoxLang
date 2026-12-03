@@ -74,6 +74,51 @@ public class StringBindTest {
 		assertThat( variables.get( result ) ).isEqualTo( "Hello World, Good Morning" );
 	}
 
+	@DisplayName( "String binding leaves missing placeholders unchanged" )
+	@Test
+	public void testMissingPlaceholderIsUnchanged() {
+		instance.executeSource(
+		    """
+		    result = stringBind("Hello ${name}", {});
+		    """, context );
+
+		assertThat( variables.get( result ) ).isEqualTo( "Hello ${name}" );
+	}
+
+	@DisplayName( "String binding only replaces found patterns, including an empty default syntax" )
+	@Test
+	public void testStringBindingOnlyReplacesFoundPatterns() {
+		instance.executeSource(
+		    """
+		    result = stringBind("x${missing}y${present}z${empty:}w", { present: "P" });
+		    """, context );
+
+		assertThat( variables.get( result ) ).isEqualTo( "x${missing}yPz${empty:}w" );
+	}
+
+	@DisplayName( "String binding still honours an explicit default while leaving missing keys literal" )
+	@Test
+	public void testStringBindingHonoursExplicitDefault() {
+		instance.executeSource(
+		    """
+		    result = stringBind("a${missing}b${missing:fallback}c", {});
+		    """, context );
+
+		assertThat( variables.get( result ) ).isEqualTo( "a${missing}bfallbackc" );
+	}
+
+	@DisplayName( "String binding leaves a missing placeholder unchanged via the member function" )
+	@Test
+	public void testMemberFunctionLeavesMissingPlaceholderUnchanged() {
+		instance.executeSource(
+		    """
+		    value = "Hello ${name}";
+		    result = value.bind({});
+		    """, context );
+
+		assertThat( variables.get( result ) ).isEqualTo( "Hello ${name}" );
+	}
+
 	@DisplayName( "It can do a string binding using the member function" )
 	@Test
 	public void testItCanDoStringBindingUsingMemberFunction() {

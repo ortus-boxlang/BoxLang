@@ -60,6 +60,6 @@ public class StringBind extends BIF {
 	 */
 	public Object _invoke( IBoxContext context, ArgumentsScope arguments ) {
 		String input = arguments.getAsString( Key.string );
-		return PlaceholderHelper.resolve( input, arguments.getAsStruct( Key.placeholders ) );
+		return PlaceholderHelper.resolvePreservingUnresolved( input, arguments.getAsStruct( Key.placeholders ) );
 	}
 }
