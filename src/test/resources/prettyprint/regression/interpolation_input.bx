@@ -1,0 +1,9 @@
+class {
+
+	function run( id ){
+		announce( "#variables.settings.resources.eventPrefix#pre#variables.entity#List", { count : 1 } );
+		var root = "#expandPath( '/root' )#";
+		throw( message = "No entity found for ID #isSimpleValue( arguments.id ) ? arguments.id : serializeJSON( arguments.id )# in the current entity" );
+	}
+
+}

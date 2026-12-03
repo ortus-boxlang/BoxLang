@@ -3029,7 +3029,9 @@ class CodeProfilerTest {
 		assertThat( texts ).contains( ", testResults =" );
 		assertThat( texts ).contains( ", suiteStats =" );
 		assertThat( texts ).contains( ", runner =" );
-		assertThat( texts ).contains( ");" );
+		// The tail is the closing `)`; the statement's `;` is not part of the call. (It used to show as `);` only because
+		// the method name's position wrongly ended on the call's last line.)
+		assertThat( texts ).contains( ")" );
 
 		// Each VALUE is its own separate span (an ARG span, NOT a shell segment).
 		assertThat( texts ).contains( "thisSpec" );

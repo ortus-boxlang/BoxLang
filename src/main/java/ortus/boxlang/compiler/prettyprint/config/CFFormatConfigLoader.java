@@ -276,6 +276,10 @@ public final class CFFormatConfigLoader {
 
 		applyIfPresent( cfConfig, "property.multiline.element_count", value -> multiline.setElementCount( toInt( value ) ) );
 		applyIfPresent( cfConfig, "property.multiline.min_length", value -> multiline.setMinLength( toInt( value ) ) );
+
+		MultilineConfig metadata = config.getClassConfig().getMetadata();
+		applyIfPresent( cfConfig, "metadata.multiline.element_count", value -> metadata.setElementCount( toInt( value ) ) );
+		applyIfPresent( cfConfig, "metadata.multiline.min_length", value -> metadata.setMinLength( toInt( value ) ) );
 	}
 
 	/**

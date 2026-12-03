@@ -32,7 +32,7 @@ public class ClassConfig {
 	 * {@code "preserve"} keeps the original source order.
 	 */
 	@JsonProperty( "member_order" )
-	private String	memberOrder		= "preserve";
+	private String			memberOrder		= "preserve";
 
 	/**
 	 * Number of blank lines printed between class members (methods, properties, etc.).
@@ -55,28 +55,36 @@ public class ClassConfig {
 	 * </pre>
 	 */
 	@JsonProperty( "member_spacing" )
-	private int		memberSpacing	= 1;
+	private int				memberSpacing	= 1;
 
 	/**
 	 * Number of blank lines printed after the opening class or interface declaration
 	 * and before the first body member.
 	 */
 	@JsonProperty( "body_spacing" )
-	private int		bodySpacing		= 0;
+	private int				bodySpacing		= 0;
+
+	/**
+	 * When a class or component header's attributes ({@code component persistent="true" table="users" ...}) print one
+	 * per line. Only used with cfformat compatibility, as cfformat's {@code metadata.multiline} settings: one per line
+	 * when there are at least {@code element_count} attributes and they do not fit in {@code min_length} columns.
+	 */
+	@JsonProperty( "metadata" )
+	private MultilineConfig	metadata		= new MultilineConfig();
 
 	/**
 	 * Strategy for ordering property declarations within a class.
 	 * Options: {@code "preserve"} (default), {@code "alphabetical"}, {@code "length"}, {@code "type"}.
 	 */
 	@JsonProperty( "property_order" )
-	private String	propertyOrder	= "preserve";
+	private String			propertyOrder	= "preserve";
 
 	/**
 	 * Strategy for ordering method declarations within a class.
 	 * Options: {@code "preserve"} (default), {@code "alphabetical"}.
 	 */
 	@JsonProperty( "method_order" )
-	private String	methodOrder		= "preserve";
+	private String			methodOrder		= "preserve";
 
 	/**
 	 * Group methods by access modifier or type when sorting.
@@ -84,7 +92,7 @@ public class ClassConfig {
 	 * then sorted within each group.
 	 */
 	@JsonProperty( "method_grouping" )
-	private boolean	methodGrouping	= false;
+	private boolean			methodGrouping	= false;
 
 	/**
 	 * Number of blank lines printed between property declarations within a class.
@@ -102,7 +110,7 @@ public class ClassConfig {
 	 * </pre>
 	 */
 	@JsonProperty( "property_spacing" )
-	private int		propertySpacing	= 1;
+	private int				propertySpacing	= 1;
 
 	/** Default constructor. */
 	public ClassConfig() {
@@ -256,6 +264,27 @@ public class ClassConfig {
 	}
 
 	/**
+	 * Get the multiline rule for class and component header attributes.
+	 *
+	 * @return the metadata multiline configuration
+	 */
+	public MultilineConfig getMetadata() {
+		return metadata;
+	}
+
+	/**
+	 * Set the multiline rule for class and component header attributes.
+	 *
+	 * @param metadata the metadata multiline configuration
+	 *
+	 * @return this configuration for chaining
+	 */
+	public ClassConfig setMetadata( MultilineConfig metadata ) {
+		this.metadata = metadata;
+		return this;
+	}
+
+	/**
 	 * Convert this configuration to a map for JSON serialization.
 	 *
 	 * @return a map representation of this configuration
@@ -269,6 +298,7 @@ public class ClassConfig {
 		map.put( "method_order", methodOrder );
 		map.put( "method_grouping", methodGrouping );
 		map.put( "property_spacing", propertySpacing );
+		map.put( "metadata", metadata.toMap() );
 		return map;
 	}
 
@@ -286,6 +316,7 @@ public class ClassConfig {
 		clone.methodOrder		= this.methodOrder;
 		clone.methodGrouping	= this.methodGrouping;
 		clone.propertySpacing	= this.propertySpacing;
+		clone.metadata			= this.metadata.clone();
 		return clone;
 	}
 }

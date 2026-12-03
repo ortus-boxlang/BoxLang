@@ -122,7 +122,8 @@ public class ComponentPrinter {
 			visitor.print( " " );
 			node.getAttributes().get( 0 ).getValue().accept( visitor );
 		} else {
-			visitor.helperPrinter.printKeyValueAnnotations( node.getAttributes(), hasBody );
+			// Script component attribute values are expressions: `transaction datasource=dsn` reads the variable dsn.
+			visitor.helperPrinter.printKeyValueAnnotations( node.getAttributes(), hasBody, false, false, true );
 		}
 
 		if ( hasBody ) {
@@ -140,7 +141,7 @@ public class ComponentPrinter {
 		// but BoxLang script requires it for everything that is not a keyword.
 		String	sourceText	= node.getSourceText();
 		boolean	hadPrefix	= sourceText != null && sourceText.toLowerCase().startsWith( visitor.componentPrefix.toLowerCase() );
-		boolean	needsPrefix	= !BARE_SCRIPT_COMPONENTS.contains( node.getName().toLowerCase() );
+		boolean	needsPrefix	= !visitor.isCF() && !BARE_SCRIPT_COMPONENTS.contains( node.getName().toLowerCase() );
 		if ( hadPrefix || needsPrefix ) {
 			visitor.print( visitor.componentPrefix );
 		}

@@ -17,7 +17,15 @@
  */
 package ortus.boxlang.compiler.prettyprint;
 
+import java.util.ArrayList;
+import ortus.boxlang.compiler.ast.expression.BoxAssignment;
+import ortus.boxlang.compiler.ast.expression.BoxAssignmentOperator;
+import ortus.boxlang.compiler.ast.statement.BoxExpressionStatement;
 import java.util.List;
+import ortus.boxlang.compiler.ast.statement.BoxStatementBlock;
+import ortus.boxlang.compiler.ast.statement.BoxIfElse;
+import ortus.boxlang.compiler.ast.expression.BoxLambda;
+import ortus.boxlang.compiler.ast.expression.BoxClosure;
 
 import ortus.boxlang.compiler.ast.BoxClass;
 import ortus.boxlang.compiler.ast.BoxExpression;
@@ -26,7 +34,13 @@ import ortus.boxlang.compiler.ast.BoxNode;
 import ortus.boxlang.compiler.ast.BoxStatement;
 import ortus.boxlang.compiler.ast.comment.BoxComment;
 import ortus.boxlang.compiler.ast.comment.BoxSingleLineComment;
+import ortus.boxlang.compiler.ast.expression.BoxBooleanLiteral;
+import ortus.boxlang.compiler.ast.expression.BoxDecimalLiteral;
+import ortus.boxlang.compiler.ast.expression.BoxDotAccess;
+import ortus.boxlang.compiler.ast.expression.BoxIntegerLiteral;
+import ortus.boxlang.compiler.ast.expression.BoxScope;
 import ortus.boxlang.compiler.ast.expression.BoxFQN;
+import ortus.boxlang.compiler.ast.expression.BoxIdentifier;
 import ortus.boxlang.compiler.ast.expression.BoxStringLiteral;
 import ortus.boxlang.compiler.ast.statement.BoxAnnotation;
 import ortus.boxlang.compiler.ast.statement.BoxBufferOutput;
@@ -72,8 +86,12 @@ public class HelperPrinter {
 		BoxStatement	previousStatement	= null;
 		boolean			ignoreMode			= false;
 
+		if ( visitor.config.getCFFormatCompatibility() && visitor.config.getAlignConsecutiveAssignments() && !visitor.isTemplate() ) {
+			alignConsecutiveAssignments( statements );
+		}
+
 		// Get member spacing for class members (default is 1 blank line between functions)
-		int				memberSpacing		= visitor.config.getClassConfig().getMemberSpacing();
+		int memberSpacing = visitor.config.getClassConfig().getMemberSpacing();
 
 		for ( var statement : statements ) {
 
@@ -140,6 +158,178 @@ public class HelperPrinter {
 
 			previousStatement = statement;
 		}
+	}
+
+	/**
+	 * cfformat's {@code alignment.consecutive.assignments}: in a run of assignment statements on consecutive lines (no
+	 * blank line or comment between them), pad each target so the {@code =} signs line up. The padding is handed to the
+	 * assignment printer through {@link Visitor#assignmentAlignment}.
+	 *
+	 * @param statements the statements of one block
+	 */
+	private void alignConsecutiveAssignments( List<BoxStatement> statements ) {
+		List<BoxAssignment>	run			= new ArrayList<>();
+		List<Integer>		widths		= new ArrayList<>();
+		BoxStatement		previous	= null;
+		for ( BoxStatement statement : statements ) {
+			BoxAssignment	assignment	= alignableAssignment( statement );
+			int				width		= assignment == null ? -1 : targetWidth( assignment );
+			// A comment line between two assignments does not end the run; a blank line, or a previous assignment that
+			// prints on several lines, does
+			boolean			continues	= width >= 0 && previous != null && !run.isEmpty()
+			    && !statement.hasLinesBetweenWithComments( previous )
+			    && printsOnOneLine( previous );
+			if ( !continues ) {
+				applyAlignment( run, widths );
+			}
+			if ( width >= 0 ) {
+				run.add( assignment );
+				widths.add( width );
+			}
+			previous = statement;
+		}
+		applyAlignment( run, widths );
+	}
+
+	/**
+	 * Whether a statement will print on one line. Decided from its printed form rather than its source, so a statement
+	 * the formatter splits ends an alignment run on the first pass as it will on the next one.
+	 */
+	private boolean printsOnOneLine( BoxStatement statement ) {
+		// Closure and function bodies take several lines (and must not be printed twice)
+		if ( !statement.getDescendantsOfType( BoxClosure.class ).isEmpty() || !statement.getDescendantsOfType( BoxLambda.class ).isEmpty()
+		    || !statement.getDescendantsOfType( BoxIfElse.class ).isEmpty() ) {
+			return false;
+		}
+		// Measure the expression only: a comment before the statement is on its own line and does not count
+		BoxNode	measured		= statement instanceof BoxExpressionStatement expressionStatement ? expressionStatement.getExpression() : statement;
+		Doc		statementDoc	= visitor.pushDoc( DocType.ARRAY );
+		try {
+			measured.accept( visitor );
+		} finally {
+			visitor.popDoc();
+		}
+		statementDoc.propagateWillBreak();
+		if ( statementDoc.willBreak() ) {
+			return false;
+		}
+		int width = blockDepth( statement ) * visitor.config.getIndentSize();
+		for ( Object element : statementDoc.flatten().getContents() ) {
+			if ( ! ( element instanceof String text ) || text.contains( "\n" ) ) {
+				return false;
+			}
+			width += text.length();
+		}
+		return width <= visitor.config.getMaxLineLength();
+	}
+
+	/**
+	 * How many blocks a statement is nested in, to estimate its indentation
+	 */
+	/**
+	 * The width of an expression printed on one line, estimated from its source with whitespace collapsed. A chained
+	 * access or call only records its own part (`.name`, `.run()`), so its receiver is added.
+	 *
+	 * @param expression the expression
+	 *
+	 * @return the estimated width
+	 */
+	int inlineWidth( BoxExpression expression ) {
+		if ( expression == null ) {
+			return 0;
+		}
+		String	source	= expression.getSourceText();
+		int		own		= source == null ? 0 : source.replaceAll( "\\s+", " " ).trim().length();
+		if ( expression instanceof ortus.boxlang.compiler.ast.expression.BoxDotAccess dot && source != null && source.startsWith( "." ) ) {
+			return inlineWidth( dot.getContext() ) + own;
+		}
+		if ( expression instanceof ortus.boxlang.compiler.ast.expression.BoxMethodInvocation method && source != null && source.startsWith( "." ) ) {
+			return inlineWidth( method.getObj() ) + own;
+		}
+		return own;
+	}
+
+	/**
+	 * The width of an array or struct literal printed inline: its elements as written, `, ` between them, the separator
+	 * between struct keys and values, the brackets and their padding.
+	 *
+	 * @param values    the elements (for a struct, keys and values alternating)
+	 * @param isStruct  true for a struct
+	 * @param padded    whether the brackets are padded with spaces
+	 * @param separator the struct key/value separator
+	 *
+	 * @return the estimated width
+	 */
+	int literalWidth( List<BoxExpression> values, boolean isStruct, boolean padded, String separator ) {
+		int width = 2 + ( padded && !values.isEmpty() ? 2 : 0 );
+		for ( int i = 0; i < values.size(); i++ ) {
+			width += inlineWidth( values.get( i ) );
+			if ( isStruct && i % 2 == 0 ) {
+				width += separator.length();
+			} else if ( i < values.size() - 1 ) {
+				width += 2;
+			}
+		}
+		return width;
+	}
+
+	int blockDepth( BoxNode node ) {
+		int depth = 0;
+		for ( BoxNode parent = node.getParent(); parent != null; parent = parent.getParent() ) {
+			if ( parent instanceof BoxStatementBlock || parent instanceof BoxFunctionDeclaration || parent instanceof BoxClass
+			    || parent instanceof BoxInterface ) {
+				depth++;
+			}
+		}
+		return depth;
+	}
+
+	private void applyAlignment( List<BoxAssignment> run, List<Integer> widths ) {
+		if ( run.size() > 1 ) {
+			int max = widths.stream().mapToInt( Integer::intValue ).max().orElse( 0 );
+			for ( int i = 0; i < run.size(); i++ ) {
+				visitor.assignmentAlignment.put( run.get( i ), max - widths.get( i ) );
+			}
+		}
+		run.clear();
+		widths.clear();
+	}
+
+	/**
+	 * The plain {@code target = value} assignment a statement is, or null
+	 */
+	private BoxAssignment alignableAssignment( BoxStatement statement ) {
+		if ( statement instanceof BoxExpressionStatement expressionStatement
+		    && expressionStatement.getExpression() instanceof BoxAssignment assignment
+		    && assignment.getOp() == BoxAssignmentOperator.Equal
+		    && assignment.getRight() != null ) {
+			return assignment;
+		}
+		return null;
+	}
+
+	/**
+	 * The printed width of an assignment's target, with its {@code var}/{@code final}/{@code static} modifiers, or -1
+	 * when the target does not print on one line.
+	 */
+	private int targetWidth( BoxAssignment assignment ) {
+		int width = 0;
+		for ( var modifier : assignment.getModifiers() ) {
+			width += modifier.toString().length() + 1;
+		}
+		Doc targetDoc = visitor.pushDoc( DocType.ARRAY );
+		try {
+			assignment.getLeft().accept( visitor );
+		} finally {
+			visitor.popDoc();
+		}
+		for ( Object element : targetDoc.flatten().getContents() ) {
+			if ( ! ( element instanceof String text ) || text.contains( "\n" ) ) {
+				return -1;
+			}
+			width += text.length();
+		}
+		return width;
 	}
 
 	/**
@@ -366,14 +556,14 @@ public class HelperPrinter {
 
 			printStatements( statements );
 
+			// Comments after the last statement are spaced from that statement: a line break, plus a blank line only when
+			// the source has one. In an empty block the line after `{` is already started. Adding a break here as well
+			// would add a blank line on every format pass.
 			var	insideCommentsDoc	= visitor.pushDoc( DocType.ARRAY );
-			var	printed				= visitor.printInsideComments( node, false );
+			var	printed				= visitor.printInsideComments( node, false, statements.isEmpty() ? node : statements.getLast() );
 			visitor.popDoc(); // pop inside comments doc
 
 			if ( printed ) {
-				if ( !statements.isEmpty() ) {
-					blockDoc.append( Line.HARD );
-				}
 				blockDoc.append( insideCommentsDoc );
 			}
 
@@ -461,6 +651,24 @@ public class HelperPrinter {
 	 * @param alignAssignments true to apply configured consecutive assignment alignment when script mode allows it
 	 */
 	public void printKeyValueAnnotations( List<BoxAnnotation> attrs, boolean padded, boolean forceLineBreaks, boolean alignAssignments ) {
+		printKeyValueAnnotations( attrs, padded, forceLineBreaks, alignAssignments, false );
+	}
+
+	/**
+	 * Prints annotation-style key/value pairs, choosing how bare identifier values are written.
+	 * <p>
+	 * In an annotation, a bare identifier value ({@code @output false}, {@code property type=string}) is a literal, so it is
+	 * printed as-is inside the quotes. In a script component ({@code transaction datasource=dsn}), every attribute value is an
+	 * expression, so a bare identifier reads a variable: it stays unquoted, since {@code "dsn"} would be a string.
+	 *
+	 * @param attrs            annotations or attributes to print
+	 * @param padded           true to leave a trailing break/space after the attributes for padded contexts such as headers
+	 * @param forceLineBreaks  true to emit hard line breaks between attributes
+	 * @param alignAssignments true to apply configured consecutive assignment alignment when script mode allows it
+	 * @param expressionValues true when the values are expressions (script component attributes), false for annotations
+	 */
+	public void printKeyValueAnnotations( List<BoxAnnotation> attrs, boolean padded, boolean forceLineBreaks, boolean alignAssignments,
+	    boolean expressionValues ) {
 		var	currentDoc		= visitor.getCurrentDoc();
 		var	attrsDoc		= visitor.pushDoc( DocType.GROUP );
 		int	maxKeyLength	= 0;
@@ -489,9 +697,15 @@ public class HelperPrinter {
 					if ( alignAssignments && visitor.config.getAlignConsecutiveAssignments() && maxKeyLength > 0 ) {
 						contentsDoc.append( " ".repeat( Math.max( 0, maxKeyLength - keyText.length() ) ) );
 					}
-					contentsDoc.append( "=\"" );
-					visitor.stringPrinter.printQuotedExpression( attr.getValue() );
-					contentsDoc.append( "\"" );
+					if ( expressionValues && isBareAttributeValue( attr.getValue() ) ) {
+						// A variable, dotted path, number or boolean stays as written: `transaction datasource=dsn`
+						contentsDoc.append( "=" );
+						attr.getValue().accept( visitor );
+					} else {
+						contentsDoc.append( "=\"" );
+						visitor.stringPrinter.printQuotedExpression( attr.getValue() );
+						contentsDoc.append( "\"" );
+					}
 				}
 			}
 			attrsDoc.append( visitor.popDoc() );
@@ -504,6 +718,26 @@ public class HelperPrinter {
 			attrsDoc.append( !attrs.isEmpty() ? Line.HARD : Line.LINE );
 		}
 		currentDoc.append( visitor.popDoc() );
+	}
+
+	/**
+	 * Whether a script component attribute value can be printed unquoted, exactly as an expression: a variable
+	 * ({@code dsn}), a dotted path of names ({@code arguments.lockName}), a number or a boolean. Quoting such a value as
+	 * {@code "dsn"} would turn the variable into a string. Any other expression is printed quoted as {@code "#expr#"}.
+	 *
+	 * @param value the attribute value
+	 *
+	 * @return true when the value can be printed without quotes
+	 */
+	private boolean isBareAttributeValue( BoxExpression value ) {
+		if ( value instanceof BoxIdentifier || value instanceof BoxScope || value instanceof BoxIntegerLiteral
+		    || value instanceof BoxDecimalLiteral || value instanceof BoxBooleanLiteral ) {
+			return true;
+		}
+		return value instanceof BoxDotAccess dot
+		    && !Boolean.TRUE.equals( dot.isSafe() )
+		    && dot.getAccess() instanceof BoxIdentifier
+		    && isBareAttributeValue( dot.getContext() );
 	}
 
 	/**

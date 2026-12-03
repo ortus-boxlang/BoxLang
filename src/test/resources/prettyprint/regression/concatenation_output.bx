@@ -1,0 +1,10 @@
+class {
+
+	function run( a, b ){
+		var x = a & "/#b#";
+		var y = "#a#/" & b;
+		var z = a & "/c" & b;
+		return x & y & z;
+	}
+
+}
