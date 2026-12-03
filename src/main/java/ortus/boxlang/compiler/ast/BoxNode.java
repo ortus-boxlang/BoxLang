@@ -191,6 +191,31 @@ public abstract class BoxNode implements BoxVisitable {
 	}
 
 	/**
+	 * The child that starts first in the source, skipping annotations, imports and comments (which do not take comments).
+	 *
+	 * @return the first child, or null if there is none with a position
+	 */
+	private BoxNode getFirstPositionedChild() {
+		BoxNode first = null;
+		for ( BoxNode child : children ) {
+			if ( child instanceof BoxAnnotation || child instanceof BoxImport || child instanceof BoxComment || child.getPosition() == null ) {
+				continue;
+			}
+			if ( first == null ) {
+				first = child;
+				continue;
+			}
+			var	childStart	= child.getPosition().getStart();
+			var	firstStart	= first.getPosition().getStart();
+			if ( childStart.getLine() < firstStart.getLine()
+			    || ( childStart.getLine() == firstStart.getLine() && childStart.getColumn() < firstStart.getColumn() ) ) {
+				first = child;
+			}
+		}
+		return first;
+	}
+
+	/**
 	 * Provided a list of comments, sorted in the order the appeared in the source code.
 	 *
 	 * @param incomingComments the list of comments to associate
@@ -230,10 +255,13 @@ public abstract class BoxNode implements BoxVisitable {
 				}
 			}
 
-			// Grab any comments starting before me
+			// Grab any comments starting before me. A node can start after its first child: a chained call such as
+			// `a( ... ).run()` is positioned at `.run()`, while its receiver `a( ... )` starts earlier. Comments before
+			// that child belong to me, but a comment inside the receiver (between its arguments) is left for the child.
+			BoxNode firstChild = getFirstPositionedChild();
 			while ( !incomingComments.isEmpty() ) {
 				BoxComment doc = incomingComments.get( 0 );
-				if ( doc.isBefore( this ) ) {
+				if ( doc.isBefore( this ) && ( firstChild == null || doc.isBefore( firstChild ) ) ) {
 					this.addComment( doc );
 					incomingComments.remove( doc );
 				} else {

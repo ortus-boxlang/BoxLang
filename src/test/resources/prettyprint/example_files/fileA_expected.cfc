@@ -18,7 +18,6 @@ component
 
 	property name="settings";
 
-
 	/**
 	 * Constructor
 	 */

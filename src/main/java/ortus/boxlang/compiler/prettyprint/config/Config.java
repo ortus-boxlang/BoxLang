@@ -1276,6 +1276,9 @@ public final class Config {
 		if ( config.containsKey( "semicolons" ) && config.get( "semicolons" ) instanceof Boolean semicolons ) {
 			this.semicolons = semicolons;
 		}
+		if ( config.containsKey( "cfFormatCompatibility" ) && config.get( "cfFormatCompatibility" ) instanceof Boolean cfFormatCompatibility ) {
+			this.cfFormatCompatibility = cfFormatCompatibility;
+		}
 		if ( config.containsKey( "sourceType" ) && config.get( "sourceType" ) instanceof String sourceType ) {
 			try {
 				this.sourceType = BoxSourceType.valueOf( sourceType.toUpperCase() );
@@ -1689,6 +1692,9 @@ public final class Config {
 		}
 		if ( config.containsKey( "property_spacing" ) && config.get( "property_spacing" ) instanceof Number propSpacing ) {
 			this.classConfig.setPropertySpacing( propSpacing.intValue() );
+		}
+		if ( config.containsKey( "metadata" ) && config.get( "metadata" ) instanceof Map metadataMap ) {
+			applyMultilineConfig( this.classConfig.getMetadata(), metadataMap );
 		}
 	}
 

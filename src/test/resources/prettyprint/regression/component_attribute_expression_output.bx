@@ -1,0 +1,12 @@
+class {
+
+	function run( datasource ){
+		transaction datasource=datasource {
+			x = 1;
+		}
+		bx:savecontent variable=target {
+			echo( "z" );
+		}
+	}
+
+}

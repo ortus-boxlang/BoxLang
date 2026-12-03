@@ -146,15 +146,34 @@ public class StructLiteralPrinter {
 		}
 
 		structDoc.append( closeBrace );
-		currentDoc.append( visitor.popDoc() );
+		currentDoc.append( keepInlineForCFFormat( visitor.popDoc(), isMultiline ) );
 
 		visitor.printPostComments( structNode );
 	}
 
-	private boolean shouldBeMultiline( BoxStructLiteral structNode ) {
-		if ( visitor.config.getCFFormatCompatibility() && structNode.getSourceText() != null
-		    && ( structNode.getSourceText().contains( "\n" ) || structNode.getSourceText().contains( "\r" ) ) ) {
-			return true;
+	/**
+	 * cfformat only splits a struct or array by its element_count and min_length rule, never because the line is long:
+	 * in compatibility mode an inline literal is printed flat (unless it holds something that takes several lines, such
+	 * as a closure).
+	 */
+	Doc keepInlineForCFFormat( Doc literalDoc, boolean multiline ) {
+		if ( multiline || !visitor.config.getCFFormatCompatibility() ) {
+			return literalDoc;
+		}
+		literalDoc.propagateWillBreak();
+		return literalDoc.willBreak() ? literalDoc : literalDoc.flatten();
+	}
+
+	boolean shouldBeMultiline( BoxStructLiteral structNode ) {
+		if ( visitor.config.getCFFormatCompatibility() ) {
+			// cfformat: "When a struct has this number of elements or more, print it onto multiple lines" and "No matter
+			// how many elements a struct has, if it is shorter than this length, keep it on one line"
+			var	multiline	= visitor.config.getStruct().getMultiline();
+			int	length		= visitor.helperPrinter.literalWidth( structNode.getValues(), true, visitor.config.getStruct().getPadding(),
+			    visitor.config.getStruct().getSeparator().getSymbol() );
+			return multiline.getElementCount() > 0
+			    && structNode.getValues().size() / 2 >= multiline.getElementCount()
+			    && length >= multiline.getMinLength();
 		}
 		if ( structNode.getSourceText() != null
 		    && visitor.config.getStruct().getMultiline().getMinLength() < structNode.getSourceText().length() ) {

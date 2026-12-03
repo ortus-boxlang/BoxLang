@@ -150,6 +150,45 @@ public class CoreLangTest {
 
 	}
 
+	@DisplayName( "else followed by a comment before its block" )
+	@Test
+	public void testElseFollowedByComment() {
+		// A comment after `else` must not turn `else` into a variable name (the `/` starts the comment, not a division)
+		instance.executeSource(
+		    """
+		    if( false ) {
+		    	result = "first"
+		    } else // a line comment
+		    {
+		    	result = "second"
+		    }
+		      """,
+		    context );
+		assertThat( variables.get( result ) ).isEqualTo( "second" );
+
+		instance.executeSource(
+		    """
+		    if( true ) {
+		    	result = "first"
+		    } else /* a block comment */ {
+		    	result = "second"
+		    }
+		      """,
+		    context );
+		assertThat( variables.get( result ) ).isEqualTo( "first" );
+
+		instance.executeSource(
+		    """
+		    if( false ) {
+		    	result = "first"
+		    } else /* a block comment */ if( true ) {
+		    	result = "third"
+		    }
+		      """,
+		    context );
+		assertThat( variables.get( result ) ).isEqualTo( "third" );
+	}
+
 	@DisplayName( "if no body" )
 	@Test
 	public void testIfNoBody() {
