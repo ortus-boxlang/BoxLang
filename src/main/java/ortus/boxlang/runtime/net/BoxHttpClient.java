@@ -1373,6 +1373,15 @@ public class BoxHttpClient {
 			return withRetryTimes( options );
 		}
 
+		/**
+		 * Set the number of retries from a numeric value. Zero turns retry off.
+		 *
+		 * @param value The number of retries, a whole number of zero or more
+		 *
+		 * @return This builder for chaining
+		 *
+		 * @throws BoxRuntimeException If the value is not a whole number of zero or more
+		 */
 		private BoxHttpRequest withRetryTimes( Object value ) {
 			double times = castRetryNumber( "times", value );
 			if ( times != Math.rint( times ) ) {
@@ -1480,6 +1489,16 @@ public class BoxHttpClient {
 			return this;
 		}
 
+		/**
+		 * Cast a retry setting to a number of zero or more, rejecting NaN and infinite values.
+		 *
+		 * @param name  The setting name, used in the error message
+		 * @param value The value to cast
+		 *
+		 * @return The number
+		 *
+		 * @throws BoxRuntimeException If the value is not a number or is negative
+		 */
 		private double castRetryNumber( String name, Object value ) {
 			CastAttempt<Number> attempt = NumberCaster.attempt( value );
 			if ( !attempt.wasSuccessful() ) {
@@ -1492,6 +1511,16 @@ public class BoxHttpClient {
 			return number;
 		}
 
+		/**
+		 * Cast a retry on value to an HTTP status code. The value is checked as a whole number from
+		 * 100 to 599 before it is narrowed, so 503.9 or an overflowing number is rejected.
+		 *
+		 * @param value The value to cast
+		 *
+		 * @return The status code
+		 *
+		 * @throws BoxRuntimeException If the value is not a whole number from 100 to 599
+		 */
 		private int castRetryStatus( Object value ) {
 			// Validate before narrowing so 503.9 or an overflowing value is rejected, not turned into another status
 			CastAttempt<Number> attempt = NumberCaster.attempt( value );
@@ -1504,6 +1533,16 @@ public class BoxHttpClient {
 			throw new BoxRuntimeException( "The retry on status code [" + value + "] must be a number from 100 to 599" );
 		}
 
+		/**
+		 * Cast a retry callback to a BoxLang function.
+		 *
+		 * @param name  The setting name, used in the error message
+		 * @param value The function, or null to clear the callback
+		 *
+		 * @return The function, or null when the value is null
+		 *
+		 * @throws BoxRuntimeException If the value is not a function
+		 */
 		private ortus.boxlang.runtime.types.Function castRetryFunction( String name, Object value ) {
 			if ( value == null ) {
 				return null;
@@ -2469,6 +2508,13 @@ public class BoxHttpClient {
 			}
 		}
 
+		/**
+		 * Wait before the next attempt. The thread's interrupt flag is kept if it is interrupted while waiting.
+		 *
+		 * @param seconds The seconds to wait, nothing happens for zero or less
+		 *
+		 * @throws BoxRuntimeException If the thread is interrupted while waiting
+		 */
 		private void sleepSeconds( double seconds ) {
 			if ( seconds <= 0 ) {
 				return;

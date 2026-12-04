@@ -72,11 +72,17 @@ public class HTTPRetryTest {
 
 	ScriptedServer		server;
 
+	/**
+	 * Start the BoxLang runtime once for the whole class.
+	 */
 	@BeforeAll
 	public static void setUp() {
 		instance = BoxRuntime.getInstance( true );
 	}
 
+	/**
+	 * Create a fresh context, result holders and scripted server for each test.
+	 */
 	@BeforeEach
 	public void setupEach() throws IOException {
 		context		= new ScriptingRequestBoxContext( instance.getRuntimeContext() );
@@ -89,6 +95,9 @@ public class HTTPRetryTest {
 		server = new ScriptedServer();
 	}
 
+	/**
+	 * Stop the scripted server, including its thread pool.
+	 */
 	@AfterEach
 	public void tearDownEach() {
 		server.stop();
@@ -101,18 +110,30 @@ public class HTTPRetryTest {
 		instance.executeSource( source.replace( "{{url}}", server.url() ), context, BoxSourceType.BOXSCRIPT );
 	}
 
+	/**
+	 * The result struct of the last request.
+	 */
 	private IStruct httpResult() {
 		return variables.getAsStruct( result );
 	}
 
+	/**
+	 * A BoxLang array held in the variables scope.
+	 */
 	private Array array( String name ) {
 		return variables.getAsArray( Key.of( name ) );
 	}
 
+	/**
+	 * The status code of the last result.
+	 */
 	private int status() {
 		return httpResult().getAsInteger( Key.statusCode );
 	}
 
+	/**
+	 * The retryCount of the last result.
+	 */
 	private int retryCount() {
 		return httpResult().getAsInteger( Key.of( "retryCount" ) );
 	}
@@ -123,6 +144,9 @@ public class HTTPRetryTest {
 	 * ------------------------------------------------------------------------------
 	 */
 
+	/**
+	 * It does not retry unless asked to
+	 */
 	@DisplayName( "It does not retry unless asked to" )
 	@Test
 	public void testNoRetryByDefault() {
@@ -137,6 +161,9 @@ public class HTTPRetryTest {
 		assertThat( retryCount() ).isEqualTo( 0 );
 	}
 
+	/**
+	 * It retries a 503 and returns the first success
+	 */
 	@DisplayName( "It retries a 503 and returns the first success" )
 	@Test
 	public void testRetriesUntilSuccess() {
@@ -152,6 +179,9 @@ public class HTTPRetryTest {
 		assertThat( retryCount() ).isEqualTo( 2 );
 	}
 
+	/**
+	 * It stops after the retry count and returns the last response
+	 */
 	@DisplayName( "It stops after the retry count and returns the last response" )
 	@Test
 	public void testRetriesExhausted() {
@@ -167,6 +197,9 @@ public class HTTPRetryTest {
 		assertThat( retryCount() ).isEqualTo( 2 );
 	}
 
+	/**
+	 * It retries on the default status codes
+	 */
 	@DisplayName( "It retries on the default status codes" )
 	@ParameterizedTest
 	@ValueSource( ints = { 408, 429, 502, 503, 504 } )
@@ -181,6 +214,9 @@ public class HTTPRetryTest {
 		assertThat( server.count() ).isEqualTo( 2 );
 	}
 
+	/**
+	 * It does not retry other status codes by default
+	 */
 	@DisplayName( "It does not retry other status codes by default" )
 	@ParameterizedTest
 	@ValueSource( ints = { 400, 401, 403, 404, 405, 500, 501, 301 } )
@@ -196,6 +232,9 @@ public class HTTPRetryTest {
 		assertThat( retryCount() ).isEqualTo( 0 );
 	}
 
+	/**
+	 * retry=0 disables retry
+	 */
 	@DisplayName( "retry=0 disables retry" )
 	@Test
 	public void testRetryZeroDisables() {
@@ -209,6 +248,9 @@ public class HTTPRetryTest {
 		assertThat( server.count() ).isEqualTo( 1 );
 	}
 
+	/**
+	 * A success is never retried
+	 */
 	@DisplayName( "A success is never retried" )
 	@Test
 	public void testSuccessNotRetried() {
@@ -223,6 +265,9 @@ public class HTTPRetryTest {
 		assertThat( retryCount() ).isEqualTo( 0 );
 	}
 
+	/**
+	 * The result of an earlier attempt does not leak into the final one
+	 */
 	@DisplayName( "The result of an earlier attempt does not leak into the final one" )
 	@Test
 	public void testResultIsFromFinalAttemptOnly() {
@@ -245,6 +290,9 @@ public class HTTPRetryTest {
 	 * ------------------------------------------------------------------------------
 	 */
 
+	/**
+	 * retryOn takes an array
+	 */
 	@DisplayName( "retryOn takes an array" )
 	@Test
 	public void testRetryOnArray() {
@@ -258,6 +306,9 @@ public class HTTPRetryTest {
 		assertThat( server.count() ).isEqualTo( 2 );
 	}
 
+	/**
+	 * retryOn takes a comma list
+	 */
 	@DisplayName( "retryOn takes a comma list" )
 	@Test
 	public void testRetryOnList() {
@@ -271,6 +322,9 @@ public class HTTPRetryTest {
 		assertThat( server.count() ).isEqualTo( 3 );
 	}
 
+	/**
+	 * retryOn takes a single number
+	 */
 	@DisplayName( "retryOn takes a single number" )
 	@Test
 	public void testRetryOnNumber() {
@@ -283,6 +337,9 @@ public class HTTPRetryTest {
 		assertThat( status() ).isEqualTo( 200 );
 	}
 
+	/**
+	 * A custom retryOn replaces the defaults
+	 */
 	@DisplayName( "A custom retryOn replaces the defaults" )
 	@Test
 	public void testRetryOnReplacesDefaults() {
@@ -296,6 +353,9 @@ public class HTTPRetryTest {
 		assertThat( server.count() ).isEqualTo( 1 );
 	}
 
+	/**
+	 * An empty retryOn retries on no status code
+	 */
 	@DisplayName( "An empty retryOn retries on no status code" )
 	@Test
 	public void testRetryOnEmpty() {
@@ -315,6 +375,9 @@ public class HTTPRetryTest {
 	 * ------------------------------------------------------------------------------
 	 */
 
+	/**
+	 * It waits retryDelay seconds between attempts
+	 */
 	@DisplayName( "It waits retryDelay seconds between attempts" )
 	@Test
 	public void testFixedDelayIsHonored() {
@@ -330,6 +393,9 @@ public class HTTPRetryTest {
 		assertThat( gaps.get( 1 ) ).isAtLeast( 280L );
 	}
 
+	/**
+	 * exponential backoff doubles the wait each retry
+	 */
 	@DisplayName( "exponential backoff doubles the wait each retry" )
 	@Test
 	public void testExponentialBackoff() {
@@ -347,6 +413,9 @@ public class HTTPRetryTest {
 		assertThat( gaps.get( 2 ) ).isAtLeast( 390L );
 	}
 
+	/**
+	 * fixed backoff keeps the same wait
+	 */
 	@DisplayName( "fixed backoff keeps the same wait" )
 	@Test
 	public void testFixedBackoffKeepsSameWait() {
@@ -360,6 +429,9 @@ public class HTTPRetryTest {
 		assertThat( array( "waits" ) ).containsExactly( 0.05, 0.05, 0.05 ).inOrder();
 	}
 
+	/**
+	 * retryMaxDelay caps the exponential wait
+	 */
 	@DisplayName( "retryMaxDelay caps the exponential wait" )
 	@Test
 	public void testMaxDelayCapsBackoff() {
@@ -373,6 +445,9 @@ public class HTTPRetryTest {
 		assertThat( array( "waits" ) ).containsExactly( 0.1, 0.2, 0.25, 0.25 ).inOrder();
 	}
 
+	/**
+	 * retryMaxDelay caps a fixed delay too
+	 */
 	@DisplayName( "retryMaxDelay caps a fixed delay too" )
 	@Test
 	public void testMaxDelayCapsFixed() {
@@ -386,6 +461,9 @@ public class HTTPRetryTest {
 		assertThat( array( "waits" ) ).containsExactly( 0.1 );
 	}
 
+	/**
+	 * Backoff names are case insensitive
+	 */
 	@DisplayName( "Backoff names are case insensitive" )
 	@Test
 	public void testBackoffCaseInsensitive() {
@@ -399,6 +477,9 @@ public class HTTPRetryTest {
 		assertThat( array( "waits" ) ).containsExactly( 0.01, 0.02 ).inOrder();
 	}
 
+	/**
+	 * Retry-After in seconds sets the wait
+	 */
 	@DisplayName( "Retry-After in seconds sets the wait" )
 	@Test
 	public void testRetryAfterSeconds() {
@@ -414,6 +495,9 @@ public class HTTPRetryTest {
 		assertThat( server.gapsMillis().get( 0 ) ).isAtLeast( 950L );
 	}
 
+	/**
+	 * Retry-After wins over retryDelay and backoff
+	 */
 	@DisplayName( "Retry-After wins over retryDelay and backoff" )
 	@Test
 	public void testRetryAfterOverridesDelay() {
@@ -429,6 +513,9 @@ public class HTTPRetryTest {
 		assertThat( server.gapsMillis().get( 0 ) ).isLessThan( 5000L );
 	}
 
+	/**
+	 * Retry-After as an HTTP date sets the wait
+	 */
 	@DisplayName( "Retry-After as an HTTP date sets the wait" )
 	@Test
 	public void testRetryAfterHttpDate() {
@@ -446,6 +533,9 @@ public class HTTPRetryTest {
 		assertThat( waited ).isAtMost( 2.0 );
 	}
 
+	/**
+	 * A Retry-After date in the past retries right away
+	 */
 	@DisplayName( "A Retry-After date in the past retries right away" )
 	@Test
 	public void testRetryAfterDateInPast() {
@@ -461,6 +551,9 @@ public class HTTPRetryTest {
 		assertThat( array( "waits" ) ).containsExactly( 0.0 );
 	}
 
+	/**
+	 * A Retry-After longer than retryMaxDelay stops retrying and returns that response
+	 */
 	@DisplayName( "A Retry-After longer than retryMaxDelay stops retrying and returns that response" )
 	@Test
 	public void testRetryAfterLongerThanMaxDelayStops() {
@@ -478,6 +571,9 @@ public class HTTPRetryTest {
 		assertThat( retryCount() ).isEqualTo( 0 );
 	}
 
+	/**
+	 * A Retry-After exactly at retryMaxDelay is honored
+	 */
 	@DisplayName( "A Retry-After exactly at retryMaxDelay is honored" )
 	@Test
 	public void testRetryAfterEqualToMaxDelayRetries() {
@@ -490,6 +586,9 @@ public class HTTPRetryTest {
 		assertThat( status() ).isEqualTo( 200 );
 	}
 
+	/**
+	 * An unreadable Retry-After falls back to the normal wait
+	 */
 	@DisplayName( "An unreadable Retry-After falls back to the normal wait" )
 	@Test
 	public void testRetryAfterGarbageFallsBack() {
@@ -504,6 +603,9 @@ public class HTTPRetryTest {
 		assertThat( array( "waits" ) ).containsExactly( 0.05 );
 	}
 
+	/**
+	 * A non-finite Retry-After falls back to the normal wait
+	 */
 	@DisplayName( "A non-finite Retry-After falls back to the normal wait" )
 	@ParameterizedTest
 	@ValueSource( strings = { "NaN", "Infinity", "-Infinity" } )
@@ -519,6 +621,9 @@ public class HTTPRetryTest {
 		assertThat( array( "waits" ) ).containsExactly( 0.05 );
 	}
 
+	/**
+	 * Result structs given to onRetry are not overwritten by later attempts
+	 */
 	@DisplayName( "Result structs given to onRetry are not overwritten by later attempts" )
 	@Test
 	public void testRetainedResultsAreNotOverwritten() {
@@ -539,6 +644,9 @@ public class HTTPRetryTest {
 		assertThat( status() ).isEqualTo( 200 );
 	}
 
+	/**
+	 * onComplete sees retryCount when retry is off
+	 */
 	@DisplayName( "onComplete sees retryCount when retry is off" )
 	@Test
 	public void testCallbacksSeeRetryCount() {
@@ -549,6 +657,9 @@ public class HTTPRetryTest {
 		assertThat( array( "completes" ) ).containsExactly( 0 );
 	}
 
+	/**
+	 * onComplete sees the final retryCount after retries
+	 */
 	@DisplayName( "onComplete sees the final retryCount after retries" )
 	@Test
 	public void testOnCompleteSeesRetryCountAfterRetries() {
@@ -559,6 +670,9 @@ public class HTTPRetryTest {
 		assertThat( array( "completes" ) ).containsExactly( 1 );
 	}
 
+	/**
+	 * onError sees retryCount when retry is off
+	 */
 	@DisplayName( "onError sees retryCount when retry is off" )
 	@Test
 	public void testOnErrorSeesRetryCountWithoutRetry() {
@@ -571,6 +685,9 @@ public class HTTPRetryTest {
 		assertThat( array( "errors" ) ).containsExactly( 0 );
 	}
 
+	/**
+	 * A negative Retry-After falls back to the normal wait
+	 */
 	@DisplayName( "A negative Retry-After falls back to the normal wait" )
 	@Test
 	public void testRetryAfterNegativeFallsBack() {
@@ -590,6 +707,9 @@ public class HTTPRetryTest {
 	 * ------------------------------------------------------------------------------
 	 */
 
+	/**
+	 * retryWhen can retry a response that is not in retryOn
+	 */
 	@DisplayName( "retryWhen can retry a response that is not in retryOn" )
 	@Test
 	public void testRetryWhenOnSuccessStatus() {
@@ -605,6 +725,9 @@ public class HTTPRetryTest {
 		assertThat( retryCount() ).isEqualTo( 2 );
 	}
 
+	/**
+	 * retryWhen receives the http result struct
+	 */
 	@DisplayName( "retryWhen receives the http result struct" )
 	@Test
 	public void testRetryWhenReceivesResult() {
@@ -623,6 +746,9 @@ public class HTTPRetryTest {
 		assertThat( httpResult().getAsString( Key.fileContent ) ).isEqualTo( "y" );
 	}
 
+	/**
+	 * A retryWhen that returns false does not cancel a retryOn match
+	 */
 	@DisplayName( "A retryWhen that returns false does not cancel a retryOn match" )
 	@Test
 	public void testRetryWhenFalseDoesNotBlockRetryOn() {
@@ -637,6 +763,9 @@ public class HTTPRetryTest {
 		assertThat( server.count() ).isEqualTo( 2 );
 	}
 
+	/**
+	 * retryWhen is respected up to the retry limit
+	 */
 	@DisplayName( "retryWhen is respected up to the retry limit" )
 	@Test
 	public void testRetryWhenRespectsLimit() {
@@ -651,6 +780,9 @@ public class HTTPRetryTest {
 		assertThat( retryCount() ).isEqualTo( 2 );
 	}
 
+	/**
+	 * onRetry gets the attempt number, the result and the wait
+	 */
 	@DisplayName( "onRetry gets the attempt number, the result and the wait" )
 	@Test
 	public void testOnRetryArguments() {
@@ -673,6 +805,9 @@ public class HTTPRetryTest {
 		assertThat( array( "waits" ) ).containsExactly( 0.01, 0.01 ).inOrder();
 	}
 
+	/**
+	 * onRetry is not called when nothing is retried
+	 */
 	@DisplayName( "onRetry is not called when nothing is retried" )
 	@Test
 	public void testOnRetryNotCalledOnSuccess() {
@@ -691,6 +826,9 @@ public class HTTPRetryTest {
 	 * ------------------------------------------------------------------------------
 	 */
 
+	/**
+	 * A timeout is retried and each attempt gets its own timeout
+	 */
 	@DisplayName( "A timeout is retried and each attempt gets its own timeout" )
 	@Test
 	public void testTimeoutIsRetried() {
@@ -706,6 +844,9 @@ public class HTTPRetryTest {
 		assertThat( retryCount() ).isEqualTo( 1 );
 	}
 
+	/**
+	 * A timeout on every attempt ends as a 408
+	 */
 	@DisplayName( "A timeout on every attempt ends as a 408" )
 	@Test
 	public void testTimeoutExhausted() {
@@ -720,6 +861,9 @@ public class HTTPRetryTest {
 		assertThat( retryCount() ).isEqualTo( 1 );
 	}
 
+	/**
+	 * A timeout is not retried when 408 is removed from retryOn
+	 */
 	@DisplayName( "A timeout is not retried when 408 is removed from retryOn" )
 	@Test
 	public void testTimeoutNotRetriedWhenNotListed() {
@@ -733,6 +877,9 @@ public class HTTPRetryTest {
 		assertThat( server.count() ).isEqualTo( 1 );
 	}
 
+	/**
+	 * A connection failure is retried as a 502
+	 */
 	@DisplayName( "A connection failure is retried as a 502" )
 	@Test
 	public void testConnectionFailureIsRetried() throws IOException {
@@ -759,6 +906,9 @@ public class HTTPRetryTest {
 	 * ------------------------------------------------------------------------------
 	 */
 
+	/**
+	 * throwOnError only throws after the last attempt
+	 */
 	@DisplayName( "throwOnError only throws after the last attempt" )
 	@Test
 	public void testThrowOnErrorAfterLastAttempt() {
@@ -773,6 +923,9 @@ public class HTTPRetryTest {
 		assertThat( server.count() ).isEqualTo( 3 );
 	}
 
+	/**
+	 * throwOnError does not throw when a retry succeeds
+	 */
 	@DisplayName( "throwOnError does not throw when a retry succeeds" )
 	@Test
 	public void testThrowOnErrorNotThrownWhenRetrySucceeds() {
@@ -785,6 +938,9 @@ public class HTTPRetryTest {
 		assertThat( status() ).isEqualTo( 200 );
 	}
 
+	/**
+	 * throwOnError throws right away for a status that is not retried
+	 */
 	@DisplayName( "throwOnError throws right away for a status that is not retried" )
 	@Test
 	public void testThrowOnErrorNotRetriedStatus() {
@@ -796,6 +952,9 @@ public class HTTPRetryTest {
 		assertThat( server.count() ).isEqualTo( 1 );
 	}
 
+	/**
+	 * onError fires once, for the final attempt
+	 */
 	@DisplayName( "onError fires once, for the final attempt" )
 	@Test
 	public void testOnErrorFiresOnce() throws IOException {
@@ -815,6 +974,9 @@ public class HTTPRetryTest {
 		assertThat( array( "errors" ).get( 0 ) ).isEqualTo( 502 );
 	}
 
+	/**
+	 * onError does not fire when a retry recovers
+	 */
 	@DisplayName( "onError does not fire when a retry recovers" )
 	@Test
 	public void testOnErrorSkippedWhenRetryRecovers() {
@@ -830,6 +992,9 @@ public class HTTPRetryTest {
 		assertThat( array( "errors" ) ).isEmpty();
 	}
 
+	/**
+	 * onError fires once when a timeout is not retried
+	 */
 	@DisplayName( "onError fires once when a timeout is not retried" )
 	@Test
 	public void testOnErrorFiresWhenNotRetried() {
@@ -844,6 +1009,9 @@ public class HTTPRetryTest {
 		assertThat( array( "errors" ) ).hasSize( 1 );
 	}
 
+	/**
+	 * onComplete fires once when a retry succeeds
+	 */
 	@DisplayName( "onComplete fires once when a retry succeeds" )
 	@Test
 	public void testOnCompleteFiresOnceOnSuccess() {
@@ -858,6 +1026,9 @@ public class HTTPRetryTest {
 		assertThat( array( "completes" ) ).containsExactly( 200 );
 	}
 
+	/**
+	 * onComplete fires once when retries run out
+	 */
 	@DisplayName( "onComplete fires once when retries run out" )
 	@Test
 	public void testOnCompleteFiresOnceWhenExhausted() {
@@ -872,6 +1043,9 @@ public class HTTPRetryTest {
 		assertThat( array( "completes" ) ).containsExactly( 503 );
 	}
 
+	/**
+	 * onComplete fires once with no retry configured
+	 */
 	@DisplayName( "onComplete fires once with no retry configured" )
 	@Test
 	public void testOnCompleteWithoutRetry() {
@@ -890,6 +1064,9 @@ public class HTTPRetryTest {
 	 * ------------------------------------------------------------------------------
 	 */
 
+	/**
+	 * The method, headers and POST body are sent again on every attempt
+	 */
 	@DisplayName( "The method, headers and POST body are sent again on every attempt" )
 	@Test
 	public void testRequestIsReplayed() {
@@ -909,6 +1086,9 @@ public class HTTPRetryTest {
 		assertThat( server.headerValues( "X-Token" ) ).containsExactly( "abc", "abc", "abc" );
 	}
 
+	/**
+	 * Form fields are sent again on every attempt
+	 */
 	@DisplayName( "Form fields are sent again on every attempt" )
 	@Test
 	public void testFormFieldsReplayed() {
@@ -924,6 +1104,9 @@ public class HTTPRetryTest {
 		assertThat( server.bodies() ).containsExactly( "a=1&b=2", "a=1&b=2" );
 	}
 
+	/**
+	 * Each attempt is a new request id on the server side but one logical result
+	 */
 	@DisplayName( "Each attempt is a new request id on the server side but one logical result" )
 	@Test
 	public void testRequestIdStableForTheCall() {
@@ -943,6 +1126,9 @@ public class HTTPRetryTest {
 	 * ------------------------------------------------------------------------------
 	 */
 
+	/**
+	 * The retry attribute takes a struct of options
+	 */
 	@DisplayName( "The retry attribute takes a struct of options" )
 	@Test
 	public void testRetryAttributeStruct() {
@@ -956,6 +1142,9 @@ public class HTTPRetryTest {
 		assertThat( server.count() ).isEqualTo( 3 );
 	}
 
+	/**
+	 * A struct can carry every option
+	 */
 	@DisplayName( "A struct can carry every option" )
 	@Test
 	public void testRetryStructAllOptions() {
@@ -978,6 +1167,9 @@ public class HTTPRetryTest {
 		assertThat( array( "waits" ) ).containsExactly( 0.01, 0.02 ).inOrder();
 	}
 
+	/**
+	 * Struct keys are case insensitive
+	 */
 	@DisplayName( "Struct keys are case insensitive" )
 	@Test
 	public void testRetryStructKeysCaseInsensitive() {
@@ -990,6 +1182,9 @@ public class HTTPRetryTest {
 		assertThat( status() ).isEqualTo( 200 );
 	}
 
+	/**
+	 * A struct only sets the keys it contains
+	 */
 	@DisplayName( "A struct only sets the keys it contains" )
 	@Test
 	public void testRetryStructKeepsOtherAttributes() {
@@ -1002,6 +1197,9 @@ public class HTTPRetryTest {
 		assertThat( status() ).isEqualTo( 200 );
 	}
 
+	/**
+	 * A struct overrides the separate attributes
+	 */
 	@DisplayName( "A struct overrides the separate attributes" )
 	@Test
 	public void testRetryStructOverridesAttributes() {
@@ -1021,6 +1219,9 @@ public class HTTPRetryTest {
 	 * ------------------------------------------------------------------------------
 	 */
 
+	/**
+	 * Bad retry values are rejected
+	 */
 	@DisplayName( "Bad retry values are rejected" )
 	@ParameterizedTest
 	@ValueSource( strings = {
@@ -1061,6 +1262,9 @@ public class HTTPRetryTest {
 	 * ------------------------------------------------------------------------------
 	 */
 
+	/**
+	 * withRetry( numeric ) retries from the BIF
+	 */
 	@DisplayName( "withRetry( numeric ) retries from the BIF" )
 	@Test
 	public void testFluentWithRetryNumber() {
@@ -1075,6 +1279,9 @@ public class HTTPRetryTest {
 		assertThat( retryCount() ).isEqualTo( 2 );
 	}
 
+	/**
+	 * withRetry( struct ) retries from the BIF
+	 */
 	@DisplayName( "withRetry( struct ) retries from the BIF" )
 	@Test
 	public void testFluentWithRetryStruct() {
@@ -1087,6 +1294,9 @@ public class HTTPRetryTest {
 		assertThat( status() ).isEqualTo( 200 );
 	}
 
+	/**
+	 * withRetry( numeric ) mixes with the companion methods
+	 */
 	@DisplayName( "withRetry( numeric ) mixes with the companion methods" )
 	@Test
 	public void testFluentMixedWithMethods() {
@@ -1107,6 +1317,9 @@ public class HTTPRetryTest {
 		assertThat( array( "waits" ) ).containsExactly( 0.02, 0.04 ).inOrder();
 	}
 
+	/**
+	 * withRetry( struct ) mixes with the companion methods
+	 */
 	@DisplayName( "withRetry( struct ) mixes with the companion methods" )
 	@Test
 	public void testFluentStructMixedWithMethods() {
@@ -1123,6 +1336,9 @@ public class HTTPRetryTest {
 		assertThat( httpResult().getAsString( Key.fileContent ) ).isEqualTo( "done" );
 	}
 
+	/**
+	 * The last call wins per setting
+	 */
 	@DisplayName( "The last call wins per setting" )
 	@Test
 	public void testFluentLastCallWins() {
@@ -1160,6 +1376,9 @@ public class HTTPRetryTest {
 		assertThat( retryCount() ).isEqualTo( 2 );
 	}
 
+	/**
+	 * withRetry( 0 ) turns retry off again
+	 */
 	@DisplayName( "withRetry( 0 ) turns retry off again" )
 	@Test
 	public void testFluentWithRetryZeroDisables() {
@@ -1173,6 +1392,9 @@ public class HTTPRetryTest {
 		assertThat( server.count() ).isEqualTo( 1 );
 	}
 
+	/**
+	 * withRetryOn takes an array, a list and a number
+	 */
 	@DisplayName( "withRetryOn takes an array, a list and a number" )
 	@Test
 	public void testFluentRetryOnForms() {
@@ -1188,6 +1410,9 @@ public class HTTPRetryTest {
 		assertThat( server.count() ).isEqualTo( 4 );
 	}
 
+	/**
+	 * throwOnError and retry work together in the fluent API
+	 */
 	@DisplayName( "throwOnError and retry work together in the fluent API" )
 	@Test
 	public void testFluentThrowOnError() {
@@ -1199,6 +1424,9 @@ public class HTTPRetryTest {
 		assertThat( server.count() ).isEqualTo( 3 );
 	}
 
+	/**
+	 * onError and onComplete fire once in the fluent API
+	 */
 	@DisplayName( "onError and onComplete fire once in the fluent API" )
 	@Test
 	public void testFluentFinalCallbacksOnce() {
@@ -1217,6 +1445,9 @@ public class HTTPRetryTest {
 		assertThat( array( "completes" ) ).containsExactly( 200 );
 	}
 
+	/**
+	 * A transformer sees the final result
+	 */
 	@DisplayName( "A transformer sees the final result" )
 	@Test
 	public void testFluentTransformerSeesFinalResult() {
@@ -1230,6 +1461,9 @@ public class HTTPRetryTest {
 		assertThat( server.count() ).isEqualTo( 2 );
 	}
 
+	/**
+	 * sendAsync retries too
+	 */
 	@DisplayName( "sendAsync retries too" )
 	@Test
 	public void testSendAsyncRetries() {
@@ -1244,6 +1478,9 @@ public class HTTPRetryTest {
 		assertThat( server.count() ).isEqualTo( 2 );
 	}
 
+	/**
+	 * Bad fluent values are rejected
+	 */
 	@DisplayName( "Bad fluent values are rejected" )
 	@ParameterizedTest
 	@ValueSource( strings = {
@@ -1274,6 +1511,9 @@ public class HTTPRetryTest {
 	 * ------------------------------------------------------------------------------
 	 */
 
+	/**
+	 * A binary stream that is rejected before any bytes arrive is retried
+	 */
 	@DisplayName( "A binary stream that is rejected before any bytes arrive is retried" )
 	@Test
 	public void testBinaryStreamRejectedIsRetried() {
@@ -1294,6 +1534,9 @@ public class HTTPRetryTest {
 		assertThat( array( "errors" ) ).isEmpty();
 	}
 
+	/**
+	 * A binary stream error is reported once when retries run out
+	 */
 	@DisplayName( "A binary stream error is reported once when retries run out" )
 	@Test
 	public void testBinaryStreamErrorReportedOnce() {
@@ -1314,6 +1557,9 @@ public class HTTPRetryTest {
 		assertThat( array( "errors" ) ).hasSize( 1 );
 	}
 
+	/**
+	 * A stream is not retried once a chunk has been delivered
+	 */
 	@DisplayName( "A stream is not retried once a chunk has been delivered" )
 	@Test
 	public void testNoRetryAfterChunkDelivered() {
@@ -1348,26 +1594,41 @@ public class HTTPRetryTest {
 		long				delayMillis	= 0;
 		Map<String, String>	headers		= new LinkedHashMap<>();
 
+		/**
+		 * A reply with the given status code and no body.
+		 */
 		static Reply status( int status ) {
 			Reply reply = new Reply();
 			reply.status = status;
 			return reply;
 		}
 
+		/**
+		 * A 200 reply with a body.
+		 */
 		static Reply ok( String body ) {
 			return status( 200 ).body( body );
 		}
 
+		/**
+		 * Set the reply body.
+		 */
 		Reply body( String body ) {
 			this.body = body;
 			return this;
 		}
 
+		/**
+		 * Add a response header to the reply.
+		 */
 		Reply header( String name, String value ) {
 			this.headers.put( name, value );
 			return this;
 		}
 
+		/**
+		 * Hold the reply back for the given milliseconds, used to force a client timeout.
+		 */
 		Reply delay( long millis ) {
 			this.delayMillis = millis;
 			return this;
@@ -1422,26 +1683,44 @@ public class HTTPRetryTest {
 			this.httpServer.start();
 		}
 
+		/**
+		 * The base URL of the server.
+		 */
 		String url() {
 			return "http://127.0.0.1:" + this.httpServer.getAddress().getPort() + "/";
 		}
 
+		/**
+		 * Set the replies to play back in order. The last one repeats.
+		 */
 		void script( Reply... replies ) {
 			this.replies = List.of( replies );
 		}
 
+		/**
+		 * How many requests the server has received.
+		 */
 		int count() {
 			return this.counter.get();
 		}
 
+		/**
+		 * The HTTP method of each request received.
+		 */
 		List<String> methods() {
 			return new ArrayList<>( this.methods );
 		}
 
+		/**
+		 * The body of each request received.
+		 */
 		List<String> bodies() {
 			return new ArrayList<>( this.bodies );
 		}
 
+		/**
+		 * The value of a request header for each request received, null when it was not sent.
+		 */
 		List<String> headerValues( String name ) {
 			List<String> values = new ArrayList<>();
 			synchronized ( this.headerLog ) {
@@ -1466,6 +1745,9 @@ public class HTTPRetryTest {
 			return gaps;
 		}
 
+		/**
+		 * Stop the server and its thread pool.
+		 */
 		void stop() {
 			this.httpServer.stop( 0 );
 			this.executor.shutdownNow();
