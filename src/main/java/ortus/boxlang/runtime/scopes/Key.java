@@ -1006,6 +1006,13 @@ public class Key implements Comparable<Key>, Serializable {
 	public static final Key		response							= Key.of( "response" );
 	public static final Key		responseHeader						= Key.of( "responseHeader" );
 	public static final Key		retryCount							= Key.of( "retryCount" );
+	public static final Key		retry								= Key.of( "retry" );
+	public static final Key		retryDelay							= Key.of( "retryDelay" );
+	public static final Key		retryOn								= Key.of( "retryOn" );
+	public static final Key		retryBackoff						= Key.of( "retryBackoff" );
+	public static final Key		retryMaxDelay						= Key.of( "retryMaxDelay" );
+	public static final Key		retryWhen							= Key.of( "retryWhen" );
+	public static final Key		onRetry								= Key.of( "onRetry" );
 	public static final Key		resolve								= Key.of( "resolve" );
 	public static final Key		result								= Key.of( "result" );
 	public static final Key		results								= Key.of( "results" );
