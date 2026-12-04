@@ -148,6 +148,14 @@ public class HTTP extends Component {
 		    new Attribute( Key.onMessage, "function" ),
 		    new Attribute( Key.onError, "function" ),
 		    new Attribute( Key.onComplete, "function" ),
+		    // Retry
+		    new Attribute( Key.retry, "any", 0 ),
+		    new Attribute( Key.retryDelay, "any", 1 ),
+		    new Attribute( Key.retryOn, "any", "408,429,502,503,504" ),
+		    new Attribute( Key.retryBackoff, "string", "fixed" ),
+		    new Attribute( Key.retryMaxDelay, "any", 60 ),
+		    new Attribute( Key.retryWhen, "function" ),
+		    new Attribute( Key.onRetry, "function" ),
 		    // Proxy configuration
 		    new Attribute( Key.proxyServer, "string", Set.of( Validator.requires( Key.proxyPort ) ) ),
 		    new Attribute( Key.proxyPort, "any", Set.of( Validator.requires( Key.proxyServer ) ) ),
@@ -411,6 +419,20 @@ public class HTTP extends Component {
 	 *                    requests. Optional.
 	 *
 	 * @attribute.onComplete A callback function called when the HTTP request completes successfully. Receives a struct with: result (HTTPResult struct), statusCode, success (boolean). Called after all chunks in streaming mode. Optional.
+	 * 
+	 * @attribute.retry Number of times to retry a failed request, or a struct of retry options (times, delay, on, backoff, maxDelay, when, onRetry). Default 0, no retries.
+	 * 
+	 * @attribute.retryDelay Seconds to wait between attempts. Default 1.
+	 * 
+	 * @attribute.retryOn Status codes that trigger a retry, as an array or a comma list. Default 408,429,502,503,504. Timeouts are 408 and connection failures are 502.
+	 * 
+	 * @attribute.retryBackoff Wait strategy, fixed or exponential (doubles every attempt). Default fixed.
+	 * 
+	 * @attribute.retryMaxDelay Longest wait in seconds, also the limit for a Retry-After header. If the server asks for more, retrying stops and that response is returned. Default 60.
+	 * 
+	 * @attribute.retryWhen A function ( httpResult ) returning true to retry, in addition to retryOn. Optional.
+	 * 
+	 * @attribute.onRetry A function ( attempt, httpResult, waitSeconds ) called before each wait. Optional.
 	 *
 	 * @attribute.proxyServer The hostname or IP address of the proxy server. Required if using a proxy.
 	 *
@@ -577,6 +599,14 @@ public class HTTP extends Component {
 		    .onBinaryChunk( attributes.getAsFunction( Key.onBinaryChunk ) )
 		    .onError( attributes.getAsFunction( Key.onError ) )
 		    .onComplete( attributes.getAsFunction( Key.onComplete ) )
+		    // Retry settings, retry is off when retry is 0
+		    .withRetryDelay( attributes.get( Key.retryDelay ) )
+		    .withRetryOn( attributes.get( Key.retryOn ) )
+		    .withRetryBackoff( attributes.get( Key.retryBackoff ) )
+		    .withRetryMaxDelay( attributes.get( Key.retryMaxDelay ) )
+		    .withRetryWhen( attributes.get( Key.retryWhen ) )
+		    .onRetry( attributes.get( Key.onRetry ) )
+		    .withRetry( attributes.get( Key.retry ) )
 		    // SSE Mode
 		    .sse( attributes.getAsBoolean( Key.sse ) )
 		    // Invoke the request
