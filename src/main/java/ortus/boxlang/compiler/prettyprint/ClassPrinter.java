@@ -134,14 +134,18 @@ public class ClassPrinter {
 		visitor.helperPrinter.printKeyValueAnnotations( postAnnotations, false, false, false );
 		currentDoc.append( " {" );
 
-		pushClassBody( !classNode.getProperties().isEmpty() || !classNode.getBody().isEmpty() );
-		printProperties( classNode.getProperties() );
 		List<BoxStatement> sortedBody = sortClassBody( classNode.getBody(), methodOrder, methodGrouping );
-		if ( !classNode.getProperties().isEmpty() && sortedBody.isEmpty() ) {
-			visitor.newLine();
+		if ( visitor.config.getCFFormatCompatibility() ) {
+			printCFFormatClassBody( classNode, sortedBody );
+		} else {
+			pushClassBody( !classNode.getProperties().isEmpty() || !classNode.getBody().isEmpty() );
+			printProperties( classNode.getProperties() );
+			if ( !classNode.getProperties().isEmpty() && sortedBody.isEmpty() ) {
+				visitor.newLine();
+			}
+			visitor.helperPrinter.printStatements( sortedBody );
+			visitor.printInsideComments( classNode, false );
 		}
-		visitor.helperPrinter.printStatements( sortedBody );
-		visitor.printInsideComments( classNode, false );
 
 		currentDoc
 		    .append( visitor.popDoc() )
@@ -246,23 +250,23 @@ public class ClassPrinter {
 		printImports( classNode.getImports() );
 		visitor.printPreComments( classNode );
 		currentDoc.append( "component" );
-		visitor.helperPrinter.printKeyValueAnnotations( classNode.getAnnotations(), true, visitor.config.getCFFormatCompatibility(), false );
+		// cfformat's metadata.multiline rule: one attribute per line only for a long list of several attributes
+		boolean attributesPerLine = visitor.config.getCFFormatCompatibility() && headerIsMultiline( classNode.getAnnotations() );
+		visitor.helperPrinter.printKeyValueAnnotations( classNode.getAnnotations(), true, attributesPerLine, false );
 		currentDoc.append( "{" );
 
-		pushClassBody( !classNode.getProperties().isEmpty() || !classNode.getBody().isEmpty() );
-		printProperties( classNode.getProperties() );
 		List<BoxStatement> sortedBody = sortClassBody( classNode.getBody(), methodOrder, methodGrouping );
-		if ( visitor.config.getCFFormatCompatibility() && !classNode.getProperties().isEmpty() ) {
-			currentDoc.append( Line.HARD );
+		if ( visitor.config.getCFFormatCompatibility() ) {
+			printCFFormatClassBody( classNode, sortedBody );
+		} else {
+			pushClassBody( !classNode.getProperties().isEmpty() || !classNode.getBody().isEmpty() );
+			printProperties( classNode.getProperties() );
+			visitor.helperPrinter.printStatements( sortedBody );
 			if ( !sortedBody.isEmpty() ) {
 				visitor.newLine();
 			}
+			visitor.printInsideComments( classNode, false );
 		}
-		visitor.helperPrinter.printStatements( sortedBody );
-		if ( !sortedBody.isEmpty() ) {
-			visitor.newLine();
-		}
-		visitor.printInsideComments( classNode, false );
 
 		currentDoc
 		    .append( visitor.popDoc() )
@@ -501,6 +505,54 @@ public class ClassPrinter {
 			}
 		}
 		// Note: member_spacing between properties and methods is handled by printStatements
+	}
+
+	/**
+	 * Prints a class or component body in cfformat style, the same for {@code .cfc} and {@code .bx}: one blank line after
+	 * the opening brace, one between the properties and the rest of the body, and one before the closing brace. Pushes
+	 * the body doc; the caller pops it.
+	 *
+	 * @param classNode  the class
+	 * @param sortedBody the body statements in print order
+	 */
+	private void printCFFormatClassBody( BoxClass classNode, List<BoxStatement> sortedBody ) {
+		var		properties		= classNode.getProperties();
+		boolean	hasMembers		= !properties.isEmpty() || !sortedBody.isEmpty();
+		// printStatements already puts member_spacing blank lines before a leading function
+		boolean	bodyIsSpaced	= !sortedBody.isEmpty() && sortedBody.getFirst() instanceof BoxFunctionDeclaration
+		    && visitor.config.getClassConfig().getMemberSpacing() > 0;
+
+		var		bodyDoc			= visitor.pushDoc( DocType.INDENT ).append( Line.HARD );
+		if ( hasMembers && ( !properties.isEmpty() || !bodyIsSpaced ) ) {
+			bodyDoc.append( Line.HARD );
+		}
+		printProperties( properties );
+		if ( !properties.isEmpty() && !sortedBody.isEmpty() && !bodyIsSpaced ) {
+			visitor.newLine();
+		}
+		visitor.helperPrinter.printStatements( sortedBody );
+		if ( !sortedBody.isEmpty() ) {
+			visitor.newLine();
+		}
+		visitor.printInsideComments( classNode, false );
+	}
+
+	/**
+	 * Whether component header attributes print one per line: at least {@code class.metadata.element_count} of them, and
+	 * longer than {@code class.metadata.min_length} on one line.
+	 *
+	 * @param attributes the header attributes
+	 *
+	 * @return true to print one attribute per line
+	 */
+	private boolean headerIsMultiline( List<BoxAnnotation> attributes ) {
+		var	metadata	= visitor.config.getClassConfig().getMetadata();
+		int	length		= 0;
+		for ( var attribute : attributes ) {
+			String source = attribute.getSourceText();
+			length += ( source == null ? 0 : source.replaceAll( "\\s+", " " ).trim().length() ) + 1;
+		}
+		return attributes.size() >= metadata.getElementCount() && length > metadata.getMinLength();
 	}
 
 	/**

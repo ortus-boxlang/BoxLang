@@ -27,6 +27,11 @@ public class BoxComparisonOperation extends BoxExpression {
 	private BoxExpression			left;
 	private BoxExpression			right;
 	private BoxComparisonOperator	operator;
+	/**
+	 * The operator as written in the source (`and`, `AND`, `&&`, `eq`, `NOT`, ...), or null when the node was not parsed
+	 * from source. Only the formatter reads it, to keep the written style.
+	 */
+	private String					operatorText;
 	private boolean					wasKeyword	= false;
 
 	/**
@@ -74,6 +79,23 @@ public class BoxComparisonOperation extends BoxExpression {
 
 	public void setOperator( BoxComparisonOperator operator ) {
 		this.operator = operator;
+	}
+
+	/**
+	 * @return the operator as written in the source, or null when not known
+	 */
+	public String getOperatorText() {
+		return this.operatorText;
+	}
+
+	/**
+	 * @param operatorText the operator as written in the source
+	 *
+	 * @return this node
+	 */
+	public BoxComparisonOperation setOperatorText( String operatorText ) {
+		this.operatorText = operatorText;
+		return this;
 	}
 
 	public boolean isWasKeyword() {

@@ -31,6 +31,7 @@ import ortus.boxlang.compiler.ast.BoxStatement;
 import ortus.boxlang.compiler.ast.BoxStaticInitializer;
 import ortus.boxlang.compiler.ast.BoxTemplate;
 import ortus.boxlang.compiler.ast.Source;
+import ortus.boxlang.compiler.ast.comment.BoxComment;
 import ortus.boxlang.compiler.ast.comment.BoxDocComment;
 import ortus.boxlang.compiler.ast.comment.BoxMultiLineComment;
 import ortus.boxlang.compiler.ast.comment.BoxSingleLineComment;
@@ -137,6 +138,14 @@ public class Visitor extends VoidBoxVisitor {
 	Config								config;
 	String								componentPrefix;
 	boolean								stripBufferLeadingWhitespace	= false;
+	/**
+	 * How many {@code #...#} string interpolations are being printed; method and property chains do not break inside one
+	 */
+	int									interpolationDepth				= 0;
+	/**
+	 * Extra spaces to print before the `=` of an assignment, to align a run of consecutive assignment statements
+	 */
+	final Map<BoxAssignment, Integer>	assignmentAlignment				= new IdentityHashMap<>();
 
 	/**
 	 * Per-format-run cache of source files split into lines.
@@ -394,6 +403,10 @@ public class Visitor extends VoidBoxVisitor {
 		return commentsPrinter.printInsideComments( node, indent );
 	}
 
+	boolean printInsideComments( BoxNode node, boolean indent, BoxNode previousNode ) {
+		return commentsPrinter.printInsideComments( node, indent, previousNode );
+	}
+
 	@Override
 	public void visit( BoxSingleLineComment node ) {
 		commentsPrinter.printSingleLineComment( node );
@@ -569,6 +582,10 @@ public class Visitor extends VoidBoxVisitor {
 		node.getLeft().accept( this );
 		// for var Myvar; with no initializer.
 		if ( node.getOp() != null ) {
+			Integer alignPadding = this.assignmentAlignment.remove( node );
+			if ( alignPadding != null && alignPadding > 0 ) {
+				currentDoc.append( " ".repeat( alignPadding ) );
+			}
 			currentDoc.append( " " );
 			currentDoc.append( node.getOp().getSymbol() );
 			currentDoc.append( " " );
@@ -580,7 +597,9 @@ public class Visitor extends VoidBoxVisitor {
 	public void visit( BoxBinaryOperation node ) {
 		var		currentDoc			= getCurrentDoc();
 
-		var		needsPadding		= config.getBinaryOperatorsPadding();
+		String	operatorText		= binaryOperatorText( node );
+		// A keyword operator (`AND`) always needs spaces around it
+		var		needsPadding		= config.getBinaryOperatorsPadding() || Character.isLetter( operatorText.charAt( 0 ) );
 		String	operatorPosition	= config.getOperators().getPosition();
 
 		// Always create a GROUP for each binary operation
@@ -594,13 +613,13 @@ public class Visitor extends VoidBoxVisitor {
 			// Operator at start of next line: left \n op right
 			indentDoc
 			    .append( needsPadding ? Line.LINE : Line.SOFT )
-			    .append( node.getOperator().getSymbol() )
+			    .append( operatorText )
 			    .append( needsPadding ? " " : "" );
 		} else {
 			// Operator at end of line (default "end"): left op \n right
 			indentDoc
 			    .append( needsPadding ? " " : "" )
-			    .append( node.getOperator().getSymbol() )
+			    .append( operatorText )
 			    .append( needsPadding ? Line.LINE : Line.SOFT );
 		}
 
@@ -610,6 +629,17 @@ public class Visitor extends VoidBoxVisitor {
 		currentDoc.append( popDoc() );
 	}
 
+	/**
+	 * The operator of a binary operation: as written (`and`, `OR`, `&&`) when comparison_style is "preserve", else its
+	 * symbol.
+	 */
+	private String binaryOperatorText( BoxBinaryOperation node ) {
+		if ( "preserve".equals( config.getOperators().getComparisonStyle() ) && node.getOperatorText() != null ) {
+			return node.getOperatorText();
+		}
+		return node.getOperator().getSymbol();
+	}
+
 	@Override
 	public void visit( BoxComparisonOperation node ) {
 		var		currentDoc			= getCurrentDoc();
@@ -617,7 +647,9 @@ public class Visitor extends VoidBoxVisitor {
 		String	comparisonStyle		= config.getOperators().getComparisonStyle();
 		String	operatorStr			= switch ( comparisonStyle ) {
 										case "keywords" -> node.getOperator().getKeyword();
-										case "preserve" -> node.isWasKeyword() ? node.getOperator().getKeyword() : node.getOperator().getSymbol();
+										case "preserve" -> node.isWasKeyword()
+										    ? ( node.getOperatorText() != null ? node.getOperatorText() : node.getOperator().getKeyword() )
+										    : node.getOperator().getSymbol();
 										default -> node.getOperator().getSymbol();
 									};
 		// In template mode a bare > or >= would end the surrounding tag early, e.g. <bx:if i > 1>, so always use the keyword form
@@ -674,7 +706,8 @@ public class Visitor extends VoidBoxVisitor {
 			print( "function" );
 		}
 		parametersPrinter.print( node.getArgs() );
-		print( isLambda ? " => " : " " );
+		// cfformat compatibility writes `function( item ){` with no space, as for function declarations
+		print( isLambda ? " => " : config.getCFFormatCompatibility() ? "" : " " );
 
 		// Closure bodies are always script, even when embedded in template attributes
 		currentSourceType.push( BoxSourceType.BOXSCRIPT );
@@ -756,10 +789,12 @@ public class Visitor extends VoidBoxVisitor {
 					continue;
 				}
 
-				int receiverAccessesToBreak = Math.max(
-				    0,
-				    countDotAccesses( dotAccess ) - config.getChain().getKeepReceiverCount()
-				);
+				// cfformat keeps the receiver together (`variables.mockEH` / `.$( ... )`)
+				int receiverAccessesToBreak = config.getCFFormatCompatibility() ? 0
+				    : Math.max(
+				        0,
+				        countDotAccesses( dotAccess ) - config.getChain().getKeepReceiverCount()
+				    );
 				for ( int i = 0; i < receiverAccessesToBreak; i++ ) {
 					var receiverAccess = ( BoxDotAccess ) currentNode;
 					chain.add( new ChainElement( receiverAccess ) );
@@ -788,7 +823,11 @@ public class Visitor extends VoidBoxVisitor {
 		    .filter( ChainElement::isMethodInvocation )
 		    .map( ChainElement::asMethodInvocation )
 		    .anyMatch( method -> argumentsPrinter.wouldBreakByLength( method.getArguments() ) );
-		boolean	shouldBreak					= chainSize >= breakCount || chainLength >= breakLength || argumentLengthRequiresBreak;
+		boolean	multilineCallInChain		= config.getCFFormatCompatibility() && cfFormatChainBreaks( chain );
+		// cfformat counts method calls ("When a method call chain has this many method calls"), not property accesses
+		boolean	longChain					= config.getCFFormatCompatibility() ? methodCallCount >= breakCount : chainSize >= breakCount;
+		boolean	shouldBreak					= interpolationDepth == 0
+		    && ( longChain || chainLength >= breakLength || argumentLengthRequiresBreak || multilineCallInChain );
 
 		var		chainGroup					= pushDoc( DocType.GROUP );
 		var		chainContents				= pushDoc( shouldBreak ? DocType.INDENT : DocType.ARRAY );
@@ -837,6 +876,37 @@ public class Visitor extends VoidBoxVisitor {
 		currentDoc.append( popDoc() );
 	}
 
+	/**
+	 * cfformat compatibility: whether a method chain is split at its dots, because it has method_call.chain.multiline
+	 * calls or more, or two or more calls one of which takes several lines (`getController()` /
+	 * `.getInterceptorService()` / `.listen( function(){ ... } )`)
+	 *
+	 * @param node the outermost call of the chain
+	 *
+	 * @return true when the chain prints one call per line
+	 */
+	boolean chainBreaks( BoxMethodInvocation node ) {
+		if ( !config.getCFFormatCompatibility() || interpolationDepth > 0 ) {
+			return false;
+		}
+		List<ChainElement> chain = new ArrayList<>();
+		for ( BoxNode current = node; current instanceof BoxMethodInvocation method; ) {
+			chain.add( new ChainElement( method ) );
+			current = method.getObj();
+			while ( current instanceof BoxDotAccess dotAccess && followsMethodInvocation( dotAccess ) ) {
+				current = dotAccess.getContext();
+			}
+		}
+		return chain.size() >= config.getChain().getBreakCount() || cfFormatChainBreaks( chain );
+	}
+
+	private boolean cfFormatChainBreaks( List<ChainElement> chain ) {
+		long calls = chain.stream().filter( ChainElement::isMethodInvocation ).count();
+		return calls >= 2 && chain.stream()
+		    .filter( ChainElement::isMethodInvocation )
+		    .anyMatch( element -> argumentsPrinter.printsMultiline( element.asMethodInvocation().getArguments() ) );
+	}
+
 	@Override
 	public void visit( BoxStaticMethodInvocation node ) {
 		printPreComments( node );
@@ -881,7 +951,7 @@ public class Visitor extends VoidBoxVisitor {
 		int		breakCount	= config.getChain().getBreakCount();
 		int		breakLength	= config.getChain().getBreakLength();
 		int		chainLength	= calculateChainLength( chain, currentNode );
-		boolean	shouldBreak	= chainSize >= breakCount || chainLength >= breakLength;
+		boolean	shouldBreak	= interpolationDepth == 0 && ( chainSize >= breakCount || chainLength >= breakLength );
 
 		var		chainGroup	= pushDoc( DocType.GROUP );
 		var		indentGroup	= pushDoc( DocType.INDENT );
@@ -1065,6 +1135,11 @@ public class Visitor extends VoidBoxVisitor {
 	public void visit( BoxUnaryOperation node ) {
 		printPreComments( node );
 		String symbol = node.getOperator().getSymbol();
+		// comparison_style "preserve" keeps `NOT x` as written (a keyword needs a space before its operand)
+		if ( "preserve".equals( config.getOperators().getComparisonStyle() ) && node.getOperatorText() != null
+		    && node.getOperatorText().chars().allMatch( Character::isLetter ) ) {
+			symbol = node.getOperatorText() + " ";
+		}
 		if ( node.getOperator().isPre() ) {
 			print( symbol );
 			node.getExpr().accept( this );
@@ -1393,7 +1468,11 @@ public class Visitor extends VoidBoxVisitor {
 	@Override
 	public void visit( BoxImport node ) {
 		printPreComments( node );
-		// work around for unsupported taglib imports
+		if ( node.getTaglib() != null ) {
+			print( "<" + this.componentPrefix + "import taglib=\"" + node.getTaglib() + "\" prefix=\"" + node.getTaglibPrefix() + "\">" );
+			printPostComments( node );
+			return;
+		}
 		if ( node.getExpression() == null ) {
 			return;
 		}
@@ -1689,7 +1768,10 @@ public class Visitor extends VoidBoxVisitor {
 				// Determine spacing before "else" based on configuration
 				String	elseStyle		= config.getBraces().getElseConfig().getStyle();
 
-				if ( elseStyle.equals( "new-line" ) ) {
+				if ( printCommentsBeforeElse( node.getElseBody() ) ) {
+					// A comment written between the then body and `else` stays above the `else`. Printed after
+					// `else`, it would sit between `else` and its body, which reads differently and is not stable.
+				} else if ( elseStyle.equals( "new-line" ) ) {
 					// Always put else on a new line
 					newLine();
 				} else if ( elseStyle.equals( "same-line" ) ) {
@@ -1722,6 +1804,25 @@ public class Visitor extends VoidBoxVisitor {
 				}
 			}
 		}
+	}
+
+	/**
+	 * Print the comments that come before an else body on their own lines, ending on a new line ready for {@code else}, and
+	 * take them off the body so it does not print them again.
+	 *
+	 * @param elseBody the else body of an if statement
+	 *
+	 * @return true if any comments were printed
+	 */
+	private boolean printCommentsBeforeElse( BoxStatement elseBody ) {
+		List<BoxComment> comments = elseBody.getComments();
+		if ( comments == null || comments.stream().noneMatch( comment -> comment.isBefore( elseBody ) ) ) {
+			return false;
+		}
+		newLine();
+		printPreComments( elseBody );
+		elseBody.setComments( new ArrayList<>( comments.stream().filter( comment -> !comment.isBefore( elseBody ) ).toList() ) );
+		return true;
 	}
 
 	@Override
@@ -1902,7 +2003,8 @@ public class Visitor extends VoidBoxVisitor {
 			helperPrinter.printTemplateBody( node.getCatchBody() );
 			print( "</" + componentPrefix + "catch>" );
 		} else {
-			print( " catch (" );
+			String parensPadding = config.getParensPadding() ? " " : "";
+			print( " catch (" + parensPadding );
 			int numCatchTypes = node.getCatchTypes().size();
 			for ( int i = 0; i < numCatchTypes; i++ ) {
 				var type = node.getCatchTypes().get( i );
@@ -1913,7 +2015,7 @@ public class Visitor extends VoidBoxVisitor {
 			}
 			print( " " );
 			node.getException().accept( this );
-			print( ") " );
+			print( parensPadding + ") " );
 			helperPrinter.printBlock( node, node.getCatchBody() );
 		}
 		printPostComments( node );

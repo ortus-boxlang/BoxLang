@@ -150,6 +150,45 @@ public class CoreLangTest {
 
 	}
 
+	@DisplayName( "else followed by a comment before its block" )
+	@Test
+	public void testElseFollowedByComment() {
+		// A comment after `else` must not turn `else` into a variable name (the `/` starts the comment, not a division)
+		instance.executeSource(
+		    """
+		    if( false ) {
+		    	result = "first"
+		    } else // a line comment
+		    {
+		    	result = "second"
+		    }
+		      """,
+		    context );
+		assertThat( variables.get( result ) ).isEqualTo( "second" );
+
+		instance.executeSource(
+		    """
+		    if( true ) {
+		    	result = "first"
+		    } else /* a block comment */ {
+		    	result = "second"
+		    }
+		      """,
+		    context );
+		assertThat( variables.get( result ) ).isEqualTo( "first" );
+
+		instance.executeSource(
+		    """
+		    if( false ) {
+		    	result = "first"
+		    } else /* a block comment */ if( true ) {
+		    	result = "third"
+		    }
+		      """,
+		    context );
+		assertThat( variables.get( result ) ).isEqualTo( "third" );
+	}
+
 	@DisplayName( "if no body" )
 	@Test
 	public void testIfNoBody() {
@@ -4150,6 +4189,28 @@ public class CoreLangTest {
 	}
 
 	@Test
+	public void testNineteenDigitIntegerLiteralsAroundTheLongRange() {
+		// 19 digits fit into a long only up to Long.MAX_VALUE; one more must compile as a BigDecimal
+		instance.executeSource(
+		    """
+		    maxLong = 9223372036854775807;
+		    maxLongType = maxLong.getClass().getName();
+		    aboveMaxLong = 9223372036854775808;
+		    aboveMaxLongType = aboveMaxLong.getClass().getName();
+		    minLong = -9223372036854775808;
+		    inRange = 5 GTE -9223372036854775808 AND 5 LTE 9223372036854775807;
+		    castAboveMaxLong = "9223372036854775808" + 0;
+		    """,
+		    context, BoxSourceType.CFSCRIPT );
+		assertThat( variables.get( Key.of( "maxLongType" ) ) ).isEqualTo( "java.lang.Long" );
+		assertThat( variables.get( Key.of( "aboveMaxLongType" ) ) ).isEqualTo( "java.math.BigDecimal" );
+		assertThat( variables.get( Key.of( "aboveMaxLong" ) ).toString() ).isEqualTo( "9223372036854775808" );
+		assertThat( variables.get( Key.of( "minLong" ) ).toString() ).isEqualTo( "-9223372036854775808" );
+		assertThat( variables.get( Key.of( "inRange" ) ) ).isEqualTo( true );
+		assertThat( variables.get( Key.of( "castAboveMaxLong" ) ).toString() ).isEqualTo( "9223372036854775808" );
+	}
+
+	@Test
 	public void testBigDecimalToJavaMethod() {
 
 		instance.executeSource(
@@ -4725,6 +4786,21 @@ public class CoreLangTest {
 			context, BoxSourceType.BOXSCRIPT
 		);
 		// @formatter:on
+	}
+
+	@Test
+	public void testWholeNumberExpressionAsStructKey() {
+		// x - 1 is a BigDecimal; as a struct key it must name the key 0, not 0.0
+		instance.executeSource(
+		    """
+		    <cfset tmp = {}>
+		    <cfloop from="1" to="3" index="x"><cfset tmp[x-1] = x></cfloop>
+		    <cfset keys = listSort( structKeyList( tmp ), "numeric" )>
+		    <cfset first = tmp[0]>
+		    """,
+		    context, BoxSourceType.CFTEMPLATE );
+		assertThat( variables.getAsString( Key.of( "keys" ) ) ).isEqualTo( "0,1,2" );
+		assertThat( ( ( Number ) variables.get( Key.of( "first" ) ) ).intValue() ).isEqualTo( 1 );
 	}
 
 	@DisplayName( "for in loop struct keys are strings" )
@@ -7199,4 +7275,203 @@ public class CoreLangTest {
 		assertThat( variables.get( result ) ).isEqualTo( Struct.of( "a", false ) );
 
 	}
+
+	@Test
+	public void testTryFinallyAfterContinue() {
+
+		// @formatter:off
+		instance.executeSource(
+			"""
+				result = "";
+				for (i=1; i<=5; i++) {
+					try {
+						result &= i;
+						// exit the current loop iteration
+						continue;
+					} finally {
+						// never fires
+						result &= "finally";
+					}
+				}
+			""",
+		    context );
+		// @formatter:on
+		assertThat( variables.get( result ) ).isEqualTo( "1finally2finally3finally4finally5finally" );
+	}
+
+	@Test
+	public void testTryFinallyAfterBreak() {
+
+		// @formatter:off
+		instance.executeSource(
+			"""
+				result = "";
+				for (i=1; i<=5; i++) {
+					try {
+						result &= i;
+						// exit the current loop iteration
+						break;
+					} finally {
+						result &= "finally";
+					}
+				}
+			""",
+		    context );
+		// @formatter:on
+		assertThat( variables.get( result ) ).isEqualTo( "1finally" );
+	}
+
+	@Test
+	public void testTryFinallyAfterBreakWithNestedFinally() {
+
+		// @formatter:off
+		instance.executeSource(
+			"""
+				result = "";
+				for (i=1; i<=2; i++) {
+					try {
+						try {
+							result &= "inner";
+							break;
+						} finally {
+							result &= "-innerFinally";
+						}
+					} finally {
+						result &= "-outerFinally";
+					}
+				}
+			""",
+		    context );
+		// @formatter:on
+		assertThat( variables.get( result ) ).isEqualTo( "inner-innerFinally-outerFinally" );
+	}
+
+	@Test
+	public void testTryFinallyAfterBreakWhenBreakStaysInsideTry() {
+
+		// @formatter:off
+		instance.executeSource(
+			"""
+				result = "";
+				try {
+					for (i=1; i<=3; i++) {
+						result &= i;
+						// exits the loop only, so the finally must not run until the try completes
+						break;
+					}
+					result &= "-afterLoop";
+				} finally {
+					result &= "finally";
+				}
+			""",
+		    context );
+		// @formatter:on
+		assertThat( variables.get( result ) ).isEqualTo( "1-afterLoopfinally" );
+	}
+
+	@Test
+	public void testTryFinallyAfterLabeledContinue() {
+
+		// @formatter:off
+		instance.executeSource(
+			"""
+				result = "";
+				outer : for (i=1; i<=2; i++) {
+					for (j=1; j<=2; j++) {
+						try {
+							result &= i & j;
+							continue outer;
+						} finally {
+							result &= "finally";
+						}
+					}
+				}
+			""",
+		    context );
+		// @formatter:on
+		assertThat( variables.get( result ) ).isEqualTo( "11finally21finally" );
+	}
+
+	@Test
+	public void testTryFinallyAfterLabeledBreak() {
+
+		// @formatter:off
+		instance.executeSource(
+			"""
+				result = "";
+				outer : for (i=1; i<=2; i++) {
+					for (j=1; j<=2; j++) {
+						try {
+							result &= i & j;
+							break outer;
+						} finally {
+							result &= "finally";
+						}
+					}
+				}
+			""",
+		    context );
+		// @formatter:on
+		assertThat( variables.get( result ) ).isEqualTo( "11finally" );
+	}
+
+	@Test
+	public void testTryFinallyContinueInsideFinallyAfterBreak() {
+
+		// @formatter:off
+		instance.executeSource(
+			"""
+				result = "";
+				for (i=1; i<=3; i++) {
+					try {
+						result &= i;
+						break;
+					} finally {
+						result &= "finally";
+						// the continue in the finally wins over the pending break
+						if (i < 2) continue;
+					}
+				}
+			""",
+		    context );
+		// @formatter:on
+		assertThat( variables.get( result ) ).isEqualTo( "1finally2finally" );
+	}
+
+	/**
+	 * Same construct as {@link #testTryFinallyContinueInsideFinallyAfterBreak()}, but with a
+	 * counter-based escape hatch. The java compiler lowers a for loop by putting the step
+	 * expression in the loop's finally guarded by a didBreak flag, so a continue that unwinds a
+	 * pending break skips the step and the index never advances. The escape hatch bounds the loop
+	 * so that defect fails the assertion instead of hanging the suite forever.
+	 */
+	@DisplayName( "for loop step runs when a continue in finally unwinds a pending break" )
+	@Test
+	public void testForLoopStepAfterContinueInFinallyUnwindsBreak() {
+
+		// @formatter:off
+		instance.executeSource(
+			"""
+				result = "";
+				iterations = 0;
+				for (i=1; i<=3; i++) {
+					// Escape hatch- bounds the loop even if i never advances
+					iterations++;
+					if (iterations > 10) break;
+					try {
+						result &= i;
+						break;
+					} finally {
+						result &= "finally";
+						// the continue in the finally wins over the pending break
+						if (i < 2) continue;
+					}
+				}
+			""",
+		    context );
+		// @formatter:on
+		assertThat( variables.get( result ) ).isEqualTo( "1finally2finally" );
+		assertThat( variables.get( Key.of( "iterations" ) ) ).isEqualTo( 2 );
+	}
+
 }

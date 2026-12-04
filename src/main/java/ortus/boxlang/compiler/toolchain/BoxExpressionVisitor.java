@@ -246,7 +246,7 @@ public class BoxExpressionVisitor extends BoxGrammarBaseVisitor<BoxExpression> {
 						case BANG -> BoxUnaryOperator.Not;
 						default -> throw new ExpressionException( "Unknown unary operator", pos, src );
 					};
-		return new BoxUnaryOperation( right, op, pos, src );
+		return new BoxUnaryOperation( right, op, pos, src ).setOperatorText( ctx.op.getText() );
 	}
 
 	@Override
@@ -379,7 +379,7 @@ public class BoxExpressionVisitor extends BoxGrammarBaseVisitor<BoxExpression> {
 					var	is		= funcInvoc.getPosition().getStart();
 					var	ids		= new Point( is.getLine(), is.getColumn() );
 					var	ide		= funcInvoc.getPosition().getEnd();
-					ide = new Point( ide.getLine(), ids.getColumn() + iName.length() );
+					ide = new Point( ids.getLine(), ids.getColumn() + iName.length() );
 
 					// Account for the dot in the invocation
 					is.setColumn( is.getColumn() + -1 );
@@ -416,7 +416,7 @@ public class BoxExpressionVisitor extends BoxGrammarBaseVisitor<BoxExpression> {
 				var	is		= invocation.getPosition().getStart();
 				var	ids		= new Point( is.getLine(), is.getColumn() );
 				var	ide		= invocation.getPosition().getEnd();
-				ide = new Point( ide.getLine(), ids.getColumn() + iName.length() );
+				ide = new Point( ids.getLine(), ids.getColumn() + iName.length() );
 
 				// Account for the dot in the invocation
 				is.setColumn( is.getColumn() + -1 );
@@ -461,7 +461,7 @@ public class BoxExpressionVisitor extends BoxGrammarBaseVisitor<BoxExpression> {
 					var	is		= funcInvoc.getPosition().getStart();
 					var	ids		= new Point( is.getLine(), is.getColumn() );
 					var	ide		= funcInvoc.getPosition().getEnd();
-					ide = new Point( ide.getLine(), ids.getColumn() + iName.length() );
+					ide = new Point( ids.getLine(), ids.getColumn() + iName.length() );
 
 					// Account for the dot in the invocation
 					is.setColumn( is.getColumn() + -1 );
@@ -684,6 +684,7 @@ public class BoxExpressionVisitor extends BoxGrammarBaseVisitor<BoxExpression> {
 		boolean	wasKeyword	= opText.matches( "[A-Z]+" );
 		var		node		= new BoxComparisonOperation( left, op, right, pos, src );
 		node.setWasKeyword( wasKeyword );
+		node.setOperatorText( operatorTextOf( ctx.relOps() ) );
 		return node;
 	}
 
@@ -696,6 +697,7 @@ public class BoxExpressionVisitor extends BoxGrammarBaseVisitor<BoxExpression> {
 		boolean	wasKeyword	= !ctx.getChild( 1 ).getText().equals( "==" );
 		var		node		= new BoxComparisonOperation( left, BoxComparisonOperator.Equal, right, pos, src );
 		node.setWasKeyword( wasKeyword );
+		node.setOperatorText( ctx.getChild( 1 ).getText() );
 		return node;
 	}
 
@@ -705,7 +707,29 @@ public class BoxExpressionVisitor extends BoxGrammarBaseVisitor<BoxExpression> {
 		var	src		= tools.getSourceText( ctx );
 		var	left	= ctx.el2( 0 ).accept( this );
 		var	right	= ctx.el2( 1 ).accept( this );
-		return new BoxBinaryOperation( left, BoxBinaryOperator.Xor, right, pos, src );
+		return new BoxBinaryOperation( left, BoxBinaryOperator.Xor, right, pos, src ).setOperatorText( ctx.getChild( 1 ).getText() );
+	}
+
+	/**
+	 * The words of a multi-word operator as written, one space apart: `GREATER THAN OR EQUAL TO`
+	 */
+	private static String operatorTextOf( org.antlr.v4.runtime.ParserRuleContext ctx ) {
+		StringBuilder text = new StringBuilder();
+		for ( int i = 0; i < ctx.getChildCount(); i++ ) {
+			if ( i > 0 ) {
+				text.append( " " );
+			}
+			text.append( ctx.getChild( i ).getText() );
+		}
+		return text.toString();
+	}
+
+	/**
+	 * Whether an expression is a `&` concatenation that another `&` can be flattened into (not an interpolated string,
+	 * which is a BoxStringConcat too)
+	 */
+	private static boolean isConcatenation( BoxExpression expression ) {
+		return expression instanceof BoxStringConcat && ! ( expression instanceof BoxStringInterpolation );
 	}
 
 	@Override
@@ -717,9 +741,13 @@ public class BoxExpressionVisitor extends BoxGrammarBaseVisitor<BoxExpression> {
 		var					left	= ctx.el2( 0 ).accept( this );
 		var					right	= ctx.el2( 1 ).accept( this );
 
-		// Flatten concatenations on both sides to create a single flat BoxStringConcat
-		if ( left instanceof BoxStringConcat leftConcat ) {
-			if ( right instanceof BoxStringConcat rightConcat ) {
+		// Flatten concatenations on both sides to create a single flat BoxStringConcat. An interpolated string
+		// ("/#b#") is also a BoxStringConcat, but it is one string: merging `a & "/#b#"` into it would turn the
+		// concatenation into a different string literal ("#a#/#b#") in the AST.
+		if ( isConcatenation( left ) ) {
+			BoxStringConcat leftConcat = ( BoxStringConcat ) left;
+			if ( isConcatenation( right ) ) {
+				BoxStringConcat rightConcat = ( BoxStringConcat ) right;
 				leftConcat.getValues().addAll( rightConcat.getValues() );
 			} else {
 				leftConcat.getValues().add( right );
@@ -728,7 +756,8 @@ public class BoxExpressionVisitor extends BoxGrammarBaseVisitor<BoxExpression> {
 			return leftConcat;
 		}
 
-		if ( right instanceof BoxStringConcat rightConcat ) {
+		if ( isConcatenation( right ) ) {
+			BoxStringConcat rightConcat = ( BoxStringConcat ) right;
 			rightConcat.getValues().add( 0, left );
 			rightConcat.setValues( rightConcat.getValues() );  // Cause parents to be reset
 			return rightConcat;
@@ -757,7 +786,7 @@ public class BoxExpressionVisitor extends BoxGrammarBaseVisitor<BoxExpression> {
 		var	src		= tools.getSourceText( ctx );
 		var	left	= ctx.el2( 0 ).accept( this );
 		var	right	= ctx.el2( 1 ).accept( this );
-		return new BoxBinaryOperation( left, BoxBinaryOperator.And, right, pos, src );
+		return new BoxBinaryOperation( left, BoxBinaryOperator.And, right, pos, src ).setOperatorText( ctx.getChild( 1 ).getText() );
 	}
 
 	@Override
@@ -766,7 +795,7 @@ public class BoxExpressionVisitor extends BoxGrammarBaseVisitor<BoxExpression> {
 		var	src		= tools.getSourceText( ctx );
 		var	left	= ctx.el2( 0 ).accept( this );
 		var	right	= ctx.el2( 1 ).accept( this );
-		return new BoxBinaryOperation( left, BoxBinaryOperator.Or, right, pos, src );
+		return new BoxBinaryOperation( left, BoxBinaryOperator.Or, right, pos, src ).setOperatorText( ctx.getChild( 1 ).getText() );
 	}
 
 	/**

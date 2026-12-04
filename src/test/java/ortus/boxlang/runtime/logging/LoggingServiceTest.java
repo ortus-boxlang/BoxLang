@@ -23,9 +23,12 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.LoggerContext;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import ortus.boxlang.runtime.BoxRuntime;
 import ortus.boxlang.runtime.config.segments.LoggerConfig;
 import ortus.boxlang.runtime.scopes.Key;
@@ -57,6 +60,31 @@ public class LoggingServiceTest {
 	public void testLoggingServiceLog() {
 		// assert it doesn't fail
 		assertDoesNotThrow( () -> loggingService.logMessage( "This is a test message" ) );
+	}
+
+	@DisplayName( "Logging events include the SLF4J diagnostic context" )
+	@Test
+	public void testLoggingEventIncludesMdc() {
+		var	logger		= loggingService.getLoggerContext().getLogger( "test.mdc" );
+		var	appender	= new ListAppender<ILoggingEvent>();
+		appender.setContext( loggingService.getLoggerContext() );
+		appender.start();
+		logger.addAppender( appender );
+		String previousValue = MDC.get( "boxlang-test" );
+		try {
+			MDC.put( "boxlang-test", "request-123" );
+			logger.info( "MDC test" );
+			assertThat( appender.list ).hasSize( 1 );
+			assertThat( appender.list.get( 0 ).getMDCPropertyMap() ).containsEntry( "boxlang-test", "request-123" );
+		} finally {
+			if ( previousValue == null ) {
+				MDC.remove( "boxlang-test" );
+			} else {
+				MDC.put( "boxlang-test", previousValue );
+			}
+			logger.detachAppender( appender );
+			appender.stop();
+		}
 	}
 
 	@DisplayName( "Blackhole logger is initialized and has level OFF" )

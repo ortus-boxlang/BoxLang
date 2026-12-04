@@ -32,12 +32,15 @@ import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.CopyOption;
 import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileSystems;
+import java.nio.file.FileVisitOption;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.PathMatcher;
@@ -45,6 +48,8 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.AbstractMap;
@@ -149,7 +154,7 @@ public final class FileSystemUtil {
 	/**
 	 * The default charset for file operations in BoxLang
 	 */
-	public static final Charset				DEFAULT_CHARSET			= StandardCharsets.UTF_8;
+	public static final Charset				DEFAULT_CHARSET				= StandardCharsets.UTF_8;
 
 	/**
 	 * MimeType suffixes which denote files which should be treated as text - e.g.
@@ -187,35 +192,45 @@ public final class FileSystemUtil {
 	 * Thanks to
 	 * http://www.java2s.com/example/java-utility-method/posix/tooctalfilemode-set-posixfilepermission-permissions-64fb4.html
 	 */
-	private static final int				OWNER_READ_FILEMODE		= 0400;
-	private static final int				OWNER_WRITE_FILEMODE	= 0200;
-	private static final int				OWNER_EXEC_FILEMODE		= 0100;
-	private static final int				GROUP_READ_FILEMODE		= 0040;
-	private static final int				GROUP_WRITE_FILEMODE	= 0020;
-	private static final int				GROUP_EXEC_FILEMODE		= 0010;
-	private static final int				OTHERS_READ_FILEMODE	= 0004;
-	private static final int				OTHERS_WRITE_FILEMODE	= 0002;
-	private static final int				OTHERS_EXEC_FILEMODE	= 0001;
+	private static final int				OWNER_READ_FILEMODE			= 0400;
+	private static final int				OWNER_WRITE_FILEMODE		= 0200;
+	private static final int				OWNER_EXEC_FILEMODE			= 0100;
+	private static final int				GROUP_READ_FILEMODE			= 0040;
+	private static final int				GROUP_WRITE_FILEMODE		= 0020;
+	private static final int				GROUP_EXEC_FILEMODE			= 0010;
+	private static final int				OTHERS_READ_FILEMODE		= 0004;
+	private static final int				OTHERS_WRITE_FILEMODE		= 0002;
+	private static final int				OTHERS_EXEC_FILEMODE		= 0001;
+
+	/**
+	 * How many times {@link #moveReplacing} retries a failed atomic replace before giving up.
+	 */
+	private static final int				ATOMIC_MOVE_ATTEMPTS		= 40;
+
+	/**
+	 * How long to pause between atomic replace attempts, in milliseconds.
+	 */
+	private static final long				ATOMIC_MOVE_RETRY_MILLIS	= 25;
 
 	/**
 	 * The Necessary constants for the file mode
 	 */
-	public static final boolean				IS_WINDOWS				= SystemUtils.IS_OS_WINDOWS;
+	public static final boolean				IS_WINDOWS					= SystemUtils.IS_OS_WINDOWS;
 
 	/**
 	 * The OS line separator
 	 */
-	public static final String				LINE_SEPARATOR			= System.getProperty( "line.separator" );
+	public static final String				LINE_SEPARATOR				= System.getProperty( "line.separator" );
 
 	/**
 	 * A starting file slash prefix
 	 */
-	public static final String				SLASH_PREFIX			= "/";
+	public static final String				SLASH_PREFIX				= "/";
 
 	/**
 	 * The interceptor service for BoxLang
 	 */
-	private static InterceptorService		interceptorService		= BoxRuntime.getInstance().getInterceptorService();
+	private static InterceptorService		interceptorService			= BoxRuntime.getInstance().getInterceptorService();
 
 	/**
 	 * ------------------------------------------------------------------
@@ -476,6 +491,86 @@ public final class FileSystemUtil {
 	}
 
 	/**
+	 * ------------------------------------------------------------------
+	 * Symbolic Links
+	 * ------------------------------------------------------------------
+	 */
+
+	/**
+	 * Is the path a symbolic link? True even if the link is dangling (its target does not exist)
+	 *
+	 * @param path the path to test
+	 *
+	 * @return true if the path is a symbolic link
+	 */
+	public static boolean isSymlink( Path path ) {
+		return Files.isSymbolicLink( path );
+	}
+
+	/**
+	 * Reads the target of a symbolic link
+	 *
+	 * @param path    the symbolic link
+	 * @param resolve if true, the target is returned as an absolute path resolved against the link's parent directory. If false, the target is returned
+	 *                exactly as stored in the link.
+	 *
+	 * @return the target of the link
+	 *
+	 * @throws BoxRuntimeException if the path is not a symbolic link
+	 */
+	public static String readSymlink( Path path, boolean resolve ) {
+		if ( !Files.isSymbolicLink( path ) ) {
+			throw new BoxRuntimeException( "The path [" + path + "] is not a symbolic link." );
+		}
+		try {
+			Path target = Files.readSymbolicLink( path );
+			if ( resolve ) {
+				Path parent = path.toAbsolutePath().getParent();
+				target = parent != null ? parent.resolve( target ) : target;
+				return target.normalize().toString();
+			}
+			return target.toString();
+		} catch ( IOException e ) {
+			throw new BoxIOException( e );
+		}
+	}
+
+	/**
+	 * Creates a symbolic link
+	 *
+	 * @param link      the path of the link to create
+	 * @param target    the path the link points to. Stored exactly as given.
+	 * @param overwrite if true, an existing link or file at the link path is replaced. Existing directories are never replaced.
+	 *
+	 * @return the path of the created link
+	 *
+	 * @throws BoxRuntimeException if the link already exists and overwrite is false, or if the link cannot be created, for example when the operating
+	 *                             system or filesystem does not allow the current user to create symbolic links
+	 */
+	public static String createSymlink( String link, String target, boolean overwrite ) {
+		Path linkPath = Path.of( link );
+		try {
+			if ( Files.exists( linkPath, LinkOption.NOFOLLOW_LINKS ) ) {
+				if ( !overwrite ) {
+					throw new BoxRuntimeException( "The path [" + link + "] already exists and the overwrite argument is set to false." );
+				}
+				if ( Files.isDirectory( linkPath, LinkOption.NOFOLLOW_LINKS ) ) {
+					throw new BoxRuntimeException( "The path [" + link + "] is a directory and cannot be replaced by a symbolic link." );
+				}
+				Files.delete( linkPath );
+			}
+			Path parent = linkPath.toAbsolutePath().getParent();
+			if ( parent != null && !Files.exists( parent ) ) {
+				Files.createDirectories( parent );
+			}
+			Files.createSymbolicLink( linkPath, Path.of( target ) );
+		} catch ( UnsupportedOperationException | IOException | java.lang.SecurityException e ) {
+			throw new BoxRuntimeException( "Could not create the symbolic link [" + link + "] pointing to [" + target + "]: " + e.getMessage(), e );
+		}
+		return linkPath.toAbsolutePath().toString();
+	}
+
+	/**
 	 * Writes a file given a path and string contents using the default charset (UTF-8)
 	 *
 	 * @param filePath The absolute path to write the file to
@@ -549,6 +644,173 @@ public final class FileSystemUtil {
 		} catch ( IOException e ) {
 			throw new BoxIOException( e );
 		}
+	}
+
+	/**
+	 * Writes a file given a path and string contents using the default charset (UTF-8), atomically.
+	 *
+	 * @param filePath The absolute path to write the file to
+	 * @param contents The contents of the file as a string
+	 *
+	 * @throws IOException if an I/O error occurs writing the file
+	 */
+	public static void writeAtomic( String filePath, String contents ) {
+		writeAtomic( filePath, contents.getBytes( DEFAULT_CHARSET ), false );
+	}
+
+	/**
+	 * Writes a file given a string and specified charset, atomically.
+	 *
+	 * @param filePath The absolute path to write the file to
+	 * @param contents The contents of the file as a string
+	 * @param charset  The charset to use for the file encoding
+	 *
+	 * @throws IOException if an I/O error occurs writing the file
+	 */
+	public static void writeAtomic( String filePath, String contents, String charset ) {
+		writeAtomic( filePath, contents.getBytes( Charset.forName( charset ) ), false );
+	}
+
+	/**
+	 * Writes a file given a string and specified charset with ensured directory, atomically.
+	 *
+	 * @param filePath        The absolute path to write the file to
+	 * @param contents        The contents of the file as a string
+	 * @param charset         The charset to use for the file encoding
+	 * @param ensureDirectory Ensure the directory exists before writing the file if true
+	 *
+	 * @throws IOException if an I/O error occurs writing the file
+	 */
+	public static void writeAtomic( String filePath, String contents, String charset, boolean ensureDirectory ) {
+		writeAtomic( filePath, contents.getBytes( Charset.forName( charset ) ), ensureDirectory );
+	}
+
+	/**
+	 * Writes a file given a path and byte array atomically, so that another reader can never observe a
+	 * partially written file.
+	 * <p>
+	 * The contents are written to a temporary file in the same directory and then swapped in with an
+	 * atomic move, so a reader always sees either the previous contents or the complete new contents -
+	 * never a truncated file. An interrupted write leaves the previous file untouched rather than
+	 * emptying it.
+	 *
+	 * @param filePath        The absolute path to write the file to
+	 * @param contents        The contents of the file as a charset encoded byte array
+	 * @param ensureDirectory Ensure the directory exists before writing the file if true
+	 *
+	 * @throws IOException if an I/O error occurs writing the file
+	 */
+	public static void writeAtomic( String filePath, byte[] contents, boolean ensureDirectory ) {
+		Path	fileTarget	= Path.of( filePath ).toAbsolutePath();
+		Path	directory	= fileTarget.getParent();
+
+		try {
+
+			if ( ensureDirectory && directory != null && !Files.exists( directory ) ) {
+				Files.createDirectories( directory );
+			}
+
+			// Same directory as the target, so the move is a rename rather than a cross-device copy.
+			// Note: createTempFile applies owner-only permissions on POSIX, which is appropriate for a
+			// file that can hold credentials - but it must not narrow an existing file's permissions.
+			Path tempFile = Files.createTempFile( directory, fileTarget.getFileName().toString(), ".tmp" );
+			try {
+				Files.write( tempFile, contents, StandardOpenOption.WRITE );
+				moveReplacing( tempFile, fileTarget );
+			} finally {
+				// A no-op when the move succeeded; cleans up when it did not
+				Files.deleteIfExists( tempFile );
+			}
+
+		} catch ( NoSuchFileException e ) {
+			throw new BoxRuntimeException(
+			    "The file [" + filePath + "] could not be written. The directory ["
+			        + ( directory != null ? directory.toString() : "null" ) + "] does not exist." );
+		} catch ( IOException e ) {
+			throw new BoxIOException( e );
+		}
+	}
+
+	/**
+	 * Give a replacement file the permissions of the file it is replacing.
+	 * <p>
+	 * {@code Files.createTempFile} creates owner-only files on POSIX. Swapping one in over an existing file
+	 * would therefore narrow that file to the writer's user id: on a shared volume, any node running as a
+	 * different user id would afterwards read it as unreadable. For a cache entry that is a silent cache miss,
+	 * and in the clustered cache a lost claim record. Carrying the existing permissions across the swap keeps
+	 * the file as shareable as it already was. When the target does not exist yet, the temp file's own
+	 * permissions are left alone - the caller's directory policy then decides who can see it.
+	 * <p>
+	 * A no-op on filesystems without POSIX permissions (Windows), and never fails the write: permissions are a
+	 * best-effort concern, and refusing to replace a file because they could not be copied would be worse.
+	 *
+	 * @param source The fully written temporary file about to be moved into place
+	 * @param target The file it replaces
+	 */
+	private static void carryPermissions( Path source, Path target ) {
+		try {
+			PosixFileAttributeView sourceView = Files.getFileAttributeView( source, PosixFileAttributeView.class );
+			if ( sourceView == null || !Files.exists( target ) ) {
+				// A brand new entry is left exactly as the OS created it (umask and all). There is no "as before"
+				// to copy, and inventing wider permissions for a file nobody asked to share is not this helper's
+				// job.
+				return;
+			}
+			PosixFileAttributeView targetView = Files.getFileAttributeView( target, PosixFileAttributeView.class );
+			if ( targetView == null ) {
+				return;
+			}
+			// Replacing an entry keeps what the entry already had: the replacement was written to a temp file, and
+			// POSIX creates those owner-only, so without this a shared cache entry would narrow to owner-only - and
+			// on a volume without setgid it would also change group, which is just as unreadable to the other nodes.
+			PosixFileAttributes attributes = targetView.readAttributes();
+			sourceView.setPermissions( attributes.permissions() );
+			sourceView.setGroup( attributes.group() );
+		} catch ( IOException | UnsupportedOperationException e ) {
+			// Best effort only - see above
+		}
+	}
+
+	/**
+	 * Replace a file with an atomic move, retrying when the platform refuses to replace a file that is
+	 * currently open.
+	 * <p>
+	 * Windows fails a replace with {@code AccessDeniedException} while another thread or process has the
+	 * target open for reading, which is exactly what a reload-on-change watcher or a
+	 * {@code bx:schedule} reload does while a task is being persisted. Retrying briefly turns a failed
+	 * write into a slightly delayed one. On POSIX the first attempt succeeds and this never loops.
+	 *
+	 * @param source The fully written temporary file
+	 * @param target The file to replace
+	 *
+	 * @throws IOException if every attempt failed
+	 */
+	private static void moveReplacing( Path source, Path target ) throws IOException {
+		carryPermissions( source, target );
+		IOException lastFailure = null;
+
+		for ( int attempt = 1; attempt <= ATOMIC_MOVE_ATTEMPTS; attempt++ ) {
+			try {
+				try {
+					Files.move( source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING );
+				} catch ( AtomicMoveNotSupportedException e ) {
+					// Some filesystems cannot promise atomicity. Replacing is still strictly better than
+					// truncating the target in place, which is what a plain write does.
+					Files.move( source, target, StandardCopyOption.REPLACE_EXISTING );
+				}
+				return;
+			} catch ( IOException e ) {
+				lastFailure = e;
+				try {
+					Thread.sleep( ATOMIC_MOVE_RETRY_MILLIS );
+				} catch ( InterruptedException interrupted ) {
+					Thread.currentThread().interrupt();
+					throw e;
+				}
+			}
+		}
+
+		throw lastFailure;
 	}
 
 	/**
@@ -764,6 +1026,9 @@ public final class FileSystemUtil {
 			infoStruct.put( "path", path.toAbsolutePath().toString() );
 			infoStruct.put( "size", Files.isDirectory( path ) ? 0l : Files.size( path ) );
 			infoStruct.put( "type", Files.isDirectory( path ) ? "directory" : "file" );
+			boolean isLink = Files.isSymbolicLink( path );
+			infoStruct.put( "isLink", isLink );
+			infoStruct.put( "linkTarget", isLink ? Files.readSymbolicLink( path ).toString() : "" );
 			infoStruct.put( "lastModified",
 			    new DateTime( Files.getLastModifiedTime( path ).toInstant() ).setFormat( "MMMM, d, yyyy HH:mm:ss Z" ) );
 			if ( verbose == null || !verbose ) {
@@ -804,18 +1069,32 @@ public final class FileSystemUtil {
 	 * @param filePath The file path to serialize to
 	 */
 	public static void serializeToFile( Object target, Path filePath ) {
-		try ( OutputStream fileStream = Files.newOutputStream( filePath, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING ) ) {
-			try ( ObjectOutputStream objStream = new ObjectOutputStream( fileStream ) ) {
-				objStream.writeObject( target );
-			} catch ( IOException e ) {
-				throw new BoxIOException( String.format(
-				    "The target entry [%s] could not be written to the file path [%s]. The message received was: %s",
-				    TypeUtil.getObjectName( target ),
-				    filePath.toString(),
-				    e.getMessage()
-				),
-				    e
-				);
+		Path directory = filePath.toAbsolutePath().getParent();
+
+		try {
+			// Serialize to a sibling temp file, then swap it in. A plain truncate-then-write lets another
+			// process read a half-written stream, which fails deserialization with EOFException - and in a
+			// clustered cache that is a reader crashing because a writer was mid-write, not a corrupt entry.
+			Path tempFile = Files.createTempFile( directory, filePath.getFileName().toString(), ".tmp" );
+			try {
+				try ( OutputStream fileStream = Files.newOutputStream( tempFile, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
+				    StandardOpenOption.WRITE ) ) {
+					try ( ObjectOutputStream objStream = new ObjectOutputStream( fileStream ) ) {
+						objStream.writeObject( target );
+					} catch ( IOException e ) {
+						throw new BoxIOException( String.format(
+						    "The target entry [%s] could not be written to the file path [%s]. The message received was: %s",
+						    TypeUtil.getObjectName( target ),
+						    filePath.toString(),
+						    e.getMessage()
+						),
+						    e
+						);
+					}
+				}
+				moveReplacing( tempFile, filePath );
+			} finally {
+				Files.deleteIfExists( tempFile );
 			}
 		} catch ( IOException e ) {
 			throw new BoxIOException( e );
@@ -947,19 +1226,77 @@ public final class FileSystemUtil {
 	 * @throws IOException if an I/O error occurs deleting the directory or if the path is invalid
 	 */
 	public static void deleteDirectory( String directoryPath, boolean recursive ) {
-		Path targetDirectory = Path.of( directoryPath );
+		deleteDirectory( directoryPath, recursive, false );
+	}
 
-		if ( recursive ) {
+	/**
+	 * Deletes a directory from a string path.
+	 *
+	 * @param directoryPath the path to delete. This can be root-relative or absolute.
+	 * @param recursive     whether to delete the directory recursively, including all contents
+	 * @param followLinks   whether to follow symbolic links when recursing. If false, links are removed as links and their targets are never touched.
+	 *                      A symbolic link given as the top-level path only has the link itself removed, whatever the value of followLinks. If true, the
+	 *                      contents of the folders that links inside the directory point to are deleted as well, except for a link that leads back into
+	 *                      the tree being deleted or to a folder above it. That kind of link is removed as a link, so cycles cannot loop or delete the
+	 *                      folder the tree lives in.
+	 *
+	 * @throws IOException if an I/O error occurs deleting the directory or if the path is invalid
+	 */
+	public static void deleteDirectory( String directoryPath, boolean recursive, boolean followLinks ) {
+		deleteDirectory( directoryPath, recursive, followLinks, true, new ArrayList<>() );
+	}
+
+	/**
+	 * Deletes a directory, tracking the real paths of the directories being emptied so link cycles can be detected.
+	 *
+	 * @param directoryPath the path to delete
+	 * @param recursive     whether to delete the contents first
+	 * @param followLinks   whether to follow symbolic links found inside the directory
+	 * @param topLevel      true for the path the caller asked to delete, false for anything found while recursing. A symbolic link at the top level is
+	 *                      always removed as a link.
+	 * @param active        the real paths of the directories above this one that are still being emptied. Only used when following links.
+	 */
+	private static void deleteDirectory( String directoryPath, boolean recursive, boolean followLinks, boolean topLevel, List<Path> active ) {
+		Path			targetDirectory	= Path.of( directoryPath );
+		LinkOption[]	linkOptions		= followLinks ? new LinkOption[ 0 ] : new LinkOption[] { LinkOption.NOFOLLOW_LINKS };
+
+		// A symbolic link is only descended into when followLinks is true, and never when it is the path the caller gave us
+		boolean			isLink			= Files.isSymbolicLink( targetDirectory );
+		boolean			descend			= recursive && ( !isLink || ( followLinks && !topLevel ) );
+		Path			realPath		= null;
+
+		if ( descend && followLinks ) {
+			try {
+				realPath = targetDirectory.toRealPath();
+			} catch ( IOException e ) {
+				throw new BoxIOException( e );
+			}
+			final Path resolved = realPath;
+			// This is a directory that is already being emptied, or one that contains it. Following it would loop or delete the folder we
+			// are inside, so only the link is removed.
+			if ( active.stream().anyMatch( dir -> dir.startsWith( resolved ) ) ) {
+				descend = false;
+			}
+		}
+
+		if ( descend ) {
+			if ( realPath != null ) {
+				active.add( realPath );
+			}
 			try ( DirectoryStream<Path> stream = Files.newDirectoryStream( targetDirectory ) ) {
 				for ( Path entry : stream ) {
-					if ( Files.isDirectory( entry ) ) {
-						deleteDirectory( entry.toString(), true );
+					if ( Files.isDirectory( entry, linkOptions ) ) {
+						deleteDirectory( entry.toString(), true, followLinks, false, active );
 					} else {
 						Files.delete( entry );
 					}
 				}
 			} catch ( IOException e ) {
 				throw new BoxIOException( e );
+			} finally {
+				if ( realPath != null ) {
+					active.remove( active.size() - 1 );
+				}
 			}
 		}
 
@@ -990,8 +1327,24 @@ public final class FileSystemUtil {
 	 *
 	 * @return a stream of paths
 	 */
-	@SuppressWarnings( "unchecked" )
 	public static Stream<Path> listDirectory( String path, boolean recurse, Object filter, String sort, String type ) {
+		return listDirectory( path, recurse, filter, sort, type, false );
+	}
+
+	/**
+	 * Lists the contents of a directory
+	 *
+	 * @param path        the path to list
+	 * @param recurse     whether to recurse into subdirectories
+	 * @param filter      a glob filter or a closure to filter the results as a Predicate
+	 * @param sort        a string containing the sort field and direction
+	 * @param type        the type of files to list
+	 * @param followLinks whether to descend into symbolic links to directories when recursing. The top-level path is always resolved.
+	 *
+	 * @return a stream of paths
+	 */
+	@SuppressWarnings( "unchecked" )
+	public static Stream<Path> listDirectory( String path, boolean recurse, Object filter, String sort, String type, boolean followLinks ) {
 		Path targetPath = Path.of( path );
 
 		// If path doesn't exist, return an empty stream
@@ -1036,12 +1389,18 @@ public final class FileSystemUtil {
 				break;
 		}
 
+		// The top-level path is the one the caller asked for, so a symbolic link there is always resolved.
+		// Links found while walking are only descended into when followLinks is true.
+		FileVisitOption[]	walkOptions	= followLinks ? new FileVisitOption[] { FileVisitOption.FOLLOW_LINKS } : new FileVisitOption[ 0 ];
+		int					maxDepth	= recurse ? Integer.MAX_VALUE : 1;
+
 		try {
-			if ( recurse ) {
-				directoryStream = Files.walk( targetPath ).parallel().filter( filterPath -> !filterPath.equals( targetPath ) );
-			} else {
-				directoryStream = Files.walk( targetPath, 1 ).parallel().filter( filterPath -> !filterPath.equals( targetPath ) );
-			}
+			Path walkRoot = !followLinks && Files.isSymbolicLink( targetPath ) ? targetPath.toRealPath() : targetPath;
+			directoryStream = Files.walk( walkRoot, maxDepth, walkOptions )
+			    // Present results under the path the caller gave us, not the resolved one
+			    .map( walked -> walkRoot == targetPath ? walked : targetPath.resolve( walkRoot.relativize( walked ) ) )
+			    .parallel()
+			    .filter( filterPath -> !filterPath.equals( targetPath ) );
 		} catch ( IOException e ) {
 			throw new BoxIOException( e );
 		}
@@ -1097,9 +1456,38 @@ public final class FileSystemUtil {
 	    Object filter,
 	    boolean createPaths,
 	    boolean overwrite ) {
-		Path			start		= Path.of( source );
-		Path			end			= Path.of( destination );
-		CopyOption[]	copyOptions	= overwrite ? new CopyOption[] { StandardCopyOption.REPLACE_EXISTING } : new CopyOption[ 0 ];
+		copyDirectory( source, destination, recurse, filter, createPaths, overwrite, false );
+	}
+
+	/**
+	 * Copies a file or directory from source to destination
+	 *
+	 * @param source      the source file path
+	 * @param destination the destination file path
+	 * @param recurse     whether to recurse into subdirectories
+	 * @param filter      a glob filter or a closure to filter the results as a Predicate
+	 * @param createPaths whether to create the parent directory if it does not exist
+	 * @param overwrite   whether to overwrite existing files at the destination
+	 * @param followLinks whether to follow symbolic links. If false, a link inside the source is copied as a link. If true, the target content is copied.
+	 */
+	public static void copyDirectory(
+	    String source,
+	    String destination,
+	    boolean recurse,
+	    Object filter,
+	    boolean createPaths,
+	    boolean overwrite,
+	    boolean followLinks ) {
+		Path				start	= Path.of( source );
+		Path				end		= Path.of( destination );
+		List<CopyOption>	options	= new ArrayList<>();
+		if ( overwrite ) {
+			options.add( StandardCopyOption.REPLACE_EXISTING );
+		}
+		if ( !followLinks ) {
+			options.add( LinkOption.NOFOLLOW_LINKS );
+		}
+		CopyOption[] copyOptions = options.toArray( new CopyOption[ 0 ] );
 
 		if ( createPaths && !Files.exists( end ) ) {
 			try {
@@ -1112,11 +1500,16 @@ public final class FileSystemUtil {
 		if ( Files.isDirectory( start ) ) {
 			Stream<Path> directoryListing = null;
 			if ( filter instanceof String filterString ) {
-				directoryListing = listDirectory( source, recurse, filterString, "name", recurse ? "all" : "file" );
+				directoryListing = listDirectory( source, recurse, filterString, "name", "all", followLinks );
 			} else if ( filter instanceof java.util.function.Predicate<?> filterPredicate ) {
-				directoryListing = listDirectory( source, recurse, createPaths ? filterPredicate : null, "name", recurse ? "all" : "file" );
+				directoryListing = listDirectory( source, recurse, createPaths ? filterPredicate : null, "name", "all", followLinks );
 			} else {
 				throw new BoxRuntimeException( "The filter argument to the method DirectoryCopy filter must either be a string or function/closure" );
+			}
+			if ( !recurse ) {
+				// A shallow copy only copies files, not sub directories. Symbolic links are copied as links, even when they point to a directory
+				// or to nothing, unless we are following links.
+				directoryListing = directoryListing.filter( item -> Files.isRegularFile( item ) || ( !followLinks && Files.isSymbolicLink( item ) ) );
 			}
 			directoryListing.forEachOrdered( path -> {
 				Path	sourcePath		= Path.of( source );
@@ -1133,9 +1526,8 @@ public final class FileSystemUtil {
 				}
 				try {
 					// our stream is in parallel async so if this is a directory it may already have
-					// been created
-					if ( !Files.isDirectory( targetPath )
-					    || ( Files.isDirectory( targetPath ) && !Files.exists( targetPath ) ) ) {
+					// been created. A symbolic link at the target is not a directory, so it reaches the copy and its overwrite rules.
+					if ( !Files.isDirectory( targetPath, LinkOption.NOFOLLOW_LINKS ) ) {
 						Files.copy( path, targetPath, copyOptions );
 					}
 				} catch ( IOException e ) {
@@ -1144,7 +1536,7 @@ public final class FileSystemUtil {
 			} );
 		} else {
 			try {
-				Files.copy( start, end, copyOptions );
+				Files.copy( start, end, overwrite ? new CopyOption[] { StandardCopyOption.REPLACE_EXISTING } : new CopyOption[ 0 ] );
 			} catch ( IOException e ) {
 				throw new BoxIOException( e );
 			}
@@ -1476,6 +1868,7 @@ public final class FileSystemUtil {
 	 *
 	 * @return The expanded path represented in a ResolvedFilePath record
 	 */
+	@SuppressWarnings( "unused" )
 	public static ResolvedFilePath expandPath( IStruct mappings, String path, ResolvedFilePath basePath, boolean externalOnly, boolean forceRelative ) {
 		// This really isn't a valid path, but ColdBox does this by carelessly appending too many slashes to view paths
 		if ( path.startsWith( "//" ) ) {
@@ -1589,9 +1982,19 @@ public final class FileSystemUtil {
 		}
 
 		// We give up, just assume it uses the root mapping of /
-		String	rootMapping	= mappings.getAs( Mapping.class, Key.of( "/" ) ).path();
-		Path	result		= Path.of( rootMapping, path ).toAbsolutePath();
-		return ResolvedFilePath.of( "/", rootMapping, Path.of( finalPath ).normalize().toString(), result.normalize() );
+		Mapping rootMapping = mappings.getAs( Mapping.class, Key._slash );
+		// This SHOULD always exist, but I suppose it could be deleted technically.
+		if ( rootMapping == null ) {
+			throw new BoxRuntimeException( "No mapping found for /, cannot expand path." );
+		}
+		// Not sure there is really any valid value we can return here. If the / mapping is marked private, then we basically can't expand
+		// anything not serviced by a more specific mapping.
+		if ( externalOnly && !rootMapping.external() ) {
+			throw new BoxRuntimeException( "The mapping for / is not external, cannot expand path." );
+		}
+		String	rootMappingTarget	= rootMapping.path();
+		Path	result				= Path.of( rootMappingTarget, path ).toAbsolutePath();
+		return ResolvedFilePath.of( "/", rootMappingTarget, Path.of( finalPath ).normalize().toString(), result.normalize() );
 	}
 
 	/**

@@ -123,6 +123,26 @@ public class RuntimeSettingsUtilTest {
 		assertThat( raw.get( Key.of( "secret" ) ) ).isEqualTo( secret );
 	}
 
+	@DisplayName( "It replaces a placeholder with no value and no default with an empty string" )
+	@Test
+	public void testResolveMissingPlaceholder() {
+		IStruct	raw			= Struct.of(
+		    "missing", "before${RS_UTIL_NOT_DEFINED}after",
+		    "emptyDefault", "${RS_UTIL_NOT_DEFINED:}",
+		    "presentDefault", "${RS_UTIL_NOT_DEFINED:fallback}",
+		    "nested", Struct.of( "list", Array.of( "${RS_UTIL_NOT_DEFINED}" ) )
+		);
+
+		IStruct	resolved	= RuntimeSettingsUtil.resolve( raw );
+
+		assertThat( resolved.get( Key.of( "missing" ) ) ).isEqualTo( "beforeafter" );
+		assertThat( resolved.get( Key.of( "emptyDefault" ) ) ).isEqualTo( "" );
+		assertThat( resolved.get( Key.of( "presentDefault" ) ) ).isEqualTo( "fallback" );
+		assertThat( RuntimeSettingsUtil.get( resolved, "nested.list.1" ) ).isEqualTo( "" );
+		// source untouched
+		assertThat( raw.get( Key.of( "missing" ) ) ).isEqualTo( "before${RS_UTIL_NOT_DEFINED}after" );
+	}
+
 	@DisplayName( "It resolves a placeholder that points at an environment variable" )
 	@Test
 	public void testResolveEnv() {

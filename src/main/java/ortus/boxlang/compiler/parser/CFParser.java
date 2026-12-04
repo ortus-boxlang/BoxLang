@@ -19,8 +19,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.antlr.v4.runtime.CharStreams;
@@ -151,6 +154,12 @@ public class CFParser extends AbstractParser {
 	private boolean				transpile			= true;
 
 	/**
+	 * Tag library directories imported with &lt;cfimport taglib="..." prefix="..."&gt;, keyed by the lower-cased prefix.
+	 * Filled by the lexer as it reaches each import.
+	 */
+	private Map<String, String>	taglibImports		= new HashMap<>();
+
+	/**
 	 * Constructor
 	 */
 	public CFParser() {
@@ -168,6 +177,16 @@ public class CFParser extends AbstractParser {
 
 	public boolean getInOutputBlock() {
 		return inOutputBlock;
+	}
+
+	/**
+	 * Record a tag library import, so tags written with its prefix resolve to its directory
+	 *
+	 * @param prefix the prefix, e.g. "app" for &lt;app:menu&gt;
+	 * @param path   the tag library directory as written in the taglib attribute
+	 */
+	public void registerTaglibImport( String prefix, String path ) {
+		this.taglibImports.put( prefix.toLowerCase(), path );
 	}
 
 	public void setInOutputBlock( boolean inOutputBlock ) {
@@ -774,8 +793,20 @@ public class CFParser extends AbstractParser {
 			annotations.add( toAst( file, attr ) );
 		}
 
+		// Class annotations are resolved at compile time, so they must all be literals.
+		validateLiteralAnnotations( annotations, "cfcomponent" );
+
 		if ( node.template_statements() != null ) {
+			// A <cfcomponent output="true"> body is an implicit output block too - see the matching
+			// <cffunction> handling and CFLexerCustom.handleFunctionOutputTracking for the lexer mode.
+			boolean isOutputting = annotationIsTrue( annotations, "output" );
+			if ( isOutputting ) {
+				outputCounter++;
+			}
 			body.addAll( toAst( file, node.template_statements() ) );
+			if ( isOutputting ) {
+				outputCounter--;
+			}
 		}
 		// loop over body and move any BoxImport statements to the imports list
 		for ( int i = body.size() - 1; i >= 0; i-- ) {
@@ -800,6 +831,9 @@ public class CFParser extends AbstractParser {
 		for ( var attr : node.template_attribute() ) {
 			annotations.add( toAst( file, attr ) );
 		}
+
+		// Property metadata is resolved at compile time, but `default` is evaluated at runtime.
+		validateLiteralAnnotations( annotations, "cfproperty", Set.of( "default" ) );
 
 		return new BoxProperty( new ArrayList<BoxAnnotation>(), annotations, documentation, getPosition( node ), getSourceText( node ) );
 	}
@@ -841,7 +875,15 @@ public class CFParser extends AbstractParser {
 			    aliasSearch.getSourceText() );
 		}
 
-		return new BoxImport( nameFQN, alias, getPosition( node ), getSourceText( node ) );
+		BoxImport boxImport = new BoxImport( nameFQN, alias, getPosition( node ), getSourceText( node ) );
+		if ( nameSearch == null ) {
+			String taglib = getBoxExprAsString( findExprInAnnotations( annotations, "taglib", false, null, null, null ), "taglib", false );
+			if ( taglib != null ) {
+				boxImport.setTaglib( taglib,
+				    getBoxExprAsString( findExprInAnnotations( annotations, "prefix", false, null, null, null ), "prefix", false ) );
+			}
+		}
+		return boxImport;
 	}
 
 	public List<BoxStatement> toAst( File file, Template_statementsContext node ) {
@@ -855,6 +897,9 @@ public class CFParser extends AbstractParser {
 				if ( child instanceof Template_statementContext statement ) {
 					if ( statement.template_genericCloseComponent() != null ) {
 						String				componentName	= statement.template_genericCloseComponent().template_componentName().getText();
+						// </prefix:name> of an imported tag library: the prefix without its leading slash and trailing colon, else null
+						var					taglibEnd		= statement.template_genericCloseComponent().TAGLIB_SLASH_PREFIX();
+						String				taglibPrefix	= taglibEnd == null ? null : taglibEnd.getText().substring( 1, taglibEnd.getText().length() - 1 );
 						// see if statements list has a BoxComponent with this name
 						int					size			= statements.size();
 						boolean				foundStart		= false;
@@ -864,7 +909,7 @@ public class CFParser extends AbstractParser {
 						for ( int i = size - 1; i >= 0; i-- ) {
 							BoxStatement boxStatement = statements.get( i );
 							if ( boxStatement instanceof BoxComponent boxComponent ) {
-								if ( boxComponent.getName().equalsIgnoreCase( componentName ) && boxComponent.getBody() == null ) {
+								if ( isStartOf( boxComponent, taglibPrefix, componentName ) && boxComponent.getBody() == null ) {
 									foundStart = true;
 									// slice all statements from this position to the end and set them as the body of the start component
 									boxComponent.setBody( new ArrayList<>( statements.subList( i + 1, size ) ) );
@@ -884,11 +929,13 @@ public class CFParser extends AbstractParser {
 							statements.subList( removeAfter + 1, size ).clear();
 						}
 						if ( !foundStart ) {
-							issues.add( new Issue( "Found end component [" + componentName + "] without matching start component",
+							String writtenName = taglibPrefix == null ? componentName : taglibPrefix + ":" + componentName;
+							issues.add( new Issue( "Found end component [" + writtenName + "] without matching start component",
 							    getPosition( statement.template_genericCloseComponent() ) ) );
 						}
 
-						ComponentDescriptor descriptor = componentService.getComponent( componentName );
+						// a custom tag of an imported tag library is not the built-in component of the same name
+						ComponentDescriptor descriptor = taglibPrefix == null ? componentService.getComponent( componentName ) : null;
 						if ( descriptor != null ) {
 							if ( !descriptor.allowsBody() && ( !allStatementsAreWhitespace( bodyStatements ) ) ) {
 								issues.add( new Issue( "The [" + componentName + "] component does not allow a body", getPosition( node ) ) );
@@ -1025,14 +1072,62 @@ public class CFParser extends AbstractParser {
 		for ( var attr : node.template_attribute() ) {
 			attributes.add( toAst( file, attr ) );
 		}
+		if ( node.TAGLIB_PREFIX() != null ) {
+			return toTaglibComponent( node.TAGLIB_PREFIX().getText(), node.template_componentName().getText(), attributes, List.of(), node );
+		}
 		return new BoxComponent( node.template_componentName().getText(), attributes, List.of(), node.getStart().getStartIndex(), getPosition( node ),
 		    getSourceText( node ) );
+	}
+
+	/**
+	 * Does an end tag close this component? A plain end tag (taglibPrefix null) closes a component of its name, an end tag of an
+	 * imported tag library closes a tag with the same prefix and tag name.
+	 *
+	 * @param component     a component without a body yet
+	 * @param taglibPrefix  the prefix of the end tag, or null for a plain end tag
+	 * @param componentName the name of the end tag
+	 *
+	 * @return true if the end tag closes the component
+	 */
+	private boolean isStartOf( BoxComponent component, String taglibPrefix, String componentName ) {
+		if ( taglibPrefix == null ) {
+			return !component.isTaglibTag() && component.getName().equalsIgnoreCase( componentName );
+		}
+		return component.isTaglibTag()
+		    && component.getTaglibPrefix().equalsIgnoreCase( taglibPrefix )
+		    && component.getTaglibTagName().equalsIgnoreCase( componentName );
+	}
+
+	/**
+	 * Build the custom tag call for a tag of an imported tag library, e.g. &lt;app:menu&gt; after
+	 * &lt;cfimport taglib="/tags" prefix="app"&gt;. It is the same call as &lt;cfmodule&gt;, with the prefix, tag name and
+	 * tag library directory baked into the node.
+	 *
+	 * @param prefixText the prefix token text, including the trailing colon
+	 * @param tagName    the tag name as written
+	 * @param attributes the attributes as written
+	 * @param body       the body, or null if it may be set later by a matching end tag
+	 * @param node       the parse tree node
+	 *
+	 * @return the component node
+	 */
+	private BoxComponent toTaglibComponent( String prefixText, String tagName, List<BoxAnnotation> attributes, List<BoxStatement> body,
+	    ParserRuleContext node ) {
+		String			prefix		= prefixText.substring( 0, prefixText.length() - 1 );
+		BoxComponent	component	= new BoxComponent( "module", attributes, body, node.getStart().getStartIndex(), getPosition( node ),
+		    getSourceText( node ) );
+		component.setTaglibTag( prefix, tagName, this.taglibImports.get( prefix.toLowerCase() ) );
+		return component;
 	}
 
 	private BoxStatement toAst( File file, Template_genericOpenComponentContext node ) {
 		List<BoxAnnotation> attributes = new ArrayList<>();
 		for ( var attr : node.template_attribute() ) {
 			attributes.add( toAst( file, attr ) );
+		}
+		if ( node.TAGLIB_PREFIX() != null ) {
+			// Body may get set later, if we find an end component
+			return toTaglibComponent( node.TAGLIB_PREFIX().getText(), node.template_componentName().getText(), attributes, null, node );
 		}
 		String name = node.template_componentName().getText();
 
@@ -1245,6 +1340,9 @@ public class CFParser extends AbstractParser {
 			annotations.add( toAst( file, attr ) );
 		}
 
+		// Function annotations are resolved at compile time, so they must all be literals.
+		validateLiteralAnnotations( annotations, "cffunction" );
+
 		name = getBoxExprAsString( findExprInAnnotations( annotations, "name", true, null, "function", getPosition( node ) ), "name", false );
 
 		String accessText = getBoxExprAsString( findExprInAnnotations( annotations, "access", false, null, null, null ), "access", true );
@@ -1310,7 +1408,18 @@ public class CFParser extends AbstractParser {
 			args.add( toAst( file, arg ) );
 		}
 
+		// A <cffunction output="true"> body is an implicit output block, exactly like a <cfoutput>
+		// body: doubled pound signs collapse to a single pound. The lexer already pushes output mode
+		// for such a body (see CFLexerCustom.handleFunctionOutputTracking) so that #expr# interpolates;
+		// bump the same outputCounter the <cfoutput> path uses so the escaping matches.
+		boolean isOutputting = annotationIsTrue( annotations, "output" );
+		if ( isOutputting ) {
+			outputCounter++;
+		}
 		body.addAll( toAst( file, node.body ) );
+		if ( isOutputting ) {
+			outputCounter--;
+		}
 
 		// An ABSTRACT function cannot have a body. Normalize an abstract tag
 		// function whose body is only whitespace/whitespace buffer output to a
@@ -1614,6 +1723,95 @@ public class CFParser extends AbstractParser {
 		} else {
 			issues.add( new Issue( "Attribute [" + name + "] attribute must be a string literal", expr.getPosition() ) );
 			return "";
+		}
+	}
+
+	/**
+	 * Determine if a tag's annotations declare the given attribute with a literal true value.
+	 * <p>
+	 * This mirrors the output attribute tracking the CF lexer performs when deciding whether a tag
+	 * body is an implicit output block (see CFLexerCustom.handleFunctionOutputTracking).
+	 *
+	 * @param annotations the tag's annotations
+	 * @param name        the attribute name to look for
+	 *
+	 * @return true if the attribute is present and its value is literally true
+	 */
+	private boolean annotationIsTrue( List<BoxAnnotation> annotations, String name ) {
+		for ( BoxAnnotation annotation : annotations ) {
+			if ( !annotation.getKey().getValue().equalsIgnoreCase( name ) ) {
+				continue;
+			}
+			Object value = resolvedLiteralValue( annotation.getValue() );
+			if ( value != null && BooleanCaster.attempt( value ).orElse( false ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Resolve an annotation value to the literal it represents, or null when it is not a literal.
+	 * <p>
+	 * A value written as {@code #true#} parses into a single-part string interpolation wrapping the
+	 * literal, so unwrap that form. Never throws - a runtime expression simply resolves to null.
+	 *
+	 * @param value the annotation value expression
+	 *
+	 * @return the literal value, or null if the expression is not a literal
+	 */
+	private Object resolvedLiteralValue( BoxExpression value ) {
+		if ( value instanceof BoxStringInterpolation interpolation && interpolation.getValues().size() == 1 ) {
+			return resolvedLiteralValue( interpolation.getValues().get( 0 ) );
+		}
+		if ( value != null && value.isLiteral() ) {
+			return value.getAsLiteralValue();
+		}
+		return null;
+	}
+
+	/**
+	 * Verify that every annotation on a function or class tag is a literal value.
+	 * <p>
+	 * Annotations on <cffunction> and <cfcomponent> are resolved at compile time, not at runtime, so
+	 * an expression such as returntype="#someVar#" can never work. ColdFusion and Lucee both reject
+	 * this, so report a semantic error for each offending annotation instead of silently ignoring it.
+	 *
+	 * @param annotations the tag's annotations
+	 * @param tagName     the tag name, used in the error message
+	 */
+	private void validateLiteralAnnotations( List<BoxAnnotation> annotations, String tagName ) {
+		validateLiteralAnnotations( annotations, tagName, Set.of() );
+	}
+
+	/**
+	 * Verify that every annotation on a tag is a literal value, except for the named attributes which
+	 * may hold runtime expressions.
+	 * <p>
+	 * <cffunction> and <cfcomponent> annotations are resolved at compile time, so an expression such as
+	 * returntype="#someVar#" can never work, and ColdFusion and Lucee both reject it. A <cfproperty>
+	 * carries the same restriction for its metadata, but its <code>default</code> attribute is
+	 * evaluated at runtime by design, so it is passed in as a dynamic-allowed attribute.
+	 *
+	 * @param annotations      the tag's annotations
+	 * @param tagName          the tag name, used in the error message
+	 * @param dynamicAttribute attribute names that are allowed to hold runtime expressions
+	 */
+	private void validateLiteralAnnotations( List<BoxAnnotation> annotations, String tagName, Set<String> dynamicAttribute ) {
+		for ( BoxAnnotation annotation : annotations ) {
+			if ( annotation.getValue() == null || resolvedLiteralValue( annotation.getValue() ) != null ) {
+				continue;
+			}
+			if ( dynamicAttribute.contains( annotation.getKey().getValue().toLowerCase() ) ) {
+				continue;
+			}
+			Position position = annotation.getPosition() != null ? annotation.getPosition() : annotation.getValue().getPosition();
+			if ( position != null ) {
+				errorListener.semanticError(
+				    "Attribute [" + annotation.getKey().getValue() + "] of the [" + tagName
+				        + "] tag must be a literal value. Expressions are not allowed here.",
+				    position );
+			}
 		}
 	}
 

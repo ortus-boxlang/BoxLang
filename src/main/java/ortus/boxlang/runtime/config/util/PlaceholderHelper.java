@@ -33,21 +33,31 @@ import ortus.boxlang.runtime.util.RegexBuilder;
 /**
  * A helper class for resolving placeholders in configuration files
  * <p>
- * Placeholders are defined as {@code {placeholder-name}} and can be used in
- * configuration files to reference system properties or other values.
+ * Placeholders are defined as {@code ${placeholder-name}} and can be used to
+ * reference system properties or other values. By default, a placeholder that has no
+ * value and no inline default is replaced with an empty string. Callers that need to
+ * leave such placeholders untouched can use the {@code resolvePreservingUnresolved} and
+ * {@code resolveAllPreservingUnresolved} overloads.
  * </p>
  */
 public class PlaceholderHelper {
 
 	/**
-	 * The pattern to match placeholder patterns like "${...}"
+	 * The pattern to match placeholder patterns like "${...}", where the default value
+	 * must be at least one character.
 	 */
-	private static final Pattern	PLACEHOLDER_PATTERN	= Pattern.compile( "(?i)\\$\\{([^:}]+)(?::([^}]+))?\\}" );
+	private static final Pattern	PLACEHOLDER_PATTERN					= Pattern.compile( "(?i)\\$\\{([^:}]+)(?::([^}]+))?\\}" );
+
+	/**
+	 * The pattern to match placeholders when an empty default such as {@code ${name:}} is
+	 * allowed.
+	 */
+	private static final Pattern	EMPTY_DEFAULT_PLACEHOLDER_PATTERN	= Pattern.compile( "(?i)\\$\\{([^:}]+)(?::([^}]*))?\\}" );
 
 	/**
 	 * Core Replacements
 	 */
-	private static final IStruct	PLACEHOLDER_MAP		= new Struct();
+	private static final IStruct	PLACEHOLDER_MAP						= new Struct();
 	static {
 		// Add default core replacements
 		PLACEHOLDER_MAP.put( "user-home", System.getProperty( "user.home" ) );
@@ -99,14 +109,60 @@ public class PlaceholderHelper {
 	 * @return The Resolved string
 	 */
 	public static String resolve( String input, IStruct map, java.util.function.Function<String, String> decryptor ) {
-		// Create a pattern to match placeholder patterns like "${...}"
-		Matcher matcher = PLACEHOLDER_PATTERN.matcher( input );
+		return resolve( input, map, decryptor, false );
+	}
+
+	/**
+	 * Resolve the input string, but leave any placeholder that has no value and no inline
+	 * default exactly as it appeared in the input. This also means an explicit empty
+	 * default, such as {@code ${name:}}, is not recognized and is left untouched.
+	 *
+	 * @param input The input string to Resolve
+	 * @param map   The placeholder map to use for resolving the input string
+	 *
+	 * @return The Resolved string, with unresolved placeholders preserved
+	 */
+	public static String resolvePreservingUnresolved( String input, IStruct map ) {
+		return resolve( input, map, null, true );
+	}
+
+	/**
+	 * Resolve the input string, but leave any placeholder that has no value and no inline
+	 * default exactly as it appeared in the input, decrypting each replacement value with
+	 * the supplied decryptor at the point of replacement.
+	 *
+	 * @param input     The input string to Resolve
+	 * @param map       The placeholder map to use for resolving the input string
+	 * @param decryptor The optional function applied to each replacement value, or null.
+	 *
+	 * @return The Resolved string, with unresolved placeholders preserved
+	 */
+	public static String resolvePreservingUnresolved( String input, IStruct map, java.util.function.Function<String, String> decryptor ) {
+		return resolve( input, map, decryptor, true );
+	}
+
+	/**
+	 * Resolve the input string, replacing any placeholder that has no value and no inline
+	 * default with an empty string, and optionally decrypting each replacement value with
+	 * the supplied decryptor at the point of replacement.
+	 *
+	 * @param input              The input string to Resolve
+	 * @param map                The placeholder map to use for resolving the input string
+	 * @param decryptor          The optional function applied to each replacement value, or null.
+	 * @param preserveUnresolved true to leave unresolved placeholders untouched, false to
+	 *                           replace them with an empty string
+	 *
+	 * @return The Resolved string
+	 */
+	private static String resolve( String input, IStruct map, java.util.function.Function<String, String> decryptor, boolean preserveUnresolved ) {
+		Matcher matcher = ( preserveUnresolved ? PLACEHOLDER_PATTERN : EMPTY_DEFAULT_PLACEHOLDER_PATTERN ).matcher( input );
 
 		// Replace all placeholders with their values
 		return matcher.replaceAll( matchResult -> {
 			String	placeholder		= matchResult.group( 1 );
 			String	defaultValue	= matchResult.group( 2 );
-			String	replacement		= StringCaster.cast( map.getOrDefault( placeholder, defaultValue != null ? defaultValue : matchResult.group() ) );
+			String	replacement		= StringCaster.cast(
+			    map.getOrDefault( placeholder, defaultValue != null ? defaultValue : preserveUnresolved ? matchResult.group() : "" ) );
 
 			if ( replacement == null ) {
 				throw new BoxRuntimeException(
@@ -247,7 +303,7 @@ public class PlaceholderHelper {
 			Map<Object, Object> configMap = ( Map<Object, Object> ) rawMap;
 			for ( Object key : List.copyOf( configMap.keySet() ) ) {
 				Object	value		= configMap.remove( key );
-				String	newKey		= resolve( key.toString(), map, decryptor );
+				String	newKey		= resolve( key.toString(), map, decryptor, false );
 				Object	resolvedKey	= key instanceof Key ? Key.of( newKey ) : newKey;
 				configMap.put( resolvedKey, PlaceholderHelper.resolveAll( value, map, decryptor ) );
 			}
@@ -259,7 +315,7 @@ public class PlaceholderHelper {
 			}
 			return object;
 		} else if ( object instanceof String strObj ) {
-			return ( T ) resolve( strObj, map, decryptor );
+			return ( T ) resolve( strObj, map, decryptor, false );
 		}
 
 		// boolean, null, number

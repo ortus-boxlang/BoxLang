@@ -29,12 +29,14 @@ import java.util.stream.Stream;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.FilenameUtils;
 
+import ortus.boxlang.runtime.BoxRuntime;
 import ortus.boxlang.runtime.cache.BoxCacheEntry;
 import ortus.boxlang.runtime.cache.ICacheEntry;
 import ortus.boxlang.runtime.cache.filters.ICacheKeyFilter;
 import ortus.boxlang.runtime.cache.providers.ICacheProvider;
 import ortus.boxlang.runtime.dynamic.casters.BooleanCaster;
 import ortus.boxlang.runtime.dynamic.casters.IntegerCaster;
+import ortus.boxlang.runtime.logging.BoxLangLogger;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.types.IStruct;
 import ortus.boxlang.runtime.types.Struct;
@@ -51,17 +53,50 @@ public class FileSystemStore extends AbstractStore {
 	/**
 	 * The extension for the cache files
 	 */
-	private static final String			FILE_EXTENSION		= ".cache";
+	private static final String			FILE_EXTENSION					= ".cache";
+
+	/**
+	 * The suffix of the temporary files written before an entry is swapped into place
+	 */
+	private static final String			TEMP_FILE_SUFFIX				= ".tmp";
+
+	/**
+	 * How old an orphaned temporary file must be before it is removed on startup. Recently written ones may
+	 * belong to another process that is mid-write.
+	 */
+	private static final long			ORPHANED_TEMP_FILE_AGE_MILLIS	= 5 * 60 * 1000L;
+
+	/**
+	 * Characters which cannot appear in a file name on Windows, plus the escape character itself so
+	 * that the encoding stays reversible.
+	 */
+	private static final String			ILLEGAL_FILE_NAME_CHARS			= "<>:\"/\\|?*%";
+
+	/**
+	 * The digits used when escaping a character as two hex digits
+	 */
+	private static final String			HEX_DIGITS						= "0123456789ABCDEF";
 
 	/**
 	 * The matcher for the cache files
 	 */
-	private static final PathMatcher	cacheFileMatcher	= FileSystems.getDefault().getPathMatcher( "glob:*" + FILE_EXTENSION );
+	private static final PathMatcher	cacheFileMatcher				= FileSystems.getDefault().getPathMatcher( "glob:*" + FILE_EXTENSION );
 
 	/**
 	 * The pool that holds the objects
 	 */
 	private Path						directory;
+
+	/**
+	 * Logger
+	 */
+	private static final BoxLangLogger	logger							= BoxRuntime.getInstance().getLoggingService().CACHE_LOGGER;
+
+	/**
+	 * Entry paths already reported as unreadable, so a corrupt entry that is polled every second does not
+	 * flood the log.
+	 */
+	private final java.util.Set<String>	reportedCorrupt					= java.util.concurrent.ConcurrentHashMap.newKeySet();
 
 	/**
 	 * Constructor
@@ -91,7 +126,42 @@ public class FileSystemStore extends AbstractStore {
 			throw new BoxIOException( e );
 		}
 
+		purgeOrphanedTempFiles();
+
 		return this;
+	}
+
+	/**
+	 * Delete temporary files left behind by a process that died mid-write.
+	 * <p>
+	 * Writes go to a temporary file and are then swapped in, so an interrupted write leaves a complete
+	 * previous entry plus one orphan. Only files older than a few minutes are removed: the directory is
+	 * shared between processes, so a recent temporary file may belong to another node writing right now.
+	 */
+	private void purgeOrphanedTempFiles() {
+		long cutoff = System.currentTimeMillis() - ORPHANED_TEMP_FILE_AGE_MILLIS;
+
+		try ( Stream<Path> paths = Files.list( this.directory ) ) {
+			paths.filter( path -> path.getFileName().toString().endsWith( TEMP_FILE_SUFFIX ) )
+			    .filter( path -> {
+				    try {
+					    return Files.getLastModifiedTime( path ).toMillis() < cutoff;
+				    } catch ( IOException e ) {
+					    return false;
+				    }
+			    } )
+			    .forEach( path -> {
+				    try {
+					    Files.deleteIfExists( path );
+					    logger.debug( "+ Removed orphaned cache temp file [{}]", path );
+				    } catch ( IOException ignored ) {
+					    // Another process may be using it; it will be collected on a later start
+				    }
+			    } );
+		} catch ( IOException e ) {
+			// A cache directory that cannot be listed is not a startup failure
+			logger.debug( "+ Could not scan cache directory [{}] for temp files: {}", this.directory, e.getMessage() );
+		}
 	}
 
 	/**
@@ -111,7 +181,7 @@ public class FileSystemStore extends AbstractStore {
 	 * @return The key of the cache entry
 	 */
 	public Key pathToCacheKey( Path path ) {
-		return Key.of( FilenameUtils.removeExtension( path.getFileName().toString() ) );
+		return Key.of( decodeKeyFromFile( FilenameUtils.removeExtension( path.getFileName().toString() ) ) );
 	}
 
 	/**
@@ -122,7 +192,64 @@ public class FileSystemStore extends AbstractStore {
 	 * @return The Path object of the cache entry file
 	 */
 	public Path cacheKeyToPath( Key key ) {
-		return Path.of( directory.toString(), key.getNameNoCase() + FILE_EXTENSION ).toAbsolutePath();
+		return Path.of( directory.toString(), encodeKeyForFile( key.getNameNoCase() ) + FILE_EXTENSION ).toAbsolutePath();
+	}
+
+	/**
+	 * Encode a cache key into a file name which is legal on every supported platform.
+	 * <p>
+	 * Cache keys are arbitrary strings and may contain characters such as {@code :} -- which is
+	 * perfectly legal in a key but not in a Windows file name, so using the key verbatim fails to
+	 * create the entry file. Any such character is escaped as {@code %XX} with its two digit uppercase
+	 * hex code, which keeps {@link #pathToCacheKey(Path)} able to recover the original key exactly.
+	 *
+	 * @param key the cache key to encode
+	 *
+	 * @return the file name safe form of the key
+	 */
+	private static String encodeKeyForFile( String key ) {
+		// Lazily allocate, since the common case needs no escaping at all
+		StringBuilder encoded = null;
+		for ( int i = 0; i < key.length(); i++ ) {
+			char c = key.charAt( i );
+			if ( c < 0x20 || ILLEGAL_FILE_NAME_CHARS.indexOf( c ) >= 0 ) {
+				if ( encoded == null ) {
+					encoded = new StringBuilder( key.length() + 8 ).append( key, 0, i );
+				}
+				encoded.append( '%' ).append( HEX_DIGITS.charAt( ( c >> 4 ) & 0xF ) ).append( HEX_DIGITS.charAt( c & 0xF ) );
+			} else if ( encoded != null ) {
+				encoded.append( c );
+			}
+		}
+		return encoded == null ? key : encoded.toString();
+	}
+
+	/**
+	 * Decode a file name produced by {@link #encodeKeyForFile(String)} back into the original key.
+	 *
+	 * @param fileName the encoded file name, without its extension
+	 *
+	 * @return the original cache key
+	 */
+	private static String decodeKeyFromFile( String fileName ) {
+		if ( fileName.indexOf( '%' ) < 0 ) {
+			return fileName;
+		}
+		StringBuilder decoded = new StringBuilder( fileName.length() );
+		for ( int i = 0; i < fileName.length(); i++ ) {
+			char c = fileName.charAt( i );
+			if ( c == '%' && i + 2 < fileName.length() ) {
+				int	hi	= Character.digit( fileName.charAt( i + 1 ), 16 );
+				int	lo	= Character.digit( fileName.charAt( i + 2 ), 16 );
+				if ( hi >= 0 && lo >= 0 ) {
+					decoded.append( ( char ) ( ( hi << 4 ) | lo ) );
+					i += 2;
+					continue;
+				}
+			}
+			decoded.append( c );
+		}
+		return decoded.toString();
 	}
 
 	/**
@@ -490,15 +617,39 @@ public class FileSystemStore extends AbstractStore {
 	}
 
 	/**
-	 * Deserialize an entry from the file system
+	 * Deserialize an entry from the file system.
+	 * <p>
+	 * A file that cannot be deserialized is treated as a <b>miss</b>, not as an error. The cache directory
+	 * is shared between processes, so an entry file can be truncated by a crash, a full disk, or a
+	 * filesystem that cannot replace atomically - none of which the caller did anything wrong to cause, and
+	 * none of which should crash the process that happened to read it. Writes are atomic
+	 * ({@link FileSystemUtil#serializeToFile}), so this is the belt to that braces: a corrupt entry is
+	 * ignored and overwritten by the next write of that key.
 	 *
 	 * @param entryPath The path to the entry
 	 *
-	 * @return The deserialized entry
+	 * @return The deserialized entry, or null when the file is unreadable
 	 */
 	private ICacheEntry deserializeEntry( Path entryPath ) {
-		Object result = FileSystemUtil.deserializeFromFile( entryPath );
+		Object result;
+		try {
+			result = FileSystemUtil.deserializeFromFile( entryPath );
+		} catch ( Throwable e ) {
+			// Logged once per path: this sits on the read path, so repeating it for every poll would bury
+			// whatever else the log had to say.
+			if ( this.reportedCorrupt.add( entryPath.toString() ) ) {
+				logger.warn(
+				    "+ Cache entry [{}] is unreadable and will be treated as a miss: {}",
+				    entryPath,
+				    e.getMessage()
+				);
+			}
+			return null;
+		}
+
 		if ( result instanceof ICacheEntry ) {
+			// Readable again (rewritten by someone), so a future corruption should be reported afresh
+			this.reportedCorrupt.remove( entryPath.toString() );
 			return ( ICacheEntry ) result;
 		} else {
 			return new BoxCacheEntry(

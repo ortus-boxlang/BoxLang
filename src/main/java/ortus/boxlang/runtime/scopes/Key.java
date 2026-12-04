@@ -237,6 +237,7 @@ public class Key implements Comparable<Key>, Serializable {
 	public static final Key		_IMPLEMENTS							= Key.of( "implements" );
 	public static final Key		_int								= Key.of( "int" );
 	public static final Key		_INTEGER							= Key.of( "integer" );
+	public static final Key		_key								= Key.of( "_key" );
 	public static final Key		_LIST								= Key.of( "list" );
 	public static final Key		_LONG								= Key.of( "long" );
 	public static final Key		_name								= Key.of( "name" );
@@ -340,6 +341,7 @@ public class Key implements Comparable<Key>, Serializable {
 	public static final Key		cacheService						= Key.of( "cacheService" );
 	public static final Key		callback							= Key.of( "callback" );
 	public static final Key		caller								= Key.of( "caller" );
+	public static final Key		cancelled							= Key.of( "cancelled" );
 	public static final Key		canonicalize						= Key.of( "canonicalize" );
 	public static final Key		caseSensitive						= Key.of( "caseSensitive" );
 	public static final Key		cast								= Key.of( "cast" );
@@ -602,6 +604,7 @@ public class Key implements Comparable<Key>, Serializable {
 	public static final Key		fixnewline							= Key.of( "fixnewline" );
 	public static final Key		flatList							= Key.of( "flatList" );
 	public static final Key		force								= Key.of( "force" );
+	public static final Key		followLinks							= Key.of( "followLinks" );
 	public static final Key		format								= Key.of( "format" );
 	public static final Key		freeMemoryPercentageThreshold		= Key.of( "freeMemoryPercentageThreshold" );
 	public static final Key		from								= Key.of( "from" );
@@ -693,6 +696,7 @@ public class Key implements Comparable<Key>, Serializable {
 	public static final Key		ip									= Key.of( "ip" );
 	public static final Key		isBinaryNever						= Key.of( "isBinaryNever" );
 	public static final Key		isBinaryRequest						= Key.of( "isBinaryRequest" );
+	public static final Key		isCancelled							= Key.of( "isCancelled" );
 	public static final Key		isDaily								= Key.of( "isDaily" );
 	public static final Key		isGlobal							= Key.of( "isGlobal" );
 	public static final Key		isNew								= Key.of( "isNew" );
@@ -701,6 +705,7 @@ public class Key implements Comparable<Key>, Serializable {
 	public static final Key		isShutdown							= Key.of( "isShutdown" );
 	public static final Key		isSuper								= Key.of( "isSuper" );
 	public static final Key		isSynchronized						= Key.of( "isSynchronized" );
+	public static final Key		isLink								= Key.of( "isLink" );
 	public static final Key		isValid								= Key.of( "isValid" );
 	public static final Key		item								= Key.of( "item" );
 	public static final Key		itemCount							= Key.of( "itemCount" );
@@ -759,6 +764,8 @@ public class Key implements Comparable<Key>, Serializable {
 	public static final Key		lexical								= Key.of( "lexical" );
 	public static final Key		limit								= Key.of( "limit" );
 	public static final Key		line								= Key.of( "line" );
+	public static final Key		link								= Key.of( "link" );
+	public static final Key		linkTarget							= Key.of( "linkTarget" );
 	public static final Key		lineNumber							= Key.of( "lineNumber" );
 	public static final Key		lines								= Key.of( "lines" );
 	public static final Key		list								= Key.of( "list" );
@@ -803,6 +810,7 @@ public class Key implements Comparable<Key>, Serializable {
 	public static final Key		maxThreads							= Key.of( "maxThreads" );
 	public static final Key		maxTrackedCompletedThreads			= Key.of( "maxTrackedCompletedThreads" );
 	public static final Key		merge								= Key.of( "merge" );
+	public static final Key		mergeErrors							= Key.of( "mergeErrors" );
 	public static final Key		message								= Key.of( "message" );
 	public static final Key		metadata							= Key.of( "metadata" );
 	public static final Key		method								= Key.of( "method" );
@@ -882,6 +890,7 @@ public class Key implements Comparable<Key>, Serializable {
 	public static final Key		onError								= Key.of( "onError" );
 	public static final Key		onException							= Key.of( "onException" );
 	public static final Key		onLoad								= Key.of( "onLoad" );
+	public static final Key		onLine								= Key.of( "onLine" );
 	public static final Key		onMessage							= Key.of( "onMessage" );
 	public static final Key		onMisfire							= Key.of( "onMisfire" );
 	public static final Key		onMissingMethod						= Key.of( "onMissingMethod" );
@@ -997,6 +1006,14 @@ public class Key implements Comparable<Key>, Serializable {
 	public static final Key		response							= Key.of( "response" );
 	public static final Key		responseHeader						= Key.of( "responseHeader" );
 	public static final Key		retryCount							= Key.of( "retryCount" );
+	public static final Key		retry								= Key.of( "retry" );
+	public static final Key		retryDelay							= Key.of( "retryDelay" );
+	public static final Key		retryOn								= Key.of( "retryOn" );
+	public static final Key		retryBackoff						= Key.of( "retryBackoff" );
+	public static final Key		retryMaxDelay						= Key.of( "retryMaxDelay" );
+	public static final Key		retryWhen							= Key.of( "retryWhen" );
+	public static final Key		onRetry								= Key.of( "onRetry" );
+	public static final Key		resolve								= Key.of( "resolve" );
 	public static final Key		result								= Key.of( "result" );
 	public static final Key		results								= Key.of( "results" );
 	public static final Key		retainKeys							= Key.of( "retainKeys" );
@@ -1132,6 +1149,7 @@ public class Key implements Comparable<Key>, Serializable {
 	public static final Key		system								= Key.of( "system" );
 	public static final Key		systemExecute						= Key.of( "systemExecute" );
 	public static final Key		tagContext							= Key.of( "tagContext" );
+	public static final Key		tagLib								= Key.of( "tagLib" );
 	public static final Key		tagName								= Key.of( "tagName" );
 	public static final Key		transformer							= Key.of( "transformer" );
 	public static final Key		transform							= Key.of( "transform" );
@@ -1378,6 +1396,71 @@ public class Key implements Comparable<Key>, Serializable {
 
 	/**
 	 * --------------------------------------------------------------------------
+	 * Cluster Service Keys
+	 * --------------------------------------------------------------------------
+	 */
+
+	public static final Key		node								= Key.of( "node" );
+	public static final Key		nodes								= Key.of( "nodes" );
+	public static final Key		nodeId								= Key.of( "nodeId" );
+	public static final Key		startedAt							= Key.of( "startedAt" );
+	public static final Key		heartbeatAt							= Key.of( "heartbeatAt" );
+	public static final Key		attributesUpdatedAt					= Key.of( "attributesUpdatedAt" );
+	public static final Key		heartbeatSeconds					= Key.of( "heartbeatSeconds" );
+	public static final Key		attributesSeconds					= Key.of( "attributesSeconds" );
+	public static final Key		heartbeatStaleAfter					= Key.of( "heartbeatStaleAfter" );
+	public static final Key		attributesStaleAfter				= Key.of( "attributesStaleAfter" );
+	public static final Key		snapshotFreshMillis					= Key.of( "snapshotFreshMillis" );
+	public static final Key		snapshotTimeoutMillis				= Key.of( "snapshotTimeoutMillis" );
+	public static final Key		randomDelayMillis					= Key.of( "randomDelayMillis" );
+	public static final Key		maxPushbackMillis					= Key.of( "maxPushbackMillis" );
+	public static final Key		tieJitterMillis						= Key.of( "tieJitterMillis" );
+	public static final Key		settleMillis						= Key.of( "settleMillis" );
+	public static final Key		verifyRounds						= Key.of( "verifyRounds" );
+	public static final Key		attempts							= Key.of( "attempts" );
+	public static final Key		pollSeconds							= Key.of( "pollSeconds" );
+	public static final Key		taskHeartbeatSeconds				= Key.of( "taskHeartbeatSeconds" );
+	public static final Key		abandonedAfterSeconds				= Key.of( "abandonedAfterSeconds" );
+	public static final Key		loadWindowSeconds					= Key.of( "loadWindowSeconds" );
+	public static final Key		taskSeconds							= Key.of( "taskSeconds" );
+	public static final Key		inFlight							= Key.of( "inFlight" );
+	public static final Key		clusterName							= Key.of( "clusterName" );
+
+	/**
+	 * --------------------------------------------------------------------------
+	 * Clustered Task Claim Keys
+	 * --------------------------------------------------------------------------
+	 */
+
+	public static final Key		claimId								= Key.of( "claimId" );
+	public static final Key		occurrenceId						= Key.of( "occurrenceId" );
+	public static final Key		claimedAt							= Key.of( "claimedAt" );
+	public static final Key		finishedAt							= Key.of( "finishedAt" );
+	public static final Key		lastResult							= Key.of( "lastResult" );
+	public static final Key		overlap								= Key.of( "overlap" );
+
+	/**
+	 * Scheduling policy keys: how clustered occurrences are shared out, and what a task does when its
+	 * previous occurrence is still running.
+	 */
+	public static final Key		clusterMode							= Key.of( "clusterMode" );
+	public static final Key		clusterTasks						= Key.of( "clusterTasks" );
+	public static final Key		taskOverlapPolicy					= Key.of( "taskOverlapPolicy" );
+
+	/**
+	 * --------------------------------------------------------------------------
+	 * Shutdown Configuration Keys
+	 * --------------------------------------------------------------------------
+	 */
+
+	public static final Key		shutdownGraceSeconds				= Key.of( "shutdownGraceSeconds" );
+	public static final Key		shutdownInterruptGraceSeconds		= Key.of( "shutdownInterruptGraceSeconds" );
+	public static final Key		shutdown							= Key.of( "shutdown" );
+	public static final Key		graceSeconds						= Key.of( "graceSeconds" );
+	public static final Key		interruptGraceSeconds				= Key.of( "interruptGraceSeconds" );
+
+	/**
+	 * --------------------------------------------------------------------------
 	 * Private Properties
 	 * --------------------------------------------------------------------------
 	 */
@@ -1602,6 +1685,21 @@ public class Key implements Comparable<Key>, Serializable {
 		}
 		if ( obj instanceof Long l && l >= Integer.MIN_VALUE && l <= Integer.MAX_VALUE ) {
 			return Key.of( l.intValue() );
+		}
+		// A BigDecimal names the key its plain number would (0.0 from x - 1 is the key 0, as a whole-number Double is),
+		// not its toString(), which keeps the scale (0.0) or switches to scientific notation (1E+3)
+		if ( obj instanceof java.math.BigDecimal bigDecimal ) {
+			java.math.BigDecimal stripped = bigDecimal.stripTrailingZeros();
+			if ( stripped.scale() <= 0 && stripped.toBigInteger().bitLength() < 32 ) {
+				return Key.of( stripped.intValue() );
+			}
+			return new Key( stripped.toPlainString(), obj );
+		}
+		if ( obj instanceof java.math.BigInteger bigInteger ) {
+			if ( bigInteger.bitLength() < 32 ) {
+				return Key.of( bigInteger.intValue() );
+			}
+			return new Key( bigInteger.toString(), obj );
 		}
 		if ( obj instanceof String str ) {
 			return Key.of( str );

@@ -92,6 +92,34 @@ public class Doc {
 	}
 
 	/**
+	 * A copy of this doc that prints on one line: a {@link Line#LINE} becomes a space, a {@link Line#SOFT} or
+	 * {@link Line#BREAK_PARENT} disappears, and groups and indents become plain arrays. Hard line breaks are kept.
+	 * Used for an expression inside {@code #...#} in a string, which should not be broken across lines.
+	 *
+	 * @return the flattened doc
+	 */
+	public Doc flatten() {
+		Doc flat = new Doc( DocType.ARRAY );
+		for ( Object element : contents ) {
+			if ( element instanceof Doc childDoc ) {
+				if ( childDoc.getDocType() == DocType.LINE_SUFFIX ) {
+					flat.contents.add( childDoc );
+					flat.containsDoc = true;
+				} else {
+					Doc flatChild = childDoc.flatten();
+					flat.contents.addAll( flatChild.contents );
+					flat.containsDoc = flat.containsDoc || flatChild.containsDoc;
+				}
+			} else if ( element == Line.LINE ) {
+				flat.contents.add( " " );
+			} else if ( element != Line.SOFT && element != Line.BREAK_PARENT ) {
+				flat.contents.add( element );
+			}
+		}
+		return flat;
+	}
+
+	/**
 	 * I propagate the willBreak flag up the tree to ensure that if any child node
 	 * will break, the parent will also be marked as willBreak.
 	 * This is technically only applicable to DocType.GROUP, but easier to

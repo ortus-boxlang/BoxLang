@@ -18,6 +18,7 @@
 package ortus.boxlang.runtime.async.tasks;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoField;
@@ -39,7 +40,6 @@ import org.slf4j.Logger;
 
 import ortus.boxlang.runtime.BoxRuntime;
 import ortus.boxlang.runtime.async.executors.BoxExecutor;
-import ortus.boxlang.runtime.cache.providers.ICacheProvider;
 import ortus.boxlang.runtime.context.IBoxContext;
 import ortus.boxlang.runtime.context.IJDBCCapableContext;
 import ortus.boxlang.runtime.context.RequestBoxContext;
@@ -50,7 +50,6 @@ import ortus.boxlang.runtime.events.BoxEvent;
 import ortus.boxlang.runtime.interop.DynamicObject;
 import ortus.boxlang.runtime.net.NetworkUtil;
 import ortus.boxlang.runtime.scopes.Key;
-import ortus.boxlang.runtime.services.CacheService;
 import ortus.boxlang.runtime.services.InterceptorService;
 import ortus.boxlang.runtime.types.Function;
 import ortus.boxlang.runtime.types.IStruct;
@@ -78,17 +77,6 @@ public class ScheduledTask implements Runnable {
 	 * Static Constants
 	 * --------------------------------------------------------------------------
 	 */
-
-	/**
-	 * The prefix used to build the server fixation cache key: {@code {prefix}{taskName}-{schedulerName}}
-	 */
-	private static final String						SERVER_FIXATION_CACHE_KEY_PREFIX	= "bxtasks-server-fixation-";
-
-	/**
-	 * The default lock timeout (in minutes) used by {@link #calculateLockTimeout()} when no better
-	 * estimate can be determined. Mirrors ColdBox's default of 60 minutes.
-	 */
-	private static final long						DEFAULT_LOCK_TIMEOUT_MINUTES		= 60L;
 
 	/**
 	 * --------------------------------------------------------------------------
@@ -200,18 +188,28 @@ public class ScheduledTask implements Runnable {
 	private Boolean									lastBusinessDay						= false;
 
 	/**
-	 * Server fixation: when true, and this task is running in a clustered/multi-server deployment
-	 * sharing the same cache, only ONE server in the cluster will actually execute this task. This is
-	 * enforced via a distributed mutual-exclusion lock stored in the cache named by {@link #cacheName}.
-	 * Ported from ColdBox's {@code onOneServer()} scheduled task feature.
+	 * Whether this task takes part in cluster coordination.
+	 * <p>
+	 * This is a tri-state on purpose: {@code null} inherits the scheduler's own default,
+	 * {@code scheduler.clusterTasks} (itself only meaningful on a node that is clustered), {@code true} opts
+	 * the task in, and {@code false} opts a single task out of an otherwise clustered deployment. A task left
+	 * with this set to {@code false} while other cluster settings remain in place is a normal configuration -
+	 * those settings are simply dormant.
 	 */
-	private Boolean									serverFixation						= false;
+	private Boolean									cluster								= null;
 
 	/**
-	 * The name of the cache to use for server fixation locking. Defaults to whatever is configured
-	 * on the owning scheduler (see {@code SchedulerConfig.cacheName}), or "default" when unbound.
+	 * What to do when a previous occurrence of this task is still running.
+	 * <p>
+	 * {@code "skip"} (default) does not claim the next occurrence while one is live, matching today's
+	 * behavior where a periodic task never runs concurrently with itself. {@code "run"} allows a long
+	 * job to overlap its own next occurrence. {@code null} inherits the scheduler default.
+	 * <p>
+	 * This is enforced when a claim is arbitrated, so it governs a <b>clustered</b> task. An unclustered
+	 * task never reaches that code and keeps its existing local dispatch, where a period makes runs
+	 * serial - {@code overlap="run"} does not make an unclustered task overlap itself.
 	 */
-	private String									cacheName							= "default";
+	private String									overlap								= null;
 
 	/**
 	 * By default tasks execute in an interval frequency which can cause tasks to
@@ -301,6 +299,70 @@ public class ScheduledTask implements Runnable {
 	 * Logger
 	 */
 	private final Logger							logger;
+
+	/**
+	 * Whether this task still accepts new executions being scheduled.
+	 * <p>
+	 * Set to false when its scheduler starts shutting down, so nothing can slip a new execution into an
+	 * executor that is being torn down.
+	 */
+	private volatile boolean						acceptingSubmissions				= true;
+
+	/**
+	 * How many executions of this task are in flight right now
+	 */
+	private final AtomicInteger						runningCount						= new AtomicInteger( 0 );
+
+	/**
+	 * The threads currently executing this task.
+	 * <p>
+	 * A shutdown must be able to interrupt exactly this task's runs. When the task runs on a shared
+	 * executor it is not ours to shut down, so instead of reaching into the pool we interrupt the
+	 * threads we started through this task.
+	 */
+	private final java.util.Set<Thread>				runningThreads						= java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+	/**
+	 * A cron fire or periodic tick running at least this many seconds after it was due is logged as a warning
+	 */
+	private static final long						CRON_LATE_WARNING_SECONDS			= 2;
+
+	/**
+	 * Minimum time between late-fire warnings for the same task
+	 */
+	private static final long						CRON_LATE_WARNING_THROTTLE_MILLIS	= 60_000;
+
+	/**
+	 * When we last logged a late cron fire warning for this task
+	 */
+	private final AtomicLong						lastLateWarningMillis				= new AtomicLong( 0 );
+
+	/**
+	 * The instant the next periodic tick is due. Constraints (day of week, month, time windows, etc.) are judged against
+	 * when a tick was due, not when it ran, so a tick that runs late (e.g. queued on a saturated executor) is never
+	 * pushed across midnight or past a window edge and skipped. Null when the task was not started by an executor.
+	 */
+	private Instant									nextDueInstant						= null;
+
+	/**
+	 * The last time the cron gate was evaluated. Cron fire times after it are due. Reset when the task starts or
+	 * while it is disabled, so a pause is never replayed as a missed fire. Null for tasks that are not cron based.
+	 */
+	private volatile Instant						cronCheckpoint						= null;
+
+	/**
+	 * The date/time the constraints are being judged against. Only set while a constraint check runs.
+	 */
+	private volatile LocalDateTime					constraintTime						= null;
+
+	/**
+	 * The cron fire instant matched by the most recent gate evaluation, or null.
+	 * <p>
+	 * A cron task's occurrence is the fire time it matched, not the poll slot that discovered it. If claim
+	 * arbitration used the poll slot, two nodes whose polls were delayed by different amounts would compute
+	 * different occurrence ids for the same fire and both run it. Consumed by the claim and cleared per tick.
+	 */
+	private volatile Instant						cronFireInstant						= null;
 
 	/**
 	 * BoxLang Timer utility
@@ -467,27 +529,205 @@ public class ScheduledTask implements Runnable {
 	 *              disabled or constrained
 	 */
 	public void run( Boolean force ) {
+		// The executor can still fire a fixed-rate tick after its scheduler has begun shutting down: the gate
+		// closes the moment shutdown is signalled, but the pool is only shut down once the drain starts. Without
+		// this check a periodic task keeps starting new occurrences during the drain - which is exactly the work
+		// shutdown is trying to stop, and what made nodes in the soak appear to schedule tasks after shutdown.
+		// A forced run is an explicit caller request (a manual run), so it is still honoured.
+		if ( !Boolean.TRUE.equals( force ) && !this.acceptingSubmissions ) {
+			debugLog( "run refused: its scheduler is shutting down" );
+			return;
+		}
+
+		Thread current = Thread.currentThread();
+		this.runningCount.incrementAndGet();
+		// Registration, deregistration and interruption all take this lock. Deregistering on its own would leave a
+		// window in which a run has finished but its worker thread is still registered: a shared executor can hand
+		// that thread to another scheduler's task, and intervening here while it was busy would interrupt unrelated
+		// work. While this lock is held the run cannot finish, so the thread it holds cannot be reused.
+		synchronized ( this.runningThreads ) {
+			this.runningThreads.add( current );
+		}
+		try {
+			runInternal( force );
+		} finally {
+			synchronized ( this.runningThreads ) {
+				this.runningThreads.remove( current );
+			}
+			this.runningCount.decrementAndGet();
+		}
+	}
+
+	/**
+	 * Stop accepting new executions for this task. Called when its scheduler begins shutting down.
+	 *
+	 * @return This task
+	 */
+	public ScheduledTask stopAcceptingSubmissions() {
+		this.acceptingSubmissions = false;
+		return this;
+	}
+
+	/**
+	 * Start accepting new executions again. Called when its scheduler starts up.
+	 *
+	 * @return This task
+	 */
+	public ScheduledTask resumeAcceptingSubmissions() {
+		this.acceptingSubmissions = true;
+		return this;
+	}
+
+	/**
+	 * Is this task still allowed to schedule new executions?
+	 *
+	 * @return true when new executions may be scheduled
+	 */
+	public boolean isAcceptingSubmissions() {
+		return this.acceptingSubmissions;
+	}
+
+	/**
+	 * Interrupt every run of this task that is currently executing.
+	 * <p>
+	 * This is what lets a shutdown enforce its timeout: a graceful shutdown waits for in-flight runs,
+	 * and once the wait expires the runs are interrupted and given a further grace period before the
+	 * executor is forced down. Interrupting per task is deliberate - the executor may be shared with
+	 * other schedulers, whose runs must not be touched.
+	 *
+	 * @return The number of runs that were interrupted
+	 */
+	public int interruptRunningTasks() {
+		int interrupted = 0;
+		// Held while interrupting so that a run cannot deregister - and its worker thread cannot be handed to
+		// another task - between the liveness check and the interrupt.
+		synchronized ( this.runningThreads ) {
+			for ( Thread thread : this.runningThreads ) {
+				if ( thread.isAlive() ) {
+					thread.interrupt();
+					interrupted++;
+				}
+			}
+		}
+		if ( interrupted > 0 ) {
+			logger.warn(
+			    "Task [{}] was interrupted mid-run by shutdown after the graceful wait expired ({} run(s))",
+			    this.name,
+			    interrupted
+			);
+		}
+		return interrupted;
+	}
+
+	/**
+	 * Wait for this task's in-flight runs to finish, up to the given deadline.
+	 *
+	 * @param timeout The maximum time to wait
+	 * @param unit    The time unit
+	 *
+	 * @return true when nothing is running any more, false when the wait timed out
+	 */
+	public boolean awaitRunning( long timeout, TimeUnit unit ) {
+		long deadline = System.nanoTime() + unit.toNanos( timeout );
+		while ( this.runningCount.get() > 0 ) {
+			if ( System.nanoTime() >= deadline ) {
+				return false;
+			}
+			try {
+				Thread.sleep( 25 );
+			} catch ( InterruptedException e ) {
+				Thread.currentThread().interrupt();
+				return this.runningCount.get() == 0;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * The number of executions of this task running right now
+	 *
+	 * @return The in-flight execution count
+	 */
+	public int getRunningCount() {
+		return this.runningCount.get();
+	}
+
+	/**
+	 * The actual task execution, see {@link #run(Boolean)}
+	 *
+	 * @param force Whether to force execution or not
+	 */
+	private void runInternal( Boolean force ) {
 
 		debugLog( String.format( "run( force: %b )", force ) );
-		String timerLabel = "task-" + System.currentTimeMillis();
-		timer.start( timerLabel );
+		// Measure this run locally rather than through the shared timer map: the same task can run
+		// concurrently (overlap=run, or a manual run alongside a scheduled one), and two runs sharing
+		// a millisecond-resolution label would collide in that map.
+		long	runStartNanos	= System.nanoTime();
+
+		// When this tick was due, null if forced or not started by an executor. Consumed first so every tick advances it.
+		Instant	dueInstant		= force ? null : consumeDueInstant();
+		if ( dueInstant != null ) {
+			warnIfRanLate( dueInstant );
+		}
 
 		// If disabled or paused
 		if ( !force && isDisabled() ) {
+			// A disabled task is paused, not delayed: do not replay its cron fires when it is enabled again
+			if ( this.cronCheckpoint != null ) {
+				this.cronCheckpoint = Instant.now();
+			}
 			setNextRunTime();
 			return;
 		}
 
 		// Check for constraints of execution
-		if ( !force && isConstrained() ) {
+		if ( !force && ( dueInstant == null ? isConstrained() : isConstrained( dueLocalDateTime( dueInstant ) ) ) ) {
 			setNextRunTime();
 			return;
 		}
 
+		// Cluster coordination: claim this occurrence before running it. A forced (manual) run is not
+		// claimed - "run now" is an operator action, not a scheduled occurrence.
+		// A cron task claims the fire time it matched rather than the poll slot that found it; the value is
+		// consumed here so a later tick can never inherit it.
+		Instant claimAnchor = this.cronFireInstant != null ? this.cronFireInstant : dueInstant;
+		this.cronFireInstant = null;
+
+		TaskClusterClaim.Claim clusterClaim = null;
+		if ( !force ) {
+			try {
+				clusterClaim = TaskClusterClaim.attempt( this, claimAnchor );
+			} catch ( Throwable t ) {
+				// A coordination-store failure must not escape. An exception thrown out of a periodic Runnable
+				// cancels every future execution of the task, so one transient cache error would silently stop
+				// this schedule for good. Skip the occurrence and let the next tick try again.
+				logger.error(
+				    "Task [{}] could not be claimed from the cluster and will be skipped for this occurrence: {}",
+				    name,
+				    t.getMessage(),
+				    t
+				);
+				setNextRunTime();
+				return;
+			}
+			if ( clusterClaim == null && TaskClusterClaim.isClustered( this ) ) {
+				// Clustered, but another node owns this occurrence or it is already handled
+				setNextRunTime();
+				return;
+			}
+		}
+
 		// Mark the task as it will run now for the first time
 		this.stats.put( "neverRun", false );
-		ClassLoader oldClassLoader = Thread.currentThread().getContextClassLoader();
+		boolean		clusterRunFailed		= false;
+		boolean		clusterRunInterrupted	= false;
+		ClassLoader	oldClassLoader			= Thread.currentThread().getContextClassLoader();
 		try {
+			if ( clusterClaim != null ) {
+				// Keep the claim alive for as long as the job runs, and detect a lost claim while it runs
+				clusterClaim.startHeartbeat();
+			}
 			RequestBoxContext.setCurrent( this.taskContext );
 			if ( this.taskContext.getRequestContext() != null ) {
 				Thread.currentThread().setContextClassLoader( this.taskContext.getRequestContext().getRequestClassLoader() );
@@ -596,6 +836,8 @@ public class ScheduledTask implements Runnable {
 				e = new BoxRuntimeException( "A low level exception occurred when running the scheduled task: " + t.getMessage(), t );
 			}
 
+			clusterRunFailed		= true;
+			clusterRunInterrupted	= isInterruption( t );
 			final Exception exception = e;
 			// store failures
 			( ( AtomicInteger ) this.stats.get( "totalFailures" ) ).incrementAndGet();
@@ -633,9 +875,30 @@ public class ScheduledTask implements Runnable {
 				logger.error( "Error running task " + name + " after/error handlers: " + afterException.getMessage(), afterException );
 			}
 		} finally {
+			// Record the cluster outcome first, so the claim is released as soon as the job is done.
+			// An interrupted run is recorded as abandoned rather than failed: the job did not finish,
+			// so nobody may treat the occurrence as completed, and nobody may re-run it either.
+			// Guarded on its own: this reads the coordination store, and a failure there must not skip the
+			// local cleanup below (request context, class loader, JDBC connections).
+			if ( clusterClaim != null ) {
+				// A task that catches InterruptedException, restores the flag and returns normally was still cut
+				// short by shutdown, so the thread's interrupt status counts as an interruption too.
+				boolean	interrupted	= clusterRunInterrupted || Thread.currentThread().isInterrupted();
+				// `interrupted` is its own status, not `abandoned`. The two mean different things:
+				// interrupted - this node was told to stop and cut its own run short. A deliberate shutdown.
+				// abandoned - the runner disappeared and a peer had to pronounce the run dead.
+				// Collapsing them conflated an orderly shutdown with a crash in both the logs and the metrics.
+				String	outcome		= interrupted ? "interrupted" : ( clusterRunFailed ? "failed" : "success" );
+				try {
+					clusterClaim.finish( outcome, null );
+				} catch ( Throwable t ) {
+					logger.error( "Task [{}] could not record its cluster outcome [{}]: {}", name, outcome, t.getMessage(), t );
+				}
+			}
+
 			// Store finalization stats
 			this.stats.put( "lastRun", getNow() );
-			( ( AtomicLong ) this.stats.get( "lastExecutionTime" ) ).set( timer.stopAndGetMillis( timerLabel ) );
+			( ( AtomicLong ) this.stats.get( "lastExecutionTime" ) ).set( ( System.nanoTime() - runStartNanos ) / 1_000_000L );
 			( ( AtomicInteger ) this.stats.get( "totalRuns" ) ).incrementAndGet();
 			try {
 				// Call internal cleanups event
@@ -661,6 +924,25 @@ public class ScheduledTask implements Runnable {
 	}
 
 	/**
+	 * Is this throwable an interruption, directly or anywhere in its cause chain? Used so a run cut
+	 * short by shutdown is recorded as abandoned rather than failed.
+	 *
+	 * @param throwable The throwable to inspect
+	 *
+	 * @return true when an InterruptedException is involved
+	 */
+	private static boolean isInterruption( Throwable throwable ) {
+		Throwable current = throwable;
+		while ( current != null ) {
+			if ( current instanceof InterruptedException ) {
+				return true;
+			}
+			current = current.getCause();
+		}
+		return Thread.currentThread().isInterrupted();
+	}
+
+	/**
 	 * Get the last result of the task
 	 *
 	 * @return The last result of the task as an Optional
@@ -679,6 +961,18 @@ public class ScheduledTask implements Runnable {
 	 *         ScheduledFuture if the task was not registered
 	 */
 	public ScheduledFuture<?> start() {
+		// Once a shutdown has begun nothing may be submitted into a pool that is being torn down
+		if ( !this.acceptingSubmissions ) {
+			logger.warn( "Task [{}] refused to schedule: its scheduler is shutting down", this.name );
+			return null;
+		}
+
+		// A task built straight off an executor (executor.newTask(...).start()) never passes through
+		// BaseScheduler.startupTask(), which is where the cluster policy is enforced. Without this it would be
+		// accepted here and only fail later, inside the claim path, where the error is logged and the occurrence
+		// silently skipped.
+		BaseScheduler.validateClusterPeriod( this, hasScheduler() ? getScheduler().getSchedulerName() : null );
+
 		// If we have overlaps and the spaced delay is 0 then grab it from the period
 		if ( this.noOverlaps && this.spacedDelay == 0 ) {
 			this.spacedDelay = this.period;
@@ -706,6 +1000,16 @@ public class ScheduledTask implements Runnable {
 		// boundary counted from that start time instead of firing immediately on registration.
 		if ( this.period > 0 && this.initialDelay == 0 && this.startTime.length() > 0 ) {
 			calculateStartTimeAlignedDelay();
+		}
+
+		// Remember when the first tick is due. Fixed-delay tasks have no backlog, so they are judged by the time they run.
+		this.nextDueInstant = this.spacedDelay > 0
+		    ? null
+		    : Instant.now().plus( Duration.of( this.initialDelay, this.timeUnit.toChronoUnit() ) );
+
+		// Starting (or restarting) a cron task begins a fresh window, downtime is not replayed as missed fires
+		if ( this.cronCheckpoint != null ) {
+			this.cronCheckpoint = Instant.now();
 		}
 
 		// Log it
@@ -933,15 +1237,55 @@ public class ScheduledTask implements Runnable {
 	 * task can be ran at that point in time
 	 */
 	public boolean isConstrained() {
-		debugLog( "isConstrained" );
+		return isConstrained( getNow() );
+	}
 
-		var now = getNow();
+	/**
+	 * Same as {@link #isConstrained()}, but judges the constraints against the given date/time instead of now.
+	 * The runtime passes the time a tick was due, so a tick that runs late is not skipped by crossing midnight
+	 * or a time window.
+	 *
+	 * @param at The date/time to evaluate the constraints against
+	 */
+	public boolean isConstrained( LocalDateTime at ) {
+		this.constraintTime = at;
+		try {
+			return checkConstraints();
+		} finally {
+			this.constraintTime = null;
+		}
+	}
+
+	/**
+	 * The date/time the constraints are being judged against: the tick's due time, or the matched cron fire time.
+	 * Outside of a constraint check this is now.
+	 *
+	 * @return The constraint date/time
+	 */
+	public LocalDateTime getConstraintTime() {
+		LocalDateTime time = this.constraintTime;
+		return time != null ? time : getNow();
+	}
+
+	/**
+	 * Sets the cron checkpoint. Used by tests.
+	 */
+	ScheduledTask setCronCheckpoint( Instant cronCheckpoint ) {
+		this.cronCheckpoint = cronCheckpoint;
+		return this;
+	}
+
+	private boolean checkConstraints() {
+		debugLog( "isConstrained" );
 
 		// When lambda that dictates if the task can be scheduled/ran: true => yes,
 		// false => no
 		if ( whenPredicate != null && whenPredicate.test( this ) == false ) {
 			return true;
 		}
+
+		// The when predicate (e.g. the cron gate) can move the constraint time to the matched fire time
+		LocalDateTime now = getConstraintTime();
 
 		// Do we have a day of the month constraint? and the same as the running
 		// date/time? Else skip it
@@ -961,13 +1305,13 @@ public class ScheduledTask implements Runnable {
 
 		// Do we have a first business day constraint
 		if ( firstBusinessDay &&
-		    now.getDayOfMonth() != DateTimeHelper.getFirstBusinessDayOfTheMonth( getTimezone() ).getDayOfMonth() ) {
+		    now.getDayOfMonth() != DateTimeHelper.getFirstBusinessDayOfTheMonth( "00:00", false, now ).getDayOfMonth() ) {
 			return true;
 		}
 
 		// Do we have a last business day constraint
 		if ( lastBusinessDay &&
-		    now.getDayOfMonth() != DateTimeHelper.getLastBusinessDayOfTheMonth( getTimezone() ).getDayOfMonth() ) {
+		    now.getDayOfMonth() != DateTimeHelper.getLastBusinessDayOfTheMonth( "00:00", false, now ).getDayOfMonth() ) {
 			return true;
 		}
 
@@ -1007,11 +1351,9 @@ public class ScheduledTask implements Runnable {
 			}
 		}
 
-		// Server fixation: in a clustered deployment, only the server holding the distributed lock
-		// may run this task. All other servers are constrained.
-		if ( serverFixation && !canRunOnThisServer() ) {
-			return true;
-		}
+		// Cluster coordination is deliberately NOT evaluated here. This method is a side-effect free
+		// predicate, while claiming an occurrence writes records and waits through settle rounds. The
+		// claim lives in runInternal(), after the constraints pass and before the job executes.
 
 		return false;
 	}
@@ -1029,22 +1371,23 @@ public class ScheduledTask implements Runnable {
 	}
 
 	/**
-	 * Enable server fixation for this task. When a multi-server/clustered deployment runs the same
-	 * scheduler configuration on every node, this makes the task actually execute on only ONE server
-	 * in the cluster, using a distributed cache as a mutual-exclusion lock, instead of firing
-	 * redundantly on every node.
-	 *
-	 * Ported from ColdBox's {@code onOneServer()} scheduled task feature.
-	 *
-	 * Note: cluster schedule synchronization (realigning a newly-joined server's initial delay to
-	 * match an already-established lock anchor) is not yet implemented; each server currently
-	 * schedules its own polling independently and simply defers execution to the lock holder.
+	 * Opt this task into cluster coordination: when the same scheduler configuration runs on every
+	 * node of a cluster, the task will normally execute on one node per occurrence, spread across the
+	 * nodes, instead of firing redundantly everywhere.
+	 * <p>
+	 * <b>Coordination is best effort.</b> The cache offers no atomic create, so two nodes racing for the same
+	 * occurrence can, in a narrow window, both run it. A lost claim is detected and logged, but the duplicate's
+	 * side effects cannot be undone - so a clustered task should be safe to run more than once.
+	 * <p>
+	 * This is the public switch for clustered coordination. It sets the task's participation to
+	 * {@code true}; the deployment-wide {@code scheduler.clusterMode} decides how nodes coordinate (eager or
+	 * balanced). See {@link TaskClusterClaim} for the protocol.
 	 *
 	 * @return The ScheduledTask instance
 	 */
 	public ScheduledTask onOneServer() {
 		debugLog( "onOneServer" );
-		return setServerFixation( true );
+		return setCluster( true );
 	}
 
 	/**
@@ -1718,12 +2061,159 @@ public class ScheduledTask implements Runnable {
 		TimeUnit									pollUnit		= TimeUnit.SECONDS;
 		long										initialDelayMs	= cronExpr.nextFireDelayMillis( this.getTimezone() );
 
+		// Track when the cron gate was last evaluated, so a tick that runs late (e.g. queued behind other tasks on a
+		// saturated executor) still fires for the cron time it has already passed, instead of being silently skipped.
+		this.cronCheckpoint = Instant.now();
+
 		this.setMetaKey( "cronExpression", expression );
 		this.delay( initialDelayMs, TimeUnit.MILLISECONDS )
 		    .every( pollPeriod, pollUnit )
-		    .when( task -> cronExpr.matches( task.getNow() ) );
+		    .when( task -> task.isCronDue( cronExpr, pollPeriod ) );
 
 		return this;
+	}
+
+	/**
+	 * Decides if a cron-scheduled tick should run. It fires if any cron fire time falls between the previous evaluation
+	 * and now, so late ticks still run. Several fire times missed in one window collapse into a single run.
+	 *
+	 * @param cron        The cron expression
+	 * @param pollSeconds The polling period in seconds
+	 *
+	 * @return true if the task is due
+	 */
+	private boolean isCronDue( ortus.boxlang.runtime.async.CronExpression cron, long pollSeconds ) {
+		Instant			nowInstant	= Instant.now();
+		LocalDateTime	now			= LocalDateTime.ofInstant( nowInstant, getTimezone() );
+		LocalDateTime	start		= LocalDateTime.ofInstant( this.cronCheckpoint == null ? nowInstant : this.cronCheckpoint, getTimezone() );
+
+		// One clock read for both the checkpoint and the window end, so a fire on the boundary is never counted twice
+		this.cronCheckpoint = nowInstant;
+
+		// The wall clock moved backwards (e.g. a DST change): evaluate just the last poll period, like a plain wall-clock match
+		if ( !start.isBefore( now ) ) {
+			start = now.minusSeconds( pollSeconds );
+		}
+
+		var window = cron.fireTimesBetween( start, now );
+		if ( window.isEmpty() ) {
+			return false;
+		}
+
+		// Judge the calendar constraints and exclusions against the matched fire time, not the polling slot that found it
+		this.constraintTime		= window.get().last();
+		// Remember it for claim arbitration: the occurrence this tick represents is that fire, not this poll
+		this.cronFireInstant	= window.get().last().atZone( getTimezone() ).toInstant();
+		warnIfLate( cron, window.get(), now );
+		return true;
+	}
+
+	/**
+	 * Logs a warning when a cron fire ran noticeably late or fire times were collapsed, with a hint to
+	 * increase the executor's threads when it is saturated. Throttled per task so a busy pool does not flood the log.
+	 */
+	private void warnIfLate( ortus.boxlang.runtime.async.CronExpression cron, ortus.boxlang.runtime.async.CronExpression.FireWindow window,
+	    LocalDateTime now ) {
+		long lateSeconds = Duration.between( window.last(), now ).getSeconds();
+		if ( lateSeconds < CRON_LATE_WARNING_SECONDS && window.count() == 1 ) {
+			return;
+		}
+
+		StringBuilder message = new StringBuilder()
+		    .append( "Scheduled task [" ).append( this.name ).append( "] with cron [" ).append( cron.getExpression() )
+		    .append( "] ran " ).append( lateSeconds ).append( "s late (due " ).append( window.last() )
+		    .append( ", ran " ).append( now ).append( ")." );
+		if ( window.count() > 1 ) {
+			message.append( " " ).append( window.count() ).append( " due times were collapsed into a single run." );
+		}
+		logLateWarning( message );
+	}
+
+	/**
+	 * Logs a warning when a periodic tick ran noticeably after the time it was due.
+	 *
+	 * @param dueInstant The instant the tick was due
+	 */
+	private void warnIfRanLate( Instant dueInstant ) {
+		long lateSeconds = Duration.between( dueInstant, Instant.now() ).getSeconds();
+		if ( lateSeconds >= CRON_LATE_WARNING_SECONDS ) {
+			logLateWarning( new StringBuilder()
+			    .append( "Scheduled task [" ).append( this.name ).append( "] ran " ).append( lateSeconds )
+			    .append( "s late (due " ).append( dueLocalDateTime( dueInstant ) ).append( ")." ) );
+		}
+	}
+
+	/**
+	 * Logs a late-run warning, with a hint to increase the executor's threads when it is saturated.
+	 * Throttled per task so a busy pool does not flood the log.
+	 *
+	 * @param message The warning message
+	 */
+	private void logLateWarning( StringBuilder message ) {
+		long	nowMillis	= System.currentTimeMillis();
+		long	lastWarned	= this.lastLateWarningMillis.get();
+		if ( nowMillis - lastWarned < CRON_LATE_WARNING_THROTTLE_MILLIS
+		    || !this.lastLateWarningMillis.compareAndSet( lastWarned, nowMillis ) ) {
+			return;
+		}
+
+		try {
+			BoxExecutor	exec		= getExecutor();
+			int			poolSize	= exec.getPoolSize();
+			int			active		= exec.getActiveCount();
+			int			queued		= exec.getQueue() == null ? 0 : exec.getQueue().size();
+			if ( queued > 0 || ( poolSize > 0 && active >= poolSize ) ) {
+				message.append( " Executor [" ).append( exec.name() ).append( "] is saturated (" )
+				    .append( active ).append( " of " ).append( poolSize ).append( " threads busy, " )
+				    .append( queued ).append( " queued). Consider increasing its thread count to at least " )
+				    .append( poolSize + queued ).append( "." );
+				if ( this.scheduler != null ) {
+					message.append( " The pool size comes from the [" )
+					    .append( BoxRuntime.getInstance().getConfiguration().scheduler.executor )
+					    .append( "] executor's threads setting in boxlang.json (scheduler [" )
+					    .append( this.scheduler.getSchedulerName() )
+					    .append( "], executor [" ).append( exec.name() ).append( "])." );
+				}
+			}
+		} catch ( Exception e ) {
+			// The executor details are only a diagnostic hint, never fail the run because of them
+		}
+
+		this.logger.warn( message.toString() );
+	}
+
+	/**
+	 * Returns the instant the current periodic tick was due and advances to the next one.
+	 * Executors run a fixed-rate task's ticks in order, so each run consumes exactly one due slot.
+	 *
+	 * @return The due instant, or null if this task was not started by an executor or has no schedule slots
+	 */
+	synchronized Instant consumeDueInstant() {
+		Instant due = this.nextDueInstant;
+		if ( due == null ) {
+			return null;
+		}
+		this.nextDueInstant = this.period > 0 && this.spacedDelay <= 0
+		    ? due.plus( Duration.of( this.period, this.timeUnit.toChronoUnit() ) )
+		    : null;
+		return due;
+	}
+
+	/**
+	 * Sets when the next tick is due. Used by tests.
+	 */
+	synchronized ScheduledTask setNextDueInstant( Instant nextDueInstant ) {
+		this.nextDueInstant = nextDueInstant;
+		return this;
+	}
+
+	/**
+	 * Converts a tick's due instant to a local date/time in the task's timezone. A due time can never be
+	 * in the future, so one that is (e.g. the executor ran a tick early) is clamped to now.
+	 */
+	private LocalDateTime dueLocalDateTime( Instant dueInstant ) {
+		Instant now = Instant.now();
+		return LocalDateTime.ofInstant( dueInstant.isAfter( now ) ? now : dueInstant, getTimezone() );
 	}
 
 	/**
@@ -2091,152 +2581,6 @@ public class ScheduledTask implements Runnable {
 	public void cleanupTaskRun() {
 		debugLog( "cleanupTaskRun" );
 		// This cleanup is done by the runtime once a thread is done processing a request
-	}
-
-	/**
-	 * --------------------------------------------------------------------------
-	 * Server Fixation / Clustering
-	 * --------------------------------------------------------------------------
-	 * These methods support running the same scheduler configuration on every node of a
-	 * multi-server/clustered deployment while only actually executing a given task on ONE
-	 * of those servers, using a shared cache as a distributed mutual-exclusion lock.
-	 */
-
-	/**
-	 * Checks if this server is allowed to run this task right now. This is the actual gate behind
-	 * {@link #onOneServer()}: it atomically get-or-sets a lock entry in the configured cache
-	 * ({@link #cacheName}) and compares the entry's recorded host/IP against this JVM's own, as
-	 * tracked in {@code stats.inetHost}/{@code stats.localIp}.
-	 *
-	 * The lock is deliberately NOT actively cleared after a successful run. It is left to expire
-	 * naturally per its TTL (see {@link #calculateLockTimeout()}), so that a failed/crashed server's
-	 * lock releases automatically (failover) without another server racing to grab it mid-cycle.
-	 *
-	 * @return true if this server holds the lock and may run the task, false if it is constrained
-	 */
-	public boolean canRunOnThisServer() {
-		ICacheProvider	cache			= getServerFixationCache();
-		String			cacheKey		= getServerFixationCacheKey();
-		long			timeoutSeconds	= calculateLockTimeout() * 60L;
-
-		// Atomic get-or-set: the first server to reach this "wins" the lock for the TTL window
-		IStruct			lockInfo		= ( IStruct ) cache.getOrSet(
-		    cacheKey,
-		    () -> buildServerFixationEntry( null ),
-		    timeoutSeconds
-		);
-
-		String			myHost			= ( String ) this.stats.get( "inetHost" );
-		String			myIp			= ( String ) this.stats.get( "localIp" );
-		boolean			weHoldTheLock	= myHost.equals( lockInfo.get( "serverHost" ) )
-		    && myIp.equals( lockInfo.get( "serverIp" ) );
-
-		// If we already hold the lock, refresh/extend it, preserving the original schedule anchor
-		if ( weHoldTheLock ) {
-			cache.set(
-			    cacheKey,
-			    buildServerFixationEntry( ( LocalDateTime ) lockInfo.get( "scheduleStart" ) ),
-			    timeoutSeconds
-			);
-		}
-
-		return weHoldTheLock;
-	}
-
-	/**
-	 * Builds the struct stored in the cache to represent this server's claim on the task's lock.
-	 *
-	 * @param existingAnchor The original {@code scheduleStart} anchor to preserve across a lock
-	 *                       refresh, or null to anchor it to right now (first time the lock is set)
-	 *
-	 * @return The lock entry struct
-	 */
-	private IStruct buildServerFixationEntry( LocalDateTime existingAnchor ) {
-		return Struct.ofNonConcurrent(
-		    "name", getName(),
-		    "lockOn", getNow(),
-		    "serverHost", this.stats.get( "inetHost" ),
-		    "serverIp", this.stats.get( "localIp" ),
-		    "nextRun", this.stats.get( "nextRun" ),
-		    "scheduleStart", existingAnchor != null ? existingAnchor : getNow(),
-		    "period", this.period,
-		    "timeUnit", this.timeUnit.toString()
-		);
-	}
-
-	/**
-	 * Builds the cache key used to store this task's server fixation lock entry.
-	 *
-	 * @return The cache key
-	 */
-	private String getServerFixationCacheKey() {
-		return SERVER_FIXATION_CACHE_KEY_PREFIX + getName() + "-" + ( hasScheduler() ? getScheduler().getSchedulerName() : "" );
-	}
-
-	/**
-	 * Resolves the cache provider to use for server fixation locking, using the configured
-	 * {@link #cacheName}, falling back to the runtime's default cache if it doesn't exist.
-	 *
-	 * @return The cache provider to use for locking
-	 */
-	private ICacheProvider getServerFixationCache() {
-		CacheService cacheService = BoxRuntime.getInstance().getCacheService();
-		return cacheService.hasCache( this.cacheName ) ? cacheService.getCache( this.cacheName ) : cacheService.getDefaultCache();
-	}
-
-	/**
-	 * Sizes the server fixation lock's TTL in minutes.
-	 *
-	 * For date-based constraints (monthly {@code dayOfTheMonth}, {@code firstBusinessDay},
-	 * {@code lastBusinessDay}) this task is internally polled far more often than its real cadence
-	 * and gated by {@link #isConstrained()}, so {@link #period}/{@link #timeUnit} reflects the poll
-	 * interval, NOT the real ~monthly gap. This computes the REAL next occurrence instead and sizes
-	 * the TTL as the minutes until that real occurrence.
-	 *
-	 * Otherwise, it falls back to converting {@link #period}/{@link #timeUnit} (or
-	 * {@link #spacedDelay}/{@link #timeUnit}) to minutes directly, which is correct for non-date-based
-	 * tasks (hourly, daily, weekly, {@code every()}) since their poll interval IS their real cadence.
-	 *
-	 * @return The lock timeout in minutes
-	 */
-	public long calculateLockTimeout() {
-		LocalDateTime	now				= getNow();
-		String			validatedTime	= this.taskTime.length() > 0 ? this.taskTime : "00:00";
-
-		if ( this.dayOfTheMonth > 0 ) {
-			LocalDateTime nextOccurrence = DateTimeHelper.getNextDayOfMonthOccurrence( this.dayOfTheMonth, validatedTime, false, now );
-			if ( now.compareTo( nextOccurrence ) >= 0 ) {
-				nextOccurrence = DateTimeHelper.getNextDayOfMonthOccurrence( this.dayOfTheMonth, validatedTime, true, now );
-			}
-			return Duration.between( now, nextOccurrence ).toMinutes();
-		}
-
-		if ( this.firstBusinessDay ) {
-			LocalDateTime nextOccurrence = DateTimeHelper.getFirstBusinessDayOfTheMonth( validatedTime, false, now );
-			if ( now.compareTo( nextOccurrence ) >= 0 ) {
-				nextOccurrence = DateTimeHelper.getFirstBusinessDayOfTheMonth( validatedTime, true, now );
-			}
-			return Duration.between( now, nextOccurrence ).toMinutes();
-		}
-
-		if ( this.lastBusinessDay ) {
-			LocalDateTime nextOccurrence = DateTimeHelper.getLastBusinessDayOfTheMonth( validatedTime, false, now );
-			if ( now.compareTo( nextOccurrence ) >= 0 ) {
-				nextOccurrence = DateTimeHelper.getLastBusinessDayOfTheMonth( validatedTime, true, now );
-			}
-			return Duration.between( now, nextOccurrence ).toMinutes();
-		}
-
-		// Non-date-based tasks: the poll interval IS the real cadence
-		long amount = this.spacedDelay != 0 ? this.spacedDelay : this.period;
-		if ( amount > 0 ) {
-			long minutes = TimeUnit.MINUTES.convert( amount, this.timeUnit );
-			if ( minutes > 0 ) {
-				return minutes;
-			}
-		}
-
-		return DEFAULT_LOCK_TIMEOUT_MINUTES;
 	}
 
 	/**
@@ -2785,32 +3129,68 @@ public class ScheduledTask implements Runnable {
 	}
 
 	/**
-	 * Get whether server fixation is enabled for this task. See {@link #onOneServer()}.
+	 * Get whether this task takes part in cluster coordination.
+	 * <p>
+	 * Tri-state: {@code null} inherits {@code cluster.enabled}, {@code true} opts in, {@code false}
+	 * opts this one task out of an otherwise clustered deployment.
+	 *
+	 * @return The participation flag, or null to inherit
 	 */
-	public Boolean getServerFixation() {
-		return this.serverFixation;
+	public Boolean getCluster() {
+		return this.cluster;
 	}
 
 	/**
-	 * Set whether server fixation is enabled for this task. See {@link #onOneServer()}.
+	 * Set whether this task takes part in cluster coordination.
+	 *
+	 * @param cluster true to opt in, false to opt out, null to inherit the deployment default
+	 *
+	 * @return This task
 	 */
-	public ScheduledTask setServerFixation( Boolean serverFixation ) {
-		this.serverFixation = serverFixation;
+	public ScheduledTask setCluster( Boolean cluster ) {
+		this.cluster = cluster;
 		return this;
 	}
 
 	/**
-	 * Get the name of the cache used for server fixation locking.
+	 * Get whether this task is clustered. Retained as an alias for {@link #getCluster()} so existing
+	 * callers keep working; a task that has not opted in or out is not considered clustered.
+	 *
+	 * @return true when this task is explicitly clustered
 	 */
-	public String getCacheName() {
-		return this.cacheName;
+	public Boolean getServerFixation() {
+		return Boolean.TRUE.equals( this.cluster );
 	}
 
 	/**
-	 * Set the name of the cache used for server fixation locking.
+	 * Set whether this task is clustered. Retained as an alias for {@link #setCluster(Boolean)}.
+	 *
+	 * @param serverFixation true to cluster this task
+	 *
+	 * @return This task
 	 */
-	public ScheduledTask setCacheName( String cacheName ) {
-		this.cacheName = cacheName;
+	public ScheduledTask setServerFixation( Boolean serverFixation ) {
+		return setCluster( Boolean.TRUE.equals( serverFixation ) );
+	}
+
+	/**
+	 * Get the overlap policy for this task: what to do when the previous occurrence is still running.
+	 *
+	 * @return "skip", "run", or null to inherit the scheduler default
+	 */
+	public String getOverlap() {
+		return this.overlap;
+	}
+
+	/**
+	 * Set the overlap policy for this task.
+	 *
+	 * @param overlap "skip" to drop an occurrence while one is live, "run" to overlap, null to inherit
+	 *
+	 * @return This task
+	 */
+	public ScheduledTask setOverlap( String overlap ) {
+		this.overlap = overlap;
 		return this;
 	}
 
@@ -2971,6 +3351,42 @@ public class ScheduledTask implements Runnable {
 	}
 
 	/**
+	 * Get a meta value by key.
+	 *
+	 * @param key The key to read
+	 *
+	 * @return The value, or null when absent
+	 */
+	public Object getMetaKey( String key ) {
+		return this.meta.get( Key.of( key ) );
+	}
+
+	/**
+	 * The cron expression this task was configured with, if any.
+	 * <p>
+	 * Read from the task metadata, where {@code cron()} records it, so claim arbitration can identify
+	 * which cron fire time an occurrence belongs to.
+	 *
+	 * @return The cron expression, or null when this is not a cron task
+	 */
+	public String getCronExpression() {
+		Object expression = getMetaKey( "cronExpression" );
+		return expression == null ? null : expression.toString();
+	}
+
+	/**
+	 * The task's period expressed in milliseconds, which is what occurrence bucketing needs.
+	 *
+	 * @return The period in milliseconds, or 0 when the task has no fixed period
+	 */
+	public long getPeriodMillis() {
+		if ( this.period <= 0 || this.timeUnit == null ) {
+			return 0;
+		}
+		return this.timeUnit.toMillis( this.period );
+	}
+
+	/**
 	 * Delete a meta key/value pair in the meta struct.
 	 *
 	 * @param key The key to delete
@@ -3096,6 +3512,35 @@ public class ScheduledTask implements Runnable {
 	public ScheduledTask setOnTaskFailure( BiConsumer<ScheduledTask, Exception> onTaskFailure ) {
 		this.onTaskFailure = onTaskFailure;
 		return this;
+	}
+
+	/**
+	 * Run this task on a specific named executor instead of its scheduler's. The executor must exist and be a scheduled executor,
+	 * otherwise a warning is logged and the scheduler's executor is used.
+	 *
+	 * @param executorName The name of the executor
+	 *
+	 * @return This task
+	 */
+	public ScheduledTask useExecutor( String executorName ) {
+		var asyncService = BoxRuntime.getInstance().getAsyncService();
+		if ( !asyncService.hasExecutor( executorName ) ) {
+			this.logger.warn( "Task [{}] executor [{}] does not exist, using the scheduler's executor", this.name, executorName );
+		} else if ( ! ( asyncService.getExecutor( executorName ).executor() instanceof ortus.boxlang.runtime.async.executors.BoxScheduledExecutor ) ) {
+			this.logger.warn( "Task [{}] executor [{}] is not a scheduled executor, using the scheduler's executor", this.name, executorName );
+		} else {
+			this.executor = asyncService.getExecutor( executorName );
+		}
+		return this;
+	}
+
+	/**
+	 * The executor this task will run on, resolving to its scheduler's executor when it has none of its own. Visible for testing.
+	 *
+	 * @return The executor
+	 */
+	public BoxExecutor getExecutorForTest() {
+		return getExecutor();
 	}
 
 	/**

@@ -1226,12 +1226,15 @@ public class BoxLexerCustom extends BoxLexer {
 	}
 
 	/**
-	 * Given a position in the input stream, skip over any whitespace characters
-	 * and return the position of the next non-whitespace character.
+	 * Given a position in the input stream, skip over any whitespace characters and comments
+	 * and return the position of the next significant character.
+	 * <p>
+	 * Comments are skipped so a keyword followed by a comment is still read as the keyword: in an {@code else}
+	 * followed by a line or block comment and then a block, the {@code /} starts the comment, not a division.
 	 *
 	 * @param pos the position in the input stream
 	 *
-	 * @return the position of the next non-whitespace character
+	 * @return the position of the next non-whitespace, non-comment character
 	 */
 	private int skipWhiteSpace( int pos ) {
 		int nextChar = getInputStream().LA( pos );
@@ -1240,6 +1243,28 @@ public class BoxLexerCustom extends BoxLexer {
 		while ( Character.isWhitespace( nextChar ) ) {
 			nextChar = getInputStream().LA( ++pos );
 		}
+
+		// skip single line comments
+		if ( nextChar == '/' && getInputStream().LA( pos + 1 ) == '/' ) {
+			pos++;
+			while ( nextChar != '\n' && nextChar != '\r' && nextChar != CharStream.EOF ) {
+				nextChar = getInputStream().LA( ++pos );
+			}
+			return skipWhiteSpace( pos );
+		}
+
+		// skip multi-line comments
+		if ( nextChar == '/' && getInputStream().LA( pos + 1 ) == '*' ) {
+			pos++;
+			nextChar = getInputStream().LA( ++pos );
+			while ( nextChar != CharStream.EOF ) {
+				nextChar = getInputStream().LA( ++pos );
+				if ( nextChar == '*' && getInputStream().LA( pos + 1 ) == '/' ) {
+					return skipWhiteSpace( pos + 2 );
+				}
+			}
+		}
+
 		return pos;
 	}
 

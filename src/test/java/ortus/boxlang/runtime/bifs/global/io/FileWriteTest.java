@@ -25,6 +25,7 @@ import static org.junit.Assert.assertTrue;
 import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.net.URI;
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 import org.junit.jupiter.api.AfterAll;
@@ -248,6 +249,175 @@ public class FileWriteTest {
 		    context );
 
 		assertThat( FileSystemUtil.readString( testTextFile ) ).isEqualTo( "original-appended" );
+	}
+
+	@DisplayName( "It preserves binary data written through an open write-mode file object" )
+	@Test
+	public void testWriteBinaryThroughWriteModeFileObject() throws IOException {
+		String	binaryFile	= tmpDirectory + "/binary-write-mode.bin";
+		byte[]	ramp		= new byte[ 4096 ];
+		for ( int i = 0; i < ramp.length; i++ ) {
+			ramp[ i ] = ( byte ) ( i % 256 );
+		}
+		if ( FileSystemUtil.exists( binaryFile ) ) {
+			FileSystemUtil.deleteFile( binaryFile );
+		}
+		variables.put( Key.of( "testFile" ), Path.of( binaryFile ).toAbsolutePath().toString() );
+		variables.put( Key.of( "binaryContent" ), ramp );
+		instance.executeSource(
+		    """
+		    fileObj = fileOpen( testFile, "write" );
+		    fileWrite( fileObj, binaryContent );
+		    fileClose( fileObj );
+		    """,
+		    context );
+
+		assertThat( FileSystemUtil.readBinary( binaryFile ) ).isEqualTo( ramp );
+	}
+
+	@DisplayName( "It preserves binary data written in chunks through an open write-mode file object" )
+	@Test
+	public void testWriteBinaryChunksThroughWriteModeFileObject() throws IOException {
+		String	binaryFile	= tmpDirectory + "/binary-chunks-write-mode.bin";
+		byte[]	contents	= new byte[ 1024 ];
+		for ( int i = 0; i < contents.length; i++ ) {
+			contents[ i ] = ( byte ) ( ( i * 7 ) % 256 );
+		}
+		if ( FileSystemUtil.exists( binaryFile ) ) {
+			FileSystemUtil.deleteFile( binaryFile );
+		}
+		variables.put( Key.of( "testFile" ), Path.of( binaryFile ).toAbsolutePath().toString() );
+		variables.put( Key.of( "chunk" ), contents );
+		instance.executeSource(
+		    """
+		    fileObj = fileOpen( testFile, "write" );
+		    for( i = 1; i <= 4; i++ ) {
+		    	fileWrite( fileObj, chunk );
+		    }
+		    fileClose( fileObj );
+		    """,
+		    context );
+
+		byte[] expected = new byte[ contents.length * 4 ];
+		for ( int i = 0; i < 4; i++ ) {
+			System.arraycopy( contents, 0, expected, i * contents.length, contents.length );
+		}
+		assertThat( FileSystemUtil.readBinary( binaryFile ) ).isEqualTo( expected );
+	}
+
+	@DisplayName( "It truncates an existing file opened in write mode" )
+	@Test
+	public void testWriteModeTruncatesExistingFile() throws IOException {
+		String writeFile = tmpDirectory + "/truncate-write-mode.txt";
+		FileSystemUtil.write( writeFile, "0123456789", "UTF-8", false );
+		variables.put( Key.of( "testFile" ), Path.of( writeFile ).toAbsolutePath().toString() );
+		instance.executeSource(
+		    """
+		    fileObj = fileOpen( testFile, "write" );
+		    fileWrite( fileObj, "ABC" );
+		    fileClose( fileObj );
+		    """,
+		    context );
+
+		assertThat( FileSystemUtil.readString( writeFile ) ).isEqualTo( "ABC" );
+	}
+
+	@DisplayName( "It truncates an existing file opened in write mode with a charset" )
+	@Test
+	public void testWriteModeTruncatesExistingFileWithCharset() throws IOException {
+		String writeFile = tmpDirectory + "/truncate-write-mode-charset.txt";
+		FileSystemUtil.write( writeFile, "0123456789", "UTF-8", false );
+		variables.put( Key.of( "testFile" ), Path.of( writeFile ).toAbsolutePath().toString() );
+		instance.executeSource(
+		    """
+		    fileObj = fileOpen( testFile, "write", "utf-8" );
+		    fileWrite( fileObj, "ABC" );
+		    fileClose( fileObj );
+		    """,
+		    context );
+
+		assertThat( FileSystemUtil.readString( writeFile ) ).isEqualTo( "ABC" );
+	}
+
+	@DisplayName( "It creates a new file when opened in write mode with seekable true" )
+	@Test
+	public void testWriteModeSeekableCreatesNewFile() throws IOException {
+		String writeFile = tmpDirectory + "/seekable-new-file.txt";
+		if ( FileSystemUtil.exists( writeFile ) ) {
+			FileSystemUtil.deleteFile( writeFile );
+		}
+		variables.put( Key.of( "testFile" ), Path.of( writeFile ).toAbsolutePath().toString() );
+		instance.executeSource(
+		    """
+		    fileObj = fileOpen( testFile, "write", "utf-8", true );
+		    fileWrite( fileObj, "hello" );
+		    fileClose( fileObj );
+		    """,
+		    context );
+
+		assertThat( FileSystemUtil.exists( writeFile ) ).isTrue();
+		assertThat( FileSystemUtil.readString( writeFile ) ).isEqualTo( "hello" );
+	}
+
+	@DisplayName( "It writes lines through an open write-mode file object" )
+	@Test
+	public void testWriteLineThroughWriteModeFileObject() throws IOException {
+		String writeFile = tmpDirectory + "/writeline-write-mode.txt";
+		if ( FileSystemUtil.exists( writeFile ) ) {
+			FileSystemUtil.deleteFile( writeFile );
+		}
+		variables.put( Key.of( "testFile" ), Path.of( writeFile ).toAbsolutePath().toString() );
+		instance.executeSource(
+		    """
+		    fileObj = fileOpen( testFile, "write" );
+		    fileWriteLine( fileObj, "box" );
+		    fileWriteLine( fileObj, "lang" );
+		    fileWriteLine( fileObj, "is" );
+		    fileWriteLine( fileObj, "awesome" );
+		    fileClose( fileObj );
+		    """,
+		    context );
+
+		assertThat( FileSystemUtil.readString( writeFile ) )
+		    .isEqualTo( String.join( System.lineSeparator(), "box", "lang", "is", "awesome" ) );
+	}
+
+	@DisplayName( "It appends binary data without truncating existing content" )
+	@Test
+	public void testAppendBinaryPreservesExistingContent() throws IOException {
+		String	appendFile	= tmpDirectory + "/binary-append.bin";
+		byte[]	existing	= new byte[] { 0x41, ( byte ) 0x80, ( byte ) 0xFF };
+		byte[]	appended	= new byte[] { 0x00, 0x7F, ( byte ) 0x80 };
+		Files.write( Path.of( appendFile ), existing );
+
+		variables.put( Key.of( "testFile" ), Path.of( appendFile ).toAbsolutePath().toString() );
+		variables.put( Key.of( "binaryContent" ), appended );
+		instance.executeSource(
+		    """
+		    fileObj = fileOpen( testFile, "append" );
+		    fileWrite( fileObj, binaryContent );
+		    fileClose( fileObj );
+		    """,
+		    context );
+
+		assertThat( FileSystemUtil.readBinary( appendFile ) ).isEqualTo( new byte[] { 0x41, ( byte ) 0x80, ( byte ) 0xFF, 0x00, 0x7F, ( byte ) 0x80 } );
+	}
+
+	@DisplayName( "It writes in place without truncating when opened in seekable write mode on an existing file" )
+	@Test
+	public void testWriteModeSeekableExistingFileWritesInPlace() throws IOException {
+		String writeFile = tmpDirectory + "/seekable-existing-file.txt";
+		FileSystemUtil.write( writeFile, "0123456789", "UTF-8", false );
+		variables.put( Key.of( "testFile" ), Path.of( writeFile ).toAbsolutePath().toString() );
+		instance.executeSource(
+		    """
+		    fileObj = fileOpen( testFile, "write", "utf-8", true );
+		    fileWrite( fileObj, "ABC" );
+		    fileClose( fileObj );
+		    """,
+		    context );
+
+		assertThat( FileSystemUtil.readString( writeFile ) ).isEqualTo( "ABC3456789" );
 	}
 
 }

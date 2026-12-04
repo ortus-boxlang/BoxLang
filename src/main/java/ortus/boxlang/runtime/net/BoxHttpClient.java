@@ -56,8 +56,13 @@ import java.util.stream.Collectors;
 import ortus.boxlang.runtime.BoxRuntime;
 import ortus.boxlang.runtime.async.BoxFuture;
 import ortus.boxlang.runtime.dynamic.Attempt;
+import ortus.boxlang.runtime.dynamic.casters.ArrayCaster;
 import ortus.boxlang.runtime.dynamic.casters.BooleanCaster;
+import ortus.boxlang.runtime.dynamic.casters.FunctionCaster;
+import ortus.boxlang.runtime.dynamic.casters.CastAttempt;
+import ortus.boxlang.runtime.dynamic.casters.DoubleCaster;
 import ortus.boxlang.runtime.dynamic.casters.IntegerCaster;
+import ortus.boxlang.runtime.dynamic.casters.NumberCaster;
 import ortus.boxlang.runtime.dynamic.casters.StringCaster;
 import ortus.boxlang.runtime.dynamic.casters.StructCaster;
 import ortus.boxlang.runtime.events.BoxEvent;
@@ -65,6 +70,7 @@ import ortus.boxlang.runtime.logging.BoxLangLogger;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.services.HttpService;
 import ortus.boxlang.runtime.services.InterceptorService;
+import ortus.boxlang.runtime.types.Array;
 import ortus.boxlang.runtime.types.DateTime;
 import ortus.boxlang.runtime.types.Function;
 import ortus.boxlang.runtime.types.IStruct;
@@ -72,6 +78,7 @@ import ortus.boxlang.runtime.types.Query;
 import ortus.boxlang.runtime.types.Struct;
 import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
 import ortus.boxlang.runtime.types.util.JSONUtil;
+import ortus.boxlang.runtime.types.util.ListUtil;
 import ortus.boxlang.runtime.util.EncryptionUtil;
 import ortus.boxlang.runtime.util.FileSystemUtil;
 import ortus.boxlang.runtime.util.ResolvedFilePath;
@@ -100,6 +107,16 @@ public class BoxHttpClient {
 	public static final int												DEFAULT_READ_TIMEOUT		= 15;
 	public static final int												DEFAULT_REQUEST_TIMEOUT		= 0;
 	public static final boolean											DEFAULT_THROW_ON_ERROR		= false;
+	/** Retry: default wait between attempts in seconds */
+	public static final double											DEFAULT_RETRY_DELAY			= 1.0;
+	/** Retry: default cap for the wait between attempts in seconds */
+	public static final double											DEFAULT_RETRY_MAX_DELAY		= 60.0;
+	/** Retry: default status codes that trigger a retry */
+	public static final List<Integer>									DEFAULT_RETRY_ON			= List.of( 408, 429, 502, 503, 504 );
+	/** Retry: fixed backoff, the same wait every time */
+	public static final String											RETRY_BACKOFF_FIXED			= "fixed";
+	/** Retry: exponential backoff, the wait doubles every attempt up to the max delay */
+	public static final String											RETRY_BACKOFF_EXPONENTIAL	= "exponential";
 	/** Max bytes handed to an onBinaryChunk callback per read */
 	public static final int												BINARY_CHUNK_SIZE			= 8192;
 	/** How often the idle watchdog checks for stalled streams */
@@ -579,6 +596,21 @@ public class BoxHttpClient {
 		private IdleWatchdog									idleWatchdog;
 		private ortus.boxlang.runtime.types.Function			onErrorCallback;
 		private ortus.boxlang.runtime.types.Function			onCompleteCallback;
+
+		// Retry settings, retry is off until retryTimes > 0
+		private int												retryTimes			= 0;
+		private double											retryDelay			= DEFAULT_RETRY_DELAY;
+		private Set<Integer>									retryOn				= new java.util.LinkedHashSet<>( DEFAULT_RETRY_ON );
+		private String											retryBackoff		= RETRY_BACKOFF_FIXED;
+		private double											retryMaxDelay		= DEFAULT_RETRY_MAX_DELAY;
+		private ortus.boxlang.runtime.types.Function			retryWhenCallback;
+		private ortus.boxlang.runtime.types.Function			onRetryCallback;
+		// Retry attempt state
+		private int												retryCount			= 0;
+		private boolean											deferFinalCallbacks	= false;
+		private final List<Runnable>							deferredCallbacks	= new ArrayList<>();
+		// True once a streaming chunk callback has fired, a retry would replay chunks
+		private boolean											chunkDelivered		= false;
 
 		// Response transformer (takes httpResult, returns transformed value)
 		private java.util.function.Function<IStruct, Object>	transformer;
@@ -1303,6 +1335,226 @@ public class BoxHttpClient {
 		}
 
 		/**
+		 * Configure retries. Retry is off until the number of retries is greater than zero.
+		 * <p>
+		 * Accepts a number (the retry times) or a struct with any of the keys
+		 * <code>times</code>, <code>delay</code>, <code>on</code>, <code>backoff</code>, <code>maxDelay</code>,
+		 * <code>when</code> and <code>onRetry</code>. Only the keys you pass are set, the last call wins per setting.
+		 *
+		 * @param options The retry times (numeric) or a struct of retry options
+		 *
+		 * @return This builder for chaining
+		 *
+		 * @throws BoxRuntimeException If the value or any option is invalid
+		 */
+		public BoxHttpRequest withRetry( Object options ) {
+			if ( options == null ) {
+				throw new BoxRuntimeException( "withRetry() requires a number of retries or a struct of options" );
+			}
+			CastAttempt<IStruct> structAttempt = StructCaster.attempt( options );
+			if ( structAttempt.wasSuccessful() ) {
+				IStruct struct = structAttempt.get();
+				for ( Key key : new ArrayList<>( struct.keySet() ) ) {
+					Object value = struct.get( key );
+					switch ( key.getName().toLowerCase() ) {
+						case "times" -> withRetryTimes( value );
+						case "delay" -> withRetryDelay( value );
+						case "on" -> withRetryOn( value );
+						case "backoff" -> withRetryBackoff( value );
+						case "maxdelay" -> withRetryMaxDelay( value );
+						case "when" -> withRetryWhen( value );
+						case "onretry" -> onRetry( value );
+						default -> throw new BoxRuntimeException(
+						    "Unknown withRetry() option [" + key.getName() + "]. Valid options are: times, delay, on, backoff, maxDelay, when, onRetry" );
+					}
+				}
+				return this;
+			}
+			return withRetryTimes( options );
+		}
+
+		/**
+		 * Set the number of retries from a numeric value. Zero turns retry off.
+		 *
+		 * @param value The number of retries, a whole number of zero or more
+		 *
+		 * @return This builder for chaining
+		 *
+		 * @throws BoxRuntimeException If the value is not a whole number of zero or more
+		 */
+		private BoxHttpRequest withRetryTimes( Object value ) {
+			double times = castRetryNumber( "times", value );
+			if ( times != Math.rint( times ) ) {
+				throw new BoxRuntimeException( "The retry times [" + value + "] must be a whole number" );
+			}
+			this.retryTimes = ( int ) times;
+			return this;
+		}
+
+		/**
+		 * Seconds to wait between attempts. Default 1.
+		 *
+		 * @param seconds The wait in seconds, zero or more
+		 *
+		 * @return This builder for chaining
+		 */
+		public BoxHttpRequest withRetryDelay( Object seconds ) {
+			this.retryDelay = castRetryNumber( "delay", seconds );
+			return this;
+		}
+
+		/**
+		 * The status codes that trigger a retry. Default 408, 429, 502, 503, 504.
+		 *
+		 * @param codes An array of codes, a comma list or a single code. An empty value retries on no status code.
+		 *
+		 * @return This builder for chaining
+		 */
+		public BoxHttpRequest withRetryOn( Object codes ) {
+			Set<Integer> parsed = new java.util.LinkedHashSet<>();
+			if ( codes == null ) {
+				throw new BoxRuntimeException( "The retry on value cannot be null" );
+			}
+			// An array, or a comma list, or a single number. Every entry goes through the same validator
+			CastAttempt<Array> arrayAttempt = ArrayCaster.attempt( codes );
+			if ( arrayAttempt.wasSuccessful() ) {
+				for ( Object code : arrayAttempt.get() ) {
+					parsed.add( castRetryStatus( code ) );
+				}
+			} else if ( codes instanceof Number ) {
+				parsed.add( castRetryStatus( codes ) );
+			} else {
+				for ( Object code : ListUtil.asList( StringCaster.cast( codes ), "," ) ) {
+					String part = StringCaster.cast( code ).trim();
+					if ( !part.isEmpty() ) {
+						parsed.add( castRetryStatus( part ) );
+					}
+				}
+			}
+			this.retryOn = parsed;
+			return this;
+		}
+
+		/**
+		 * The wait strategy: <code>fixed</code> (default) or <code>exponential</code> (the wait doubles every attempt).
+		 *
+		 * @param backoff fixed or exponential
+		 *
+		 * @return This builder for chaining
+		 */
+		public BoxHttpRequest withRetryBackoff( Object backoff ) {
+			String value = backoff == null ? "" : StringCaster.cast( backoff ).trim().toLowerCase();
+			if ( !RETRY_BACKOFF_FIXED.equals( value ) && !RETRY_BACKOFF_EXPONENTIAL.equals( value ) ) {
+				throw new BoxRuntimeException( "The retry backoff [" + backoff + "] must be one of: fixed, exponential" );
+			}
+			this.retryBackoff = value;
+			return this;
+		}
+
+		/**
+		 * The longest wait in seconds, for the backoff and for a <code>Retry-After</code> header. If the server asks
+		 * for more than this, retrying stops and that response is returned. Default 60.
+		 *
+		 * @param seconds The cap in seconds, zero or more
+		 *
+		 * @return This builder for chaining
+		 */
+		public BoxHttpRequest withRetryMaxDelay( Object seconds ) {
+			this.retryMaxDelay = castRetryNumber( "maxDelay", seconds );
+			return this;
+		}
+
+		/**
+		 * A predicate that receives the HTTP result struct. Return true to retry, in addition to the retry on status codes.
+		 *
+		 * @param callback A function ( httpResult ) returning a boolean, or null to clear it
+		 *
+		 * @return This builder for chaining
+		 */
+		public BoxHttpRequest withRetryWhen( Object callback ) {
+			this.retryWhenCallback = castRetryFunction( "when", callback );
+			return this;
+		}
+
+		/**
+		 * A callback fired before each wait. It receives the attempt number that just failed, the HTTP result struct
+		 * and the seconds it will wait.
+		 *
+		 * @param callback A function ( attempt, httpResult, waitSeconds ), or null to clear it
+		 *
+		 * @return This builder for chaining
+		 */
+		public BoxHttpRequest onRetry( Object callback ) {
+			this.onRetryCallback = castRetryFunction( "onRetry", callback );
+			return this;
+		}
+
+		/**
+		 * Cast a retry setting to a number of zero or more, rejecting NaN and infinite values.
+		 *
+		 * @param name  The setting name, used in the error message
+		 * @param value The value to cast
+		 *
+		 * @return The number
+		 *
+		 * @throws BoxRuntimeException If the value is not a number or is negative
+		 */
+		private double castRetryNumber( String name, Object value ) {
+			CastAttempt<Number> attempt = NumberCaster.attempt( value );
+			if ( !attempt.wasSuccessful() ) {
+				throw new BoxRuntimeException( "The retry " + name + " [" + value + "] must be a number" );
+			}
+			double number = attempt.get().doubleValue();
+			if ( Double.isNaN( number ) || Double.isInfinite( number ) || number < 0 ) {
+				throw new BoxRuntimeException( "The retry " + name + " [" + value + "] must be zero or greater" );
+			}
+			return number;
+		}
+
+		/**
+		 * Cast a retry on value to an HTTP status code. The value is checked as a whole number from
+		 * 100 to 599 before it is narrowed, so 503.9 or an overflowing number is rejected.
+		 *
+		 * @param value The value to cast
+		 *
+		 * @return The status code
+		 *
+		 * @throws BoxRuntimeException If the value is not a whole number from 100 to 599
+		 */
+		private int castRetryStatus( Object value ) {
+			// Validate before narrowing so 503.9 or an overflowing value is rejected, not turned into another status
+			CastAttempt<Number> attempt = NumberCaster.attempt( value );
+			if ( attempt.wasSuccessful() ) {
+				double number = attempt.get().doubleValue();
+				if ( number == Math.rint( number ) && number >= 100 && number <= 599 ) {
+					return ( int ) number;
+				}
+			}
+			throw new BoxRuntimeException( "The retry on status code [" + value + "] must be a number from 100 to 599" );
+		}
+
+		/**
+		 * Cast a retry callback to a BoxLang function.
+		 *
+		 * @param name  The setting name, used in the error message
+		 * @param value The function, or null to clear the callback
+		 *
+		 * @return The function, or null when the value is null
+		 *
+		 * @throws BoxRuntimeException If the value is not a function
+		 */
+		private ortus.boxlang.runtime.types.Function castRetryFunction( String name, Object value ) {
+			if ( value == null ) {
+				return null;
+			}
+			CastAttempt<ortus.boxlang.runtime.types.Function> attempt = FunctionCaster.attempt( value );
+			if ( !attempt.wasSuccessful() ) {
+				throw new BoxRuntimeException( "The retry " + name + " value must be a function" );
+			}
+			return attempt.get();
+		}
+
+		/**
 		 * Set a custom transformer function to process the HTTP result.
 		 * The transformer receives the httpResult struct and returns the transformed
 		 * value.
@@ -1964,7 +2216,7 @@ public class BoxHttpClient {
 					    Duration.between( this.startTime.toInstant(), Instant.now() ).toMillis() );
 					// Call onError callback if provided
 					if ( onErrorCallback != null ) {
-						context.invokeFunction( onErrorCallback, new Object[] { innerException, this.httpResult } );
+						fireFinalCallback( this.onErrorCallback, new Object[] { innerException, this.httpResult } );
 					}
 				}
 				// Handle connection exceptions
@@ -1999,7 +2251,7 @@ public class BoxHttpClient {
 					    Duration.between( this.startTime.toInstant(), Instant.now() ).toMillis() );
 					// Call onError callback if provided
 					if ( onErrorCallback != null ) {
-						context.invokeFunction( onErrorCallback, new Object[] { innerException, this.httpResult } );
+						fireFinalCallback( this.onErrorCallback, new Object[] { innerException, this.httpResult } );
 					}
 				}
 				// Handle any other ExecutionException
@@ -2026,7 +2278,7 @@ public class BoxHttpClient {
 					    Duration.between( this.startTime.toInstant(), Instant.now() ).toMillis() );
 					// Call onError callback if provided
 					if ( onErrorCallback != null ) {
-						context.invokeFunction( onErrorCallback,
+						fireFinalCallback( this.onErrorCallback,
 						    new Object[] { innerException != null ? innerException : e, this.httpResult } );
 					}
 				}
@@ -2051,8 +2303,7 @@ public class BoxHttpClient {
 			catch ( Exception e ) {
 				logger.error( "Unexpected exception during HTTP request", e );
 				if ( this.onErrorCallback != null ) {
-					context.invokeFunction(
-					    this.onErrorCallback,
+					fireFinalCallback( this.onErrorCallback,
 					    new Object[] { e, this.httpResult } );
 				}
 				this.error				= true;
@@ -2136,6 +2387,173 @@ public class BoxHttpClient {
 		}
 
 		/**
+		 * Run the request, retrying when retry is configured.
+		 * <p>
+		 * Each attempt runs the full {@link #invoke()} pipeline with its own timeout. The <code>onError</code> and
+		 * <code>onComplete</code> callbacks are held back and only fire for the final attempt. A retry happens when the
+		 * status code is in the retry on list or the retry when predicate returns true. A <code>Retry-After</code>
+		 * header sets the wait, and if it is longer than the max delay, retrying stops. Retrying also stops once a
+		 * streaming chunk callback has fired.
+		 */
+		private void invokeWithRetry() {
+			if ( this.retryTimes <= 0 ) {
+				// Set before invoke so the onError and onComplete callbacks see it too
+				this.httpResult.put( Key.retryCount, 0 );
+				invoke();
+				return;
+			}
+
+			this.retryCount				= 0;
+			this.deferFinalCallbacks	= true;
+			try {
+				while ( true ) {
+					this.deferredCallbacks.clear();
+					invoke();
+
+					if ( this.retryCount >= this.retryTimes || !shouldRetry() ) {
+						break;
+					}
+
+					double waitSeconds = nextRetryWaitSeconds( this.retryCount + 1 );
+					if ( waitSeconds < 0 ) {
+						// Retry-After is longer than the max delay, hand back this response
+						break;
+					}
+
+					this.retryCount++;
+					logger.debug( "Retrying HTTP request [{}], attempt {} of {} in {} second(s)", this.requestID, this.retryCount, this.retryTimes,
+					    waitSeconds );
+					if ( this.onRetryCallback != null ) {
+						this.context.invokeFunction( this.onRetryCallback, new Object[] { this.retryCount, this.httpResult, waitSeconds } );
+					}
+					sleepSeconds( waitSeconds );
+					resetAttemptState();
+				}
+			} finally {
+				this.deferFinalCallbacks = false;
+			}
+
+			this.httpResult.put( Key.retryCount, this.retryCount );
+			// Fire the held back callbacks of the final attempt
+			List<Runnable> toFire = new ArrayList<>( this.deferredCallbacks );
+			this.deferredCallbacks.clear();
+			toFire.forEach( Runnable::run );
+		}
+
+		/**
+		 * Should the attempt that just finished be retried?
+		 */
+		private boolean shouldRetry() {
+			if ( this.chunkDelivered ) {
+				return false;
+			}
+			Object	rawStatus	= this.httpResult.get( Key.statusCode );
+			int		statusCode	= rawStatus == null ? STATUS_INTERNAL_ERROR : IntegerCaster.cast( rawStatus );
+			if ( this.retryOn.contains( statusCode ) ) {
+				return true;
+			}
+			if ( this.retryWhenCallback != null ) {
+				return BooleanCaster.cast( this.context.invokeFunction( this.retryWhenCallback, new Object[] { this.httpResult } ) );
+			}
+			return false;
+		}
+
+		/**
+		 * Work out the wait before the next attempt.
+		 *
+		 * @param retryNumber The retry about to happen, starting at 1
+		 *
+		 * @return The seconds to wait, or -1 if the server asked for longer than the max delay
+		 */
+		private double nextRetryWaitSeconds( int retryNumber ) {
+			Double retryAfter = parseRetryAfterSeconds();
+			if ( retryAfter != null ) {
+				return retryAfter > this.retryMaxDelay ? -1 : retryAfter;
+			}
+			double wait = this.retryDelay;
+			if ( RETRY_BACKOFF_EXPONENTIAL.equals( this.retryBackoff ) ) {
+				wait = this.retryDelay * Math.pow( 2, retryNumber - 1 );
+			}
+			return Math.min( wait, this.retryMaxDelay );
+		}
+
+		/**
+		 * Read the Retry-After response header, in seconds or as an HTTP date.
+		 *
+		 * @return The seconds to wait, or null when the header is missing or cannot be read
+		 */
+		private Double parseRetryAfterSeconds() {
+			Object headers = this.httpResult.get( Key.responseHeader );
+			if ( ! ( headers instanceof IStruct headerStruct ) ) {
+				return null;
+			}
+			String value = HttpResponseHelper.extractFirstHeaderByName( headerStruct, Key.of( "Retry-After" ) );
+			if ( value == null || value.isBlank() ) {
+				return null;
+			}
+			value = value.trim();
+			CastAttempt<Double> secondsAttempt = DoubleCaster.attempt( value );
+			if ( secondsAttempt.wasSuccessful() ) {
+				double seconds = secondsAttempt.get();
+				// NaN and Infinity are treated as an unreadable header
+				return Double.isNaN( seconds ) || Double.isInfinite( seconds ) || seconds < 0 ? null : seconds;
+			}
+			// not a number, try an HTTP date
+			try {
+				java.time.ZonedDateTime	date	= java.time.ZonedDateTime.parse( value, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME );
+				double					seconds	= Duration.between( Instant.now(), date.toInstant() ).toMillis() / 1000.0;
+				return Math.max( 0, seconds );
+			} catch ( java.time.format.DateTimeParseException e ) {
+				return null;
+			}
+		}
+
+		/**
+		 * Wait before the next attempt. The thread's interrupt flag is kept if it is interrupted while waiting.
+		 *
+		 * @param seconds The seconds to wait, nothing happens for zero or less
+		 *
+		 * @throws BoxRuntimeException If the thread is interrupted while waiting
+		 */
+		private void sleepSeconds( double seconds ) {
+			if ( seconds <= 0 ) {
+				return;
+			}
+			try {
+				Thread.sleep( ( long ) ( seconds * 1000 ) );
+			} catch ( InterruptedException e ) {
+				Thread.currentThread().interrupt();
+				throw new BoxRuntimeException( "Thread interrupted while waiting to retry the HTTP request", e );
+			}
+		}
+
+		/**
+		 * Clear everything the last attempt left behind so the next one starts clean.
+		 */
+		private void resetAttemptState() {
+			// A fresh struct, so results already handed to onRetry callbacks are not overwritten
+			this.httpResult			= new Struct( false );
+			this.error				= false;
+			this.errorMessage		= null;
+			this.requestException	= null;
+			this.receivedBytes		= 0;
+			this.streamTruncated	= false;
+			this.idleWatchdog		= null;
+		}
+
+		/**
+		 * Fire the onError or onComplete callback, or hold it back while retries are possible so only
+		 * the final attempt reports.
+		 */
+		private void fireFinalCallback( ortus.boxlang.runtime.types.Function callback, Object[] arguments ) {
+			if ( this.deferFinalCallbacks ) {
+				this.deferredCallbacks.add( () -> this.context.invokeFunction( callback, arguments ) );
+			} else {
+				this.context.invokeFunction( callback, arguments );
+			}
+		}
+
+		/**
 		 * Send the request asynchronously.
 		 *
 		 * @return A BoxFuture representing the asynchronous operation
@@ -2153,11 +2571,12 @@ public class BoxHttpClient {
 		 * @return The result struct or a transformed result (if transformer is set)
 		 */
 		public Object send() {
-			// Invoke the request
-			invoke();
+			// Invoke the request, retrying transient failures when configured
+			invokeWithRetry();
 
 			// IF THROW ON ERROR IS ENABLED, THROW FOR HTTP ERRORS
 			// Check the status code, if it's >= 400 and throwOnError is true, rethrow
+			// This only looks at the final result, after any retries
 			int statusCode = IntegerCaster.cast( this.httpResult.get( Key.statusCode ) );
 			if ( this.throwOnError && statusCode >= 400 ) {
 				throw new BoxRuntimeException(
@@ -2406,8 +2825,7 @@ public class BoxHttpClient {
 			 * ------------------------------------------------------------------------------
 			 */
 			if ( this.onCompleteCallback != null ) {
-				context.invokeFunction(
-				    onCompleteCallback,
+				fireFinalCallback( this.onCompleteCallback,
 				    new Object[] {
 				        this.httpResult, // result
 				        response, // response
@@ -2711,7 +3129,7 @@ public class BoxHttpClient {
 								}
 
 								// Retain a bounded prefix while callbacks continue receiving all events.
-								this.streamTruncated |= appendTruncated(
+								this.streamTruncated	|= appendTruncated(
 								    accumulatedData,
 								    sseEvent.data() + System.lineSeparator(),
 								    this.streamContentLimit
@@ -2724,6 +3142,7 @@ public class BoxHttpClient {
 								// sseEvent.id() != null ? sseEvent.id() : "none" );
 
 								// Invoke onChunk callback with SSE event
+								this.chunkDelivered		= true;
 								Object callbackResult = context.invokeFunction(
 								    onChunkCallback,
 								    new Object[] {
@@ -2759,7 +3178,7 @@ public class BoxHttpClient {
 						// Call onError callback
 						if ( onErrorCallback != null ) {
 							try {
-								context.invokeFunction( onErrorCallback, new Object[] { e, this.httpResult } );
+								fireFinalCallback( this.onErrorCallback, new Object[] { e, this.httpResult } );
 							} catch ( Exception callbackError ) {
 								streamLogger.error( "Error in onError callback during SSE", callbackError );
 							}
@@ -2810,8 +3229,7 @@ public class BoxHttpClient {
 			 * ------------------------------------------------------------------------------
 			 */
 			if ( onCompleteCallback != null ) {
-				context.invokeFunction(
-				    onCompleteCallback,
+				fireFinalCallback( this.onCompleteCallback,
 				    new Object[] {
 				        this.httpResult, // result
 				        response, // response
@@ -2873,13 +3291,14 @@ public class BoxHttpClient {
 						// streamLogger.trace( "Processing chunk #{}", currentChunk );
 
 						// Retain a bounded prefix while callbacks continue receiving all chunks.
-						this.streamTruncated |= appendTruncated(
+						this.streamTruncated	|= appendTruncated(
 						    accumulatedContent,
 						    line + System.lineSeparator(),
 						    this.streamContentLimit
 						);
 
 						// Invoke onChunk callback with regular chunk data
+						this.chunkDelivered		= true;
 						context.invokeFunction(
 						    onChunkCallback,
 						    new Object[] {
@@ -2902,7 +3321,7 @@ public class BoxHttpClient {
 
 						if ( onErrorCallback != null ) {
 							try {
-								context.invokeFunction( onErrorCallback, new Object[] { e, this.httpResult } );
+								fireFinalCallback( this.onErrorCallback, new Object[] { e, this.httpResult } );
 							} catch ( Exception callbackError ) {
 								streamLogger.error( "Error in onError callback", callbackError );
 							}
@@ -2945,8 +3364,7 @@ public class BoxHttpClient {
 			 * ------------------------------------------------------------------------------
 			 */
 			if ( onCompleteCallback != null ) {
-				context.invokeFunction(
-				    onCompleteCallback,
+				fireFinalCallback( this.onCompleteCallback,
 				    new Object[] {
 				        this.httpResult, // result
 				        response, // response
@@ -3003,6 +3421,7 @@ public class BoxHttpClient {
 							info.put( Key.headers, headers );
 						}
 
+						this.chunkDelivered = true;
 						Object callbackResult = context.invokeFunction(
 						    this.onBinaryChunkCallback,
 						    new Object[] { java.util.Arrays.copyOf( buffer, read ), info } );
@@ -3022,7 +3441,7 @@ public class BoxHttpClient {
 
 						if ( this.onErrorCallback != null ) {
 							try {
-								context.invokeFunction( this.onErrorCallback, new Object[] { e, this.httpResult } );
+								fireFinalCallback( this.onErrorCallback, new Object[] { e, this.httpResult } );
 							} catch ( Exception callbackError ) {
 								streamLogger.error( "Error in onError callback", callbackError );
 							}
@@ -3063,8 +3482,7 @@ public class BoxHttpClient {
 			        Key.chunkCount, finalChunkCount ) );
 
 			if ( this.onCompleteCallback != null ) {
-				context.invokeFunction(
-				    this.onCompleteCallback,
+				fireFinalCallback( this.onCompleteCallback,
 				    new Object[] {
 				        this.httpResult, // result
 				        response, // response
@@ -3118,7 +3536,7 @@ public class BoxHttpClient {
 			this.httpResult.put( Key.executionTime, Duration.between( startTime.toInstant(), Instant.now() ).toMillis() );
 
 			if ( this.onErrorCallback != null ) {
-				context.invokeFunction( this.onErrorCallback, new Object[] { exception, this.httpResult } );
+				fireFinalCallback( this.onErrorCallback, new Object[] { exception, this.httpResult } );
 			}
 		}
 
@@ -3144,7 +3562,7 @@ public class BoxHttpClient {
 			this.httpResult.put( "streamCompleted", false );
 
 			if ( this.onErrorCallback != null ) {
-				context.invokeFunction( this.onErrorCallback, new Object[] { exception, this.httpResult } );
+				fireFinalCallback( this.onErrorCallback, new Object[] { exception, this.httpResult } );
 			}
 		}
 

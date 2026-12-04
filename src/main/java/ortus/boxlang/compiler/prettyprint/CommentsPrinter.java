@@ -23,6 +23,8 @@ import java.util.List;
 
 import ortus.boxlang.compiler.ast.BoxClass;
 import ortus.boxlang.compiler.ast.BoxNode;
+import ortus.boxlang.compiler.ast.expression.BoxStringLiteral;
+import ortus.boxlang.compiler.ast.statement.BoxBufferOutput;
 import ortus.boxlang.compiler.ast.comment.BoxComment;
 import ortus.boxlang.compiler.ast.comment.BoxDocComment;
 import ortus.boxlang.compiler.ast.comment.BoxMultiLineComment;
@@ -97,6 +99,20 @@ public class CommentsPrinter {
 	}
 
 	boolean printInsideComments( BoxNode node, boolean indent ) {
+		return printInsideComments( node, indent, null );
+	}
+
+	/**
+	 * Prints the comments inside a node that are not attached to any of its children.
+	 *
+	 * @param node         the node whose inside comments are printed
+	 * @param indent       true to indent the comments on a new line
+	 * @param previousNode the node the first comment is spaced from, null to use the child before the comment, or the node
+	 *                     itself when the caller has already started a new line for the comments
+	 *
+	 * @return true if any comments were printed
+	 */
+	boolean printInsideComments( BoxNode node, boolean indent, BoxNode previousNode ) {
 		var		currentDoc		= visitor.getCurrentDoc();
 
 		Doc		commentsDoc		= null;
@@ -105,7 +121,8 @@ public class CommentsPrinter {
 		for ( var comment : node.getComments() ) {
 			if ( comment.isInside( node ) ) {
 				if ( commentsDoc == null ) {
-					lastNodeToPrint	= findPreviousNode( node, comment );
+					// previousNode == node: the caller already started the line, so the first comment needs no spacing
+					lastNodeToPrint	= previousNode == node ? null : previousNode != null ? previousNode : findPreviousNode( node, comment );
 					commentsDoc		= visitor.pushDoc( DocType.ARRAY );
 				}
 				if ( lastNodeToPrint != null ) {
@@ -139,9 +156,12 @@ public class CommentsPrinter {
 		var		currentDoc			= visitor.getCurrentDoc();
 		boolean	preserveBlankLines	= visitor.config.getComments().getPreserveBlankLines();
 
-		// If we have printed a comment, and this one starts on the same line, we need to append a space
+		// If we have printed a comment, and this one starts on the same line, we need to append a space,
+		// unless the node is template text that starts with its own whitespace (such as the line break after a comment)
 		if ( node.startsOnEndLineOf( lastNodeToPrint ) ) {
-			currentDoc.append( " " );
+			if ( !startsWithWhitespace( node ) ) {
+				currentDoc.append( " " );
+			}
 		} else {
 			// this node starts on a new line
 			currentDoc.append( Line.HARD );
@@ -153,6 +173,20 @@ public class CommentsPrinter {
 				currentDoc.append( Line.HARD );
 			}
 		}
+	}
+
+	/**
+	 * Determines whether a node is template text that begins with whitespace, which already separates it from a comment.
+	 *
+	 * @param node node being checked
+	 *
+	 * @return {@code true} when the node is buffer output whose text starts with a whitespace character
+	 */
+	private boolean startsWithWhitespace( BoxNode node ) {
+		return node instanceof BoxBufferOutput buffer
+		    && buffer.getExpression() instanceof BoxStringLiteral text
+		    && !text.getValue().isEmpty()
+		    && Character.isWhitespace( text.getValue().charAt( 0 ) );
 	}
 
 	/**
@@ -218,6 +252,10 @@ public class CommentsPrinter {
 		boolean	wrap		= visitor.config.getComments().getWrap();
 		String	text		= node.getCommentText();
 
+		if ( !wrap && printAsWritten( node ) ) {
+			return;
+		}
+
 		if ( visitor.isTemplate() ) {
 			currentDoc
 			    .append( "<!--- " )
@@ -225,7 +263,8 @@ public class CommentsPrinter {
 			    .append( " --->" );
 		} else {
 			currentDoc.append( "/*" );
-			if ( !text.startsWith( "*" ) && !text.startsWith( "\n" ) ) {
+			// Keep the space in `/* ***`: written as `/***`, the comment would become a doc comment
+			if ( !text.startsWith( "\n" ) ) {
 				currentDoc.append( " " );
 			}
 			if ( wrap ) {
@@ -244,6 +283,10 @@ public class CommentsPrinter {
 		var		currentDoc	= visitor.getCurrentDoc();
 		boolean	wrap		= visitor.config.getComments().getWrap();
 		String	text		= node.getCommentText();
+
+		if ( !wrap && printAsWritten( node ) ) {
+			return;
+		}
 
 		if ( visitor.isTemplate() ) {
 			currentDoc
@@ -265,6 +308,54 @@ public class CommentsPrinter {
 			}
 			currentDoc.append( "*/" );
 		}
+	}
+
+	/**
+	 * Print a block, doc or template comment exactly as written, only re-indented: the lines after the first keep their
+	 * position relative to the line the comment starts on. Comment text (code samples in doc comments, banners, commented
+	 * out tags) is not rewritten.
+	 *
+	 * @param node the comment
+	 *
+	 * @return false when the comment's source is not available or does not match the output mode, so it is printed from
+	 *         its parsed text instead
+	 */
+	private boolean printAsWritten( BoxComment node ) {
+		String source = node.getSourceText();
+		if ( source == null ) {
+			return false;
+		}
+		source = source.strip();
+		boolean matchesMode = visitor.isTemplate() ? source.startsWith( "<!---" ) : source.startsWith( "/*" );
+		if ( !matchesMode ) {
+			return false;
+		}
+
+		String[]	lines		= source.split( "\\r?\\n", -1 );
+		// Remove at most the indentation the comment started at, so lines indented further keep their extra indentation
+		int			removable	= node.getPosition() != null ? node.getPosition().getStart().getColumn() : Integer.MAX_VALUE;
+		for ( int i = 1; i < lines.length; i++ ) {
+			if ( !lines[ i ].isBlank() ) {
+				removable = Math.min( removable, leadingWhitespace( lines[ i ] ) );
+			}
+		}
+
+		var currentDoc = visitor.getCurrentDoc();
+		currentDoc.append( lines[ 0 ].stripTrailing() );
+		for ( int i = 1; i < lines.length; i++ ) {
+			currentDoc.append( Line.HARD );
+			String line = lines[ i ].stripTrailing();
+			currentDoc.append( line.isBlank() ? "" : line.substring( Math.min( removable, leadingWhitespace( line ) ) ) );
+		}
+		return true;
+	}
+
+	private int leadingWhitespace( String line ) {
+		int count = 0;
+		while ( count < line.length() && ( line.charAt( count ) == ' ' || line.charAt( count ) == '\t' ) ) {
+			count++;
+		}
+		return count;
 	}
 
 	/**

@@ -1,0 +1,19 @@
+/**
+ * A doc comment with a code sample:
+ * <pre>
+ * this.ormSettings = {
+ *     eventHandling : true
+ * };
+ * </pre>
+ */
+class {
+
+	/*
+	   A block comment without stars,
+	       keeping its indentation
+	*/
+	function run(){
+		return 1;
+	}
+
+}

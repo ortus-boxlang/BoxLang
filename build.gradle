@@ -17,17 +17,17 @@ plugins {
 	// Shadow
 	id "com.gradleup.shadow" version "9.6.1"
 	// For dependency updates
-	id 'com.github.ben-manes.versions' version '0.54.0'
+	id 'com.github.ben-manes.versions' version '0.67.0'
 	// For building service loader files
     id "com.github.harbby.gradle.serviceloader" version "1.1.9"
 	// Maven Publisher
 	id 'maven-publish'
 	id 'signing'
-	id 'com.gradleup.nmcp.aggregation' version "1.4.4"
+	id 'com.gradleup.nmcp.aggregation' version "1.6.2"
     // Download task
     id "de.undercouch.download" version "5.7.0"
 	// CycloneDX SBOM
-	id "org.cyclonedx.bom" version "3.5.1"
+	id "org.cyclonedx.bom" version "3.6.1"
 }
 
 /**
@@ -110,7 +110,7 @@ dependencies {
 	testImplementation "org.wiremock:wiremock:3.13.2"
 	testImplementation 'org.apache.derby:derby:10.17.1.0'
 	testImplementation 'io.undertow:undertow-core:2.4.1.Final'
-	testImplementation 'org.bouncycastle:bcpkix-jdk18on:1.85'
+	testImplementation 'org.bouncycastle:bcpkix-jdk18on:1.87'
 	// Explicitly declare the JUnit platform launcher (to avoid deprecation)
     testRuntimeOnly "org.junit.platform:junit-platform-launcher"
 
@@ -143,21 +143,21 @@ dependencies {
 	// https://mvnrepository.com/artifact/com.fasterxml.jackson.jr/jackson-jr-objects
 	implementation 'com.fasterxml.jackson.jr:jackson-jr-objects:2.21.7'
 	// https://mvnrepository.com/artifact/com.fasterxml.jackson.jr/jackson-jr-extension-javatime
-	implementation 'com.fasterxml.jackson.jr:jackson-jr-extension-javatime:2.21.7'
+	implementation 'com.fasterxml.jackson.jr:jackson-jr-extension-javatime:2.23.0'
 	// https://mvnrepository.com/artifact/com.fasterxml.jackson.jr/jackson-jr-stree
-	implementation 'com.fasterxml.jackson.jr:jackson-jr-stree:2.21.7'
+	implementation 'com.fasterxml.jackson.jr:jackson-jr-stree:2.23.0'
 	// https://mvnrepository.com/artifact/com.fasterxml.jackson.jr/jackson-jr-annotation-support
 	implementation 'com.fasterxml.jackson.jr:jackson-jr-annotation-support:2.21.7'
 	// https://mvnrepository.com/artifact/org.slf4j/slf4j-api
 	implementation 'org.slf4j:slf4j-api:2.0.18'
 	// https://mvnrepository.com/artifact/ch.qos.logback/logback-classic
-	implementation 'ch.qos.logback:logback-classic:1.6.1'
+	implementation 'ch.qos.logback:logback-classic:1.6.8'
 	// https://mvnrepository.com/artifact/com.zaxxer/HikariCP
 	implementation 'com.zaxxer:HikariCP:7.1.0'
 	// https://mvnrepository.com/artifact/org.ow2.asm/asm-tree
-	implementation 'org.ow2.asm:asm-tree:9.10.1'
+	implementation 'org.ow2.asm:asm-tree:9.11.1'
 	// https://mvnrepository.com/artifact/org.ow2.asm/asm-util
-	implementation 'org.ow2.asm:asm-util:9.10.1'
+	implementation 'org.ow2.asm:asm-util:9.11.1'
 	// https://mvnrepository.com/artifact/org.ow2.asm/asm-commons
 	implementation 'org.ow2.asm:asm-commons:9.10.1'
 	// https://mvnrepository.com/artifact/org.semver4j/semver4j
@@ -226,6 +226,59 @@ application {
 	// We use full because it's not shadowed. It can be used for debugging or other packaging purposes
     applicationName = "boxlang"
     mainClass = "ortus.boxlang.runtime.BoxRunner"
+}
+
+/**
+ * Multi-process cluster harness.
+ *
+ * This is deliberately NOT part of `test`: it launches real JVM processes, runs for minutes, and
+ * analyzes their logs, so it is a separate entry point you invoke on demand:
+ *
+ *   ./gradlew clusterHarness --args="--nodes 3 --run-seconds 90"
+ *
+ * Or as a plain CLI process, which is how CI will drive it:
+ *
+ *   java -cp "$(./gradlew -q printTestClasspath)" ortus.boxlang.cluster.ClusterHarness --nodes 3
+ *
+ * See src/test/java/ortus/boxlang/cluster/ClusterHarness.java
+ */
+tasks.register( 'clusterHarness', JavaExec ) {
+	group = 'verification'
+	description = 'Run the multi-process cluster harness (not part of the normal test run)'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'ortus.boxlang.cluster.ClusterHarness'
+	// The harness supervises child processes and analyzes their logs; give it room
+	maxHeapSize = '1g'
+}
+
+/**
+ * End-to-end cluster soak: every node is a real runtime with its own boxlang.json + tasks.json, loading a
+ * clustered task through SchedulerService, running it through BaseScheduler, and stopped through the real
+ * runtime shutdown. Writes build/cluster-soak/timeline.html (overwritten every run).
+ *
+ *   ./gradlew clusterSoak --args="--minutes 6 --nodes 3"
+ *
+ * See src/test/java/ortus/boxlang/cluster/ClusterSoakReal.java
+ */
+tasks.register( 'clusterSoak', JavaExec ) {
+	group = 'verification'
+	description = 'End-to-end cluster soak: real runtimes, real tasks.json, real graceful shutdown'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'ortus.boxlang.cluster.ClusterSoakReal'
+	maxHeapSize = '1g'
+}
+
+/**
+ * Print the test runtime classpath so the harness can be launched as a plain CLI process:
+ *
+ *   java -cp "$(./gradlew -q printTestClasspath)" ortus.boxlang.cluster.ClusterHarness --nodes 3
+ */
+tasks.register( 'printTestClasspath' ) {
+	group = 'verification'
+	description = 'Print the test runtime classpath for launching the cluster harness as a plain CLI process'
+	doLast {
+		println sourceSets.test.runtimeClasspath.asPath
+	}
 }
 
 /**
@@ -331,22 +384,66 @@ startShadowScripts {
 }
 
 /**
+ * Replace expected text in a generated launcher script, failing the build when the text is missing.
+ *
+ * Gradle builds these launchers from a template inside its own distribution, not from a file in
+ * this repository, so a Gradle upgrade can reword the template.  A missing marker means the
+ * customization silently stopped being applied, so the build stops instead.
+ *
+ * @param scriptName The generated script being customized, for the failure message.
+ * @param content The script text to update.
+ * @param marker The exact text the generated script is expected to contain.
+ * @param replacement The text to put in its place.
+ * @param firstOnly Replace only the first occurrence instead of every occurrence.
+ * @return The updated script text.
+ */
+static String replaceLauncherText( String scriptName, String content, String marker, String replacement, boolean firstOnly = false ) {
+	if ( !content.contains( marker ) ) {
+		throw new GradleException( """\
+BoxLang launcher customization failed for ${scriptName}.
+
+WHAT THIS MEANS
+Gradle creates this launcher from a template inside the Gradle distribution, and this build then
+patches the generated script with the text below.  That text is no longer there, so whatever the
+patch adds to the launcher (AppCDS caching, .env loading, launcher config files, JVM args from
+the environment, ...) is missing from it.
+Nothing else fails, which is why this stops the build instead of letting it pass quietly.
+
+  Generated script : ${scriptName}
+  Expected to find : ${marker}
+
+HOW TO FIX
+1. Look at the generated script and find the text the new template uses for the same thing.
+2. Update the marker in the matching replaceLauncherText( ... ) call in build.gradle, either in
+   ext.customizeUnixScript or ext.customizeWindowsScript.
+3. Re-run the build and confirm the launcher contains the patch again.
+""" )
+	}
+	if ( firstOnly ) {
+		return content.replaceFirst(
+			java.util.regex.Pattern.quote( marker ),
+			java.util.regex.Matcher.quoteReplacement( replacement )
+		)
+	}
+	return content.replace( marker, replacement )
+}
+
+/**
  * Add .env file loading support to Unix script with --envfile argument support.
  * Also injects AppCDS -Xshare:on flag when boxlang.jsa is present alongside the JAR.
  */
 ext.customizeUnixScript = { File scriptFile ->
 	def content = scriptFile.text
 	def envLoaderScript = file('workbench/scripts/env-loader.sh').text
+	def launcherConfigScript = file('workbench/scripts/launcher-config.sh').text
 
 	def envLoadingInvocation = """
+${launcherConfigScript}
 ######################################
 # Load environment variables from .env file
 ######################################
 # Source the env-loader script inline (to preserve environment variables)
 ${envLoaderScript}
-
-# Update arguments to filtered args (without --envfile)
-set -- \$FILTERED_ARGS
 
 ######################################
 # End .env loading
@@ -395,7 +492,9 @@ if [ -n "$BL_JAR" ]; then
         rm -f "$BL_CLASSLIST" "$BL_JSA.tmp"
     fi
     if [ -f "$BL_JSA" ]; then
-        JAVA_OPTS="$JAVA_OPTS -XX:TieredStopAtLevel=1 -Xshare:auto \"-XX:SharedArchiveFile=$BL_JSA\""
+        # \\" is a Groovy escape that emits a literal \" into the generated script. Gradle's template splits
+        # JAVA_OPTS with xargs, which honors the quotes, so a path containing spaces stays one argument.
+        JAVA_OPTS="$JAVA_OPTS -XX:TieredStopAtLevel=1 -Xshare:auto \\"-XX:SharedArchiveFile=$BL_JSA\\""
     fi
 fi
 ######################################
@@ -404,9 +503,20 @@ fi
 '''
 
 	// Insert env-loader and AppCDS together before the JVM detection line.
-	content = content.replace(
+	content = replaceLauncherText(
+		scriptFile.name,
+		content,
 		'# Determine the Java command to use to start the JVM.',
 		appCdsSnippet + envLoadingInvocation + '# Determine the Java command to use to start the JVM.'
+	)
+
+	// JVM args from the launcher config (files, then BOXLANG_* / <LAUNCHER>_* env vars). No module
+	// specific variable names live here; the launcher config snippet derives them.
+	content = replaceLauncherText(
+		scriptFile.name,
+		content,
+		'"$DEFAULT_JVM_OPTS $JAVA_OPTS $BOXLANG_OPTS"',
+		'"$DEFAULT_JVM_OPTS $JAVA_OPTS $BOXLANG_OPTS $_BL_CFG_JVM_ARGS"'
 	)
 
 	scriptFile.text = content
@@ -420,12 +530,16 @@ fi
 ext.customizeWindowsScript = { File scriptFile ->
 	def content = scriptFile.text
 	def envLoaderScript = file('workbench/scripts/env-loader.bat').text
+	def launcherConfigScript = file('workbench/scripts/launcher-config.bat').text
 
 	// Enable delayed expansion at the beginning of the script (needed for !variable! syntax)
 	if (!content.contains('@setlocal enabledelayedexpansion')) {
-		content = content.replaceFirst(
-			'(@echo off)',
-			'$1\r\n@setlocal enabledelayedexpansion'
+		content = replaceLauncherText(
+			scriptFile.name,
+			content,
+			'@echo off',
+			'@echo off\r\n@setlocal enabledelayedexpansion',
+			true
 		)
 	}
 
@@ -469,16 +583,13 @@ ext.customizeWindowsScript = { File scriptFile ->
 		'@rem End AppCDS\r\n' +
 		'@rem ######################################\r\n\r\n'
 
-	// Insert the env loading code before "Setup the command line"
+	// Insert the launcher config and env loading code before "Setup the command line"
 	def envLoadingInvocation = """
-
+${launcherConfigScript}
 @rem ######################################
 @rem Load environment variables from .env file
 @rem ######################################
 ${envLoaderScript}
-
-@rem Update CMD_LINE_ARGS with filtered arguments
-set "CMD_LINE_ARGS_TEMP=%FILTERED_ARGS%"
 
 @rem ######################################
 @rem End .env loading
@@ -486,16 +597,38 @@ set "CMD_LINE_ARGS_TEMP=%FILTERED_ARGS%"
 
 """
 
-	// Insert both blocks together: AppCDS first, then env-loader, both before "Setup the command line"
-	content = content.replace(
+	// Insert both blocks together: AppCDS first, then launcher config + env-loader, all before
+	// "Setup the command line"
+	content = replaceLauncherText(
+		scriptFile.name,
+		content,
 		'@rem Setup the command line',
 		appCdsSnippet + envLoadingInvocation + '@rem Setup the command line'
 	)
 
-	// Replace CMD_LINE_ARGS with filtered arguments after it's set
-	content = content.replaceFirst(
-		/(set CMD_LINE_ARGS=%\*)/,
-		'$1\r\nif defined CMD_LINE_ARGS_TEMP set CMD_LINE_ARGS=%CMD_LINE_ARGS_TEMP%'
+	// The old CMD_LINE_ARGS patch is gone: it targeted "set CMD_LINE_ARGS=%*", which Gradle's
+	// Windows template does not contain, so it had been a silent no-op for the whole time.
+	// Retargeting it to the exec line is not safe either, because the .env loader rebuilds the
+	// arguments with "for %%a in (%*)", which splits every argument containing an equal sign
+	// (port=8080 becomes port 8080).  Argument filtering is therefore Unix-only until the
+	// loader can rebuild arguments without mangling them.
+
+	// Load the environment files after the launcher clears its local scope, so the values land in
+	// the environment the JVM inherits. See the note in workbench/scripts/env-loader.bat.
+	content = replaceLauncherText(
+		scriptFile.name,
+		content,
+		'endlocal & "%JAVA_EXE%"',
+		'endlocal & call :load_env_file "%USERPROFILE%\\.box.env" & call :load_env_file "%ENV_FILE%" & "%JAVA_EXE%"'
+	)
+
+	// JVM args from the launcher config (files, then BOXLANG_* / <LAUNCHER>_* env vars). No module
+	// specific variable names live here; the launcher config snippet derives them.
+	content = replaceLauncherText(
+		scriptFile.name,
+		content,
+		'%JAVA_OPTS% %BOXLANG_OPTS%',
+		'%JAVA_OPTS% %BOXLANG_OPTS% %_BL_CFG_JVM_ARGS%'
 	)
 
 	scriptFile.text = content
@@ -1645,6 +1778,9 @@ test {
 	// IMPORTANT: Do not leave this uncommented and commit or all tests locally will run on the specified compiler
 	// systemProperty 'boxlang.experimental.compiler', System.getProperty('boxlang.experimental.compiler', "java")
 	useJUnitPlatform()
+
+	// EnvFileLauncherTest exercises the generated launcher, so the scripts must exist before tests run
+	dependsOn tasks.named( "startShadowScripts" )
 
 	// Isolate test runtime from developer ~/.boxlang modules (e.g. bx-compat-cfml)
 	// so local environment state does not affect test outcomes.

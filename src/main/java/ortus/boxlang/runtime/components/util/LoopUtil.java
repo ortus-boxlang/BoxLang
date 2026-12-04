@@ -244,6 +244,9 @@ public class LoopUtil {
 				context.registerQueryLoop( theQuery, i );
 				// System.out.println( "i: " + i + " for group [" + group + "]" );
 				groupData.setCurrentRow( i ).calcGroupValuesForRow();
+				// Snapshot where this body started so sibling nested loops all iterate from the
+				// beginning of the group rather than from wherever a previous nested loop stopped
+				groupData.setGroupStartRow( i );
 
 				// Run the code inside of the output loop
 				Component.BodyResult bodyResult = component.processBody( context, body );
@@ -469,6 +472,15 @@ public class LoopUtil {
 		private int			currentRow		= 0;
 
 		/**
+		 * Row (0-based) at which the current group body started executing.
+		 * <p>
+		 * Nested loops use this instead of the live {@link #currentRow}, which is advanced by
+		 * every nested loop that runs. Without this snapshot, the second of two sibling nested
+		 * loops would resume where the first one finished and only see the last row of the group.
+		 */
+		private int			groupStartRow	= 0;
+
+		/**
 		 * Array of column keys to group by.
 		 * Null or empty array indicates no grouping at this level.
 		 */
@@ -598,6 +610,31 @@ public class LoopUtil {
 		 */
 		public boolean isSameGroupAggregate() {
 			return isSameGroup && ( parentGroup == null || parentGroup.isSameGroup() );
+		}
+
+		/**
+		 * Gets the row at which the current group body started executing.
+		 *
+		 * @return The current 0-based row index where this group's body began
+		 */
+		public int getGroupStartRow() {
+			return groupStartRow;
+		}
+
+		/**
+		 * Sets the row at which the current group body started executing.
+		 *
+		 * <p>
+		 * Unlike {@link #setCurrentRow(int)}, this is always stored on this instance and never
+		 * delegated to the parent group, since each grouping level tracks the start of its own body.
+		 *
+		 * @param groupStartRow The 0-based row index where this group's body began
+		 *
+		 * @return This GroupData instance for method chaining
+		 */
+		public GroupData setGroupStartRow( int groupStartRow ) {
+			this.groupStartRow = groupStartRow;
+			return this;
 		}
 
 		/**

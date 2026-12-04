@@ -59,6 +59,44 @@ public class XMLValidateTest {
 		variables	= context.getScopeNearby( VariablesScope.name );
 	}
 
+	@DisplayName( "It tests the BIF XMLValidate with an XSD file path validator" )
+	@Test
+	public void testBifWithXsdPath() {
+		instance.executeSource(
+		    """
+		    xsd = '<?xml version="1.0" encoding="UTF-8"?>
+		    <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		      <xs:element name="Doc">
+		        <xs:complexType>
+		          <xs:sequence>
+		            <xs:element name="A" type="xs:int"/>
+		          </xs:sequence>
+		        </xs:complexType>
+		      </xs:element>
+		    </xs:schema>';
+		    good        = '<?xml version="1.0" encoding="UTF-8"?><Doc><A>1</A></Doc>';
+		    bad         = '<?xml version="1.0" encoding="UTF-8"?><Doc><A>x</A></Doc>';
+		    path        = getTempDirectory() & "xmlValidate-" & createUUID() & ".xsd";
+		    fileWrite( path, xsd );
+
+		    goodResult  = xmlValidate( good, path );
+		    badResult   = xmlValidate( bad, path );
+
+		    fileDelete( path );
+		    """,
+		    context );
+
+		IStruct goodResult = variables.getAsStruct( new Key( "goodResult" ) );
+		assertTrue( goodResult.getAsBoolean( Key.status ) );
+		assertEquals( 0, goodResult.getAsArray( Key.fatalErrors ).size() );
+
+		IStruct badResult = variables.getAsStruct( new Key( "badResult" ) );
+		assertFalse( badResult.getAsBoolean( Key.status ) );
+		// The schema itself must load cleanly from disk; the failure has to be a real validation error, not a prolog parse failure
+		assertEquals( 0, badResult.getAsArray( Key.fatalErrors ).size() );
+		assertTrue( badResult.getAsArray( Key.errors ).size() > 0 );
+	}
+
 	@DisplayName( "It tests the BIF XMLValidate Success" )
 	@Test
 	public void testBif() {
