@@ -56,8 +56,13 @@ import java.util.stream.Collectors;
 import ortus.boxlang.runtime.BoxRuntime;
 import ortus.boxlang.runtime.async.BoxFuture;
 import ortus.boxlang.runtime.dynamic.Attempt;
+import ortus.boxlang.runtime.dynamic.casters.ArrayCaster;
 import ortus.boxlang.runtime.dynamic.casters.BooleanCaster;
+import ortus.boxlang.runtime.dynamic.casters.FunctionCaster;
+import ortus.boxlang.runtime.dynamic.casters.CastAttempt;
+import ortus.boxlang.runtime.dynamic.casters.DoubleCaster;
 import ortus.boxlang.runtime.dynamic.casters.IntegerCaster;
+import ortus.boxlang.runtime.dynamic.casters.NumberCaster;
 import ortus.boxlang.runtime.dynamic.casters.StringCaster;
 import ortus.boxlang.runtime.dynamic.casters.StructCaster;
 import ortus.boxlang.runtime.events.BoxEvent;
@@ -65,6 +70,7 @@ import ortus.boxlang.runtime.logging.BoxLangLogger;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.services.HttpService;
 import ortus.boxlang.runtime.services.InterceptorService;
+import ortus.boxlang.runtime.types.Array;
 import ortus.boxlang.runtime.types.DateTime;
 import ortus.boxlang.runtime.types.Function;
 import ortus.boxlang.runtime.types.IStruct;
@@ -72,6 +78,7 @@ import ortus.boxlang.runtime.types.Query;
 import ortus.boxlang.runtime.types.Struct;
 import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
 import ortus.boxlang.runtime.types.util.JSONUtil;
+import ortus.boxlang.runtime.types.util.ListUtil;
 import ortus.boxlang.runtime.util.EncryptionUtil;
 import ortus.boxlang.runtime.util.FileSystemUtil;
 import ortus.boxlang.runtime.util.ResolvedFilePath;
@@ -1344,7 +1351,9 @@ public class BoxHttpClient {
 			if ( options == null ) {
 				throw new BoxRuntimeException( "withRetry() requires a number of retries or a struct of options" );
 			}
-			if ( options instanceof IStruct struct ) {
+			CastAttempt<IStruct> structAttempt = StructCaster.attempt( options );
+			if ( structAttempt.wasSuccessful() ) {
+				IStruct struct = structAttempt.get();
 				for ( Key key : new ArrayList<>( struct.keySet() ) ) {
 					Object value = struct.get( key );
 					switch ( key.getName().toLowerCase() ) {
@@ -1397,15 +1406,18 @@ public class BoxHttpClient {
 			if ( codes == null ) {
 				throw new BoxRuntimeException( "The retry on value cannot be null" );
 			}
-			if ( codes instanceof Number ) {
-				parsed.add( castRetryStatus( codes ) );
-			} else if ( codes instanceof java.util.Collection<?> collection ) {
-				for ( Object code : collection ) {
+			// An array, or a comma list, or a single number. Every entry goes through the same validator
+			CastAttempt<Array> arrayAttempt = ArrayCaster.attempt( codes );
+			if ( arrayAttempt.wasSuccessful() ) {
+				for ( Object code : arrayAttempt.get() ) {
 					parsed.add( castRetryStatus( code ) );
 				}
+			} else if ( codes instanceof Number ) {
+				parsed.add( castRetryStatus( codes ) );
 			} else {
-				for ( String part : StringCaster.cast( codes ).split( "[,\\s]+" ) ) {
-					if ( !part.isBlank() ) {
+				for ( Object code : ListUtil.asList( StringCaster.cast( codes ), "," ) ) {
+					String part = StringCaster.cast( code ).trim();
+					if ( !part.isEmpty() ) {
 						parsed.add( castRetryStatus( part ) );
 					}
 				}
@@ -1469,15 +1481,11 @@ public class BoxHttpClient {
 		}
 
 		private double castRetryNumber( String name, Object value ) {
-			double number;
-			try {
-				if ( value == null || ( value instanceof String s && s.isBlank() ) ) {
-					throw new NumberFormatException();
-				}
-				number = value instanceof Number n ? n.doubleValue() : Double.parseDouble( StringCaster.cast( value ).trim() );
-			} catch ( NumberFormatException e ) {
+			CastAttempt<Number> attempt = NumberCaster.attempt( value );
+			if ( !attempt.wasSuccessful() ) {
 				throw new BoxRuntimeException( "The retry " + name + " [" + value + "] must be a number" );
 			}
+			double number = attempt.get().doubleValue();
 			if ( Double.isNaN( number ) || Double.isInfinite( number ) || number < 0 ) {
 				throw new BoxRuntimeException( "The retry " + name + " [" + value + "] must be zero or greater" );
 			}
@@ -1485,26 +1493,26 @@ public class BoxHttpClient {
 		}
 
 		private int castRetryStatus( Object value ) {
-			try {
-				// Validate before narrowing so 503.9 or an overflowing value is rejected, not turned into another status
-				double number = value instanceof Number n ? n.doubleValue() : Double.parseDouble( StringCaster.cast( value ).trim() );
-				if ( number != Math.rint( number ) || number < 100 || number > 599 ) {
-					throw new NumberFormatException();
+			// Validate before narrowing so 503.9 or an overflowing value is rejected, not turned into another status
+			CastAttempt<Number> attempt = NumberCaster.attempt( value );
+			if ( attempt.wasSuccessful() ) {
+				double number = attempt.get().doubleValue();
+				if ( number == Math.rint( number ) && number >= 100 && number <= 599 ) {
+					return ( int ) number;
 				}
-				return ( int ) number;
-			} catch ( NumberFormatException e ) {
-				throw new BoxRuntimeException( "The retry on status code [" + value + "] must be a number from 100 to 599" );
 			}
+			throw new BoxRuntimeException( "The retry on status code [" + value + "] must be a number from 100 to 599" );
 		}
 
 		private ortus.boxlang.runtime.types.Function castRetryFunction( String name, Object value ) {
 			if ( value == null ) {
 				return null;
 			}
-			if ( value instanceof ortus.boxlang.runtime.types.Function function ) {
-				return function;
+			CastAttempt<ortus.boxlang.runtime.types.Function> attempt = FunctionCaster.attempt( value );
+			if ( !attempt.wasSuccessful() ) {
+				throw new BoxRuntimeException( "The retry " + name + " value must be a function" );
 			}
-			throw new BoxRuntimeException( "The retry " + name + " value must be a function" );
+			return attempt.get();
 		}
 
 		/**
@@ -2445,13 +2453,13 @@ public class BoxHttpClient {
 				return null;
 			}
 			value = value.trim();
-			try {
-				double seconds = Double.parseDouble( value );
-				// NaN and Infinity parse as numbers, treat them as an unreadable header
+			CastAttempt<Double> secondsAttempt = DoubleCaster.attempt( value );
+			if ( secondsAttempt.wasSuccessful() ) {
+				double seconds = secondsAttempt.get();
+				// NaN and Infinity are treated as an unreadable header
 				return Double.isNaN( seconds ) || Double.isInfinite( seconds ) || seconds < 0 ? null : seconds;
-			} catch ( NumberFormatException e ) {
-				// not a number, try an HTTP date
 			}
+			// not a number, try an HTTP date
 			try {
 				java.time.ZonedDateTime	date	= java.time.ZonedDateTime.parse( value, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME );
 				double					seconds	= Duration.between( Instant.now(), date.toInstant() ).toMillis() / 1000.0;
