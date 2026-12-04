@@ -1397,8 +1397,8 @@ public class BoxHttpClient {
 			if ( codes == null ) {
 				throw new BoxRuntimeException( "The retry on value cannot be null" );
 			}
-			if ( codes instanceof Number number ) {
-				parsed.add( number.intValue() );
+			if ( codes instanceof Number ) {
+				parsed.add( castRetryStatus( codes ) );
 			} else if ( codes instanceof java.util.Collection<?> collection ) {
 				for ( Object code : collection ) {
 					parsed.add( castRetryStatus( code ) );
@@ -1486,11 +1486,12 @@ public class BoxHttpClient {
 
 		private int castRetryStatus( Object value ) {
 			try {
-				int code = value instanceof Number n ? n.intValue() : Integer.parseInt( StringCaster.cast( value ).trim() );
-				if ( code < 100 || code > 599 ) {
+				// Validate before narrowing so 503.9 or an overflowing value is rejected, not turned into another status
+				double number = value instanceof Number n ? n.doubleValue() : Double.parseDouble( StringCaster.cast( value ).trim() );
+				if ( number != Math.rint( number ) || number < 100 || number > 599 ) {
 					throw new NumberFormatException();
 				}
-				return code;
+				return ( int ) number;
 			} catch ( NumberFormatException e ) {
 				throw new BoxRuntimeException( "The retry on status code [" + value + "] must be a number from 100 to 599" );
 			}
@@ -2349,8 +2350,9 @@ public class BoxHttpClient {
 		 */
 		private void invokeWithRetry() {
 			if ( this.retryTimes <= 0 ) {
-				invoke();
+				// Set before invoke so the onError and onComplete callbacks see it too
 				this.httpResult.put( Key.retryCount, 0 );
+				invoke();
 				return;
 			}
 
@@ -2445,7 +2447,8 @@ public class BoxHttpClient {
 			value = value.trim();
 			try {
 				double seconds = Double.parseDouble( value );
-				return seconds < 0 ? null : seconds;
+				// NaN and Infinity parse as numbers, treat them as an unreadable header
+				return Double.isNaN( seconds ) || Double.isInfinite( seconds ) || seconds < 0 ? null : seconds;
 			} catch ( NumberFormatException e ) {
 				// not a number, try an HTTP date
 			}
@@ -2474,7 +2477,8 @@ public class BoxHttpClient {
 		 * Clear everything the last attempt left behind so the next one starts clean.
 		 */
 		private void resetAttemptState() {
-			this.httpResult.clear();
+			// A fresh struct, so results already handed to onRetry callbacks are not overwritten
+			this.httpResult			= new Struct( false );
 			this.error				= false;
 			this.errorMessage		= null;
 			this.requestException	= null;

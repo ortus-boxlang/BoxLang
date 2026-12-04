@@ -504,6 +504,73 @@ public class HTTPRetryTest {
 		assertThat( array( "waits" ) ).containsExactly( 0.05 );
 	}
 
+	@DisplayName( "A non-finite Retry-After falls back to the normal wait" )
+	@ParameterizedTest
+	@ValueSource( strings = { "NaN", "Infinity", "-Infinity" } )
+	public void testRetryAfterNonFiniteFallsBack( String header ) {
+		server.script( Reply.status( 503 ).header( "Retry-After", header ), Reply.ok( "ok" ) );
+
+		run( """
+		     bx:http url="{{url}}" retry=1 retryDelay=0.05
+		     	onRetry=( attempt, r, wait ) => { waits.append( wait ) } result="result";
+		     """ );
+
+		assertThat( status() ).isEqualTo( 200 );
+		assertThat( array( "waits" ) ).containsExactly( 0.05 );
+	}
+
+	@DisplayName( "Result structs given to onRetry are not overwritten by later attempts" )
+	@Test
+	public void testRetainedResultsAreNotOverwritten() {
+		server.script( Reply.status( 503 ).body( "a" ), Reply.status( 502 ).body( "b" ), Reply.ok( "c" ) );
+
+		run( """
+		     bx:http url="{{url}}" retry=3 retryDelay=0
+		     	onRetry=( attempt, r, wait ) => { attempts.append( r ) }
+		     	result="result";
+		     """ );
+
+		Array kept = array( "attempts" );
+		assertThat( kept ).hasSize( 2 );
+		assertThat( ( ( IStruct ) kept.get( 0 ) ).get( Key.statusCode ) ).isEqualTo( 503 );
+		assertThat( ( ( IStruct ) kept.get( 0 ) ).get( Key.fileContent ) ).isEqualTo( "a" );
+		assertThat( ( ( IStruct ) kept.get( 1 ) ).get( Key.statusCode ) ).isEqualTo( 502 );
+		assertThat( ( ( IStruct ) kept.get( 1 ) ).get( Key.fileContent ) ).isEqualTo( "b" );
+		assertThat( status() ).isEqualTo( 200 );
+	}
+
+	@DisplayName( "onComplete sees retryCount when retry is off" )
+	@Test
+	public void testCallbacksSeeRetryCount() {
+		server.script( Reply.ok( "ok" ) );
+		run( """
+		     bx:http url="{{url}}" onComplete=( r ) => { completes.append( r.retryCount ) } result="result";
+		     """ );
+		assertThat( array( "completes" ) ).containsExactly( 0 );
+	}
+
+	@DisplayName( "onComplete sees the final retryCount after retries" )
+	@Test
+	public void testOnCompleteSeesRetryCountAfterRetries() {
+		server.script( Reply.status( 503 ), Reply.ok( "ok" ) );
+		run( """
+		     bx:http url="{{url}}" retry=2 retryDelay=0 onComplete=( r ) => { completes.append( r.retryCount ) } result="result";
+		     """ );
+		assertThat( array( "completes" ) ).containsExactly( 1 );
+	}
+
+	@DisplayName( "onError sees retryCount when retry is off" )
+	@Test
+	public void testOnErrorSeesRetryCountWithoutRetry() {
+		server.script( Reply.ok( "slow" ).delay( 3000 ) );
+
+		run( """
+		     bx:http url="{{url}}" timeout=1 onError=( e, r ) => { errors.append( r.retryCount ) } result="result";
+		     """ );
+
+		assertThat( array( "errors" ) ).containsExactly( 0 );
+	}
+
 	@DisplayName( "A negative Retry-After falls back to the normal wait" )
 	@Test
 	public void testRetryAfterNegativeFallsBack() {
@@ -967,6 +1034,12 @@ public class HTTPRetryTest {
 	    "retry=1 retryBackoff=\"bogus\"",
 	    "retry=1 retryOn=\"abc\"",
 	    "retry=1 retryOn=[ 99 ]",
+	    "retry=1 retryOn=99",
+	    "retry=1 retryOn=600",
+	    "retry=1 retryOn=503.5",
+	    "retry=1 retryOn=[ 503.9 ]",
+	    "retry=1 retryOn=[ 4294967799 ]",
+	    "retry=1 retryOn=\"99,503\"",
 	    "retry=1 retryOn=[ 600 ]",
 	    "retry=1 retryOn=[ \"x\" ]",
 	    "retry={ times : 1, bogus : 2 }",
@@ -1306,17 +1379,18 @@ public class HTTPRetryTest {
 	 */
 	static class ScriptedServer {
 
-		private final HttpServer				httpServer;
-		private volatile List<Reply>			replies		= List.of( Reply.ok( "" ) );
-		private final AtomicInteger				counter		= new AtomicInteger();
-		private final List<Long>				arrivals	= Collections.synchronizedList( new ArrayList<>() );
-		private final List<String>				methods		= Collections.synchronizedList( new ArrayList<>() );
-		private final List<String>				bodies		= Collections.synchronizedList( new ArrayList<>() );
-		private final List<Map<String, String>>	headerLog	= Collections.synchronizedList( new ArrayList<>() );
+		private final HttpServer							httpServer;
+		private final java.util.concurrent.ExecutorService	executor	= Executors.newCachedThreadPool();
+		private volatile List<Reply>						replies		= List.of( Reply.ok( "" ) );
+		private final AtomicInteger							counter		= new AtomicInteger();
+		private final List<Long>							arrivals	= Collections.synchronizedList( new ArrayList<>() );
+		private final List<String>							methods		= Collections.synchronizedList( new ArrayList<>() );
+		private final List<String>							bodies		= Collections.synchronizedList( new ArrayList<>() );
+		private final List<Map<String, String>>				headerLog	= Collections.synchronizedList( new ArrayList<>() );
 
 		ScriptedServer() throws IOException {
 			this.httpServer = HttpServer.create( new InetSocketAddress( "127.0.0.1", 0 ), 0 );
-			this.httpServer.setExecutor( Executors.newCachedThreadPool() );
+			this.httpServer.setExecutor( this.executor );
 			this.httpServer.createContext( "/", exchange -> {
 				int		index	= this.counter.getAndIncrement();
 				Reply	reply	= this.replies.get( Math.min( index, this.replies.size() - 1 ) );
@@ -1394,6 +1468,7 @@ public class HTTPRetryTest {
 
 		void stop() {
 			this.httpServer.stop( 0 );
+			this.executor.shutdownNow();
 		}
 	}
 }
