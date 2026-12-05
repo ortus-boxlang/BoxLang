@@ -51,6 +51,7 @@ import ortus.boxlang.runtime.context.ThreadBoxContext;
 import ortus.boxlang.runtime.dynamic.IReferenceable;
 import ortus.boxlang.runtime.events.BoxEvent;
 import ortus.boxlang.runtime.interop.DynamicObject;
+import ortus.boxlang.runtime.interop.proxies.BaseProxy;
 import ortus.boxlang.runtime.net.NetworkUtil;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.services.InterceptorService;
@@ -839,7 +840,8 @@ public class ScheduledTask implements Runnable {
 		} catch ( Throwable t ) {
 			Exception e = null;
 			if ( t instanceof Exception exceptionObject ) {
-				e = exceptionObject;
+				// A BoxLang task runs through a Java proxy that wraps what it throws: report the real exception
+				e = BaseProxy.unwrap( exceptionObject );
 			} else {
 				e = new BoxRuntimeException( "A low level exception occurred when running the scheduled task: " + t.getMessage(), t );
 			}
