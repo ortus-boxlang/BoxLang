@@ -69,6 +69,24 @@ public class JSONSerializeTest {
 		assertThat( variables.get( result ) ).isEqualTo( "null" );
 	}
 
+	@DisplayName( "It can serialize a Java Optional as its value, or null when it is empty" )
+	@Test
+	public void testCanSerializeOptional() {
+		variables.put( Key.of( "present" ), java.util.Optional.of( 42 ) );
+		variables.put( Key.of( "absent" ), java.util.Optional.empty() );
+		variables.put( Key.of( "text" ), java.util.Optional.of( "hi" ) );
+		instance.executeSource(
+		    """
+		    	result = JSONSerialize( { present: present, absent: absent, text: text, alone: present } )
+		    """,
+		    context );
+		java.util.Map<?, ?> parsed = ( java.util.Map<?, ?> ) ortus.boxlang.runtime.types.util.JSONUtil.fromJSON( variables.getAsString( result ) );
+		assertThat( parsed.get( "present" ) ).isEqualTo( 42 );
+		assertThat( parsed.get( "absent" ) ).isNull();
+		assertThat( parsed.get( "text" ) ).isEqualTo( "hi" );
+		assertThat( parsed.get( "alone" ) ).isEqualTo( 42 );
+	}
+
 	@DisplayName( "It can serialize a string" )
 	@Test
 	public void testCanSerializeString() {
