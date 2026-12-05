@@ -16,6 +16,7 @@ package ortus.boxlang.runtime.bifs.global.scheduler;
 
 import java.util.Set;
 
+import ortus.boxlang.runtime.async.tasks.IScheduler;
 import ortus.boxlang.runtime.bifs.BIF;
 import ortus.boxlang.runtime.bifs.BoxBIF;
 import ortus.boxlang.runtime.context.IBoxContext;
@@ -58,27 +59,22 @@ public class SchedulerRestart extends BIF {
 	 *
 	 * @argument.timeout The timeout in seconds to wait for the scheduler to shut down before restarting. Defaults to 30.
 	 *
-	 * @throws IllegalArgumentException if no scheduler is registered with the given name.
+	 * @throws ortus.boxlang.runtime.types.exceptions.BoxRuntimeException if no scheduler is registered with the given name.
 	 *
-	 * @return Always null.
+	 * @return The restarted scheduler.
 	 */
 	@Override
 	public Object _invoke( IBoxContext context, ArgumentsScope arguments ) {
-		Key		schedulerName	= Key.of( arguments.get( Key._name ) );
-		boolean	force			= arguments.getAsBoolean( Key.force );
-		long	timeout			= LongCaster.cast( arguments.get( Key.timeout ) );
+		Key			schedulerName	= Key.of( arguments.get( Key._name ) );
+		boolean		force			= arguments.getAsBoolean( Key.force );
+		long		timeout			= LongCaster.cast( arguments.get( Key.timeout ) );
 
-		// Scheduler Check
-		if ( !this.schedulerService.hasScheduler( schedulerName ) ) {
-			throw new IllegalArgumentException(
-			    "Scheduler [" + schedulerName + "] not registered. Valid schedulers are: " + this.schedulerService.getSchedulerNames()
-			);
-		}
+		// Scheduler Check: one error, whichever BIF is asked
+		IScheduler	scheduler		= this.schedulerService.getSchedulerOrFail( schedulerName );
 
-		// Shutdown the scheduler
 		this.schedulerService.restartScheduler( schedulerName, force, timeout );
 
-		return null;
+		return scheduler;
 	}
 
 }
