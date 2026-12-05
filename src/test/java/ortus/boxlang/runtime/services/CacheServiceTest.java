@@ -77,4 +77,31 @@ public class CacheServiceTest {
 			service.shutdownCache( ortus.boxlang.runtime.scopes.Key.of( secondName ) );
 		}
 	}
+
+	@DisplayName( "clearAllCaches clears the other caches when one of them cannot be cleared" )
+	@Test
+	void testClearAllCachesSurvivesABrokenCache() throws java.io.IOException {
+		java.nio.file.Path	directory	= java.nio.file.Files.createTempDirectory( "clearAllBroken" );
+		String				brokenName	= "clearAllBroken-" + UUID.randomUUID();
+		String				healthyName	= "clearAllHealthy-" + UUID.randomUUID();
+		ICacheProvider		broken		= service.createCache( brokenName, "BoxCacheProvider",
+		    Struct.of( "objectStore", "FileSystemStore", "directory", directory.toString() ) );
+		ICacheProvider		healthy		= service.createCache( healthyName, "BoxCacheProvider", new Struct() );
+		try {
+			healthy.set( "a", 1 );
+			// The directory vanishes, so the file store can no longer be cleaned
+			org.apache.commons.io.FileUtils.deleteDirectory( directory.toFile() );
+
+			service.clearAllCaches();
+
+			assertThat( healthy.getSize() ).isEqualTo( 0 );
+		} finally {
+			service.shutdownCache( ortus.boxlang.runtime.scopes.Key.of( healthyName ) );
+			try {
+				service.shutdownCache( ortus.boxlang.runtime.scopes.Key.of( brokenName ) );
+			} catch ( Exception ignored ) {
+				// the broken cache may fail to shut down too
+			}
+		}
+	}
 }
