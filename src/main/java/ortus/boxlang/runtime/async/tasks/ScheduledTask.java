@@ -19,6 +19,7 @@ package ortus.boxlang.runtime.async.tasks;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoField;
@@ -1333,10 +1334,12 @@ public class ScheduledTask implements Runnable {
 
 		// Do we have we have a start time and / or end time constraint
 		if ( startTime.length() > 0 || endTime.length() > 0 ) {
+			// Build the window on the date being judged: `now` carries a time of day, so it must not be concatenated as is
+			LocalDate		day				= now.toLocalDate();
 			LocalDateTime	targetStartTime	= DateTimeHelper
-			    .parse( now + "T" + ( startTime.length() > 0 ? startTime : "00:00:00" ) );
+			    .parse( day + "T" + ( startTime.length() > 0 ? startTime : "00:00:00" ) );
 			LocalDateTime	targetEndTime	= DateTimeHelper
-			    .parse( now + "T" + ( endTime.length() > 0 ? endTime : "23:59:59" ) );
+			    .parse( day + "T" + ( endTime.length() > 0 ? endTime : "23:59:59" ) );
 
 			if ( now.isBefore( targetStartTime ) || now.isAfter( targetEndTime ) ) {
 				return true;
@@ -1517,7 +1520,7 @@ public class ScheduledTask implements Runnable {
 		}
 
 		if ( this.initialDelay > 0 ) {
-			setNextRunTime();
+			setFirstRunTime();
 		}
 
 		return this;
@@ -1649,7 +1652,7 @@ public class ScheduledTask implements Runnable {
 		this.period		= period;
 		this.timeUnit	= timeUnit;
 
-		setNextRunTime();
+		setFirstRunTime();
 
 		return this;
 	}
@@ -2573,6 +2576,16 @@ public class ScheduledTask implements Runnable {
 	public void cleanupTaskRun() {
 		debugLog( "cleanupTaskRun" );
 		// This cleanup is done by the runtime once a thread is done processing a request
+	}
+
+	/**
+	 * Calculates the first run time while the task is being configured. Unlike {@link #setNextRunTime()}, which
+	 * moves a run time that already exists forward by one period after a run, this starts over from now. Without it,
+	 * a delay() followed by every() added the period to the delay, and so did every cron() task.
+	 */
+	private synchronized void setFirstRunTime() {
+		this.stats.put( "nextRun", null );
+		setNextRunTime();
 	}
 
 	/**
