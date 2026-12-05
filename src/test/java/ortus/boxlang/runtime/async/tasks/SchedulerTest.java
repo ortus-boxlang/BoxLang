@@ -65,6 +65,52 @@ class SchedulerTest {
 		assertThat( scheduler.getExecutor().name() ).isEqualTo( "bdd-scheduler" );
 	}
 
+	@DisplayName( "a task needs a name" )
+	@Test
+	void testTaskNeedsAName() {
+		for ( String name : new String[] { null, "", "   " } ) {
+			var e = assertThrows( ortus.boxlang.runtime.types.exceptions.BoxRuntimeException.class, () -> scheduler.task( name ) );
+			assertThat( e.getMessage() ).contains( "needs a name" );
+			assertThat( e.getMessage() ).contains( "bdd" );
+		}
+		assertThat( scheduler.getRegisteredTasks() ).isEmpty();
+	}
+
+	@DisplayName( "a task registered under an existing name replaces it and stops the one it replaced" )
+	@Test
+	void testDuplicateTaskNameReplacesAndStopsTheOldTask() {
+		scheduler.startup();
+		scheduler.task( "same" ).call( () -> {
+		} ).every( 1, java.util.concurrent.TimeUnit.HOURS );
+		var firstFuture = scheduler.startupTask( "same" ).future;
+		assertThat( firstFuture ).isNotNull();
+
+		var second = scheduler.task( "same" ).call( () -> {
+		} ).every( 2, java.util.concurrent.TimeUnit.HOURS );
+
+		assertThat( scheduler.getRegisteredTasks() ).containsExactly( "same" );
+		assertThat( scheduler.getTaskRecord( "same" ).task ).isSameInstanceAs( second );
+		// The replaced task must not keep running unreferenced
+		assertThat( firstFuture.isCancelled() ).isTrue();
+	}
+
+	@DisplayName( "a task without a callable fails to start with a clear message, and the scheduler carries on" )
+	@Test
+	void testTaskWithoutACallable() {
+		scheduler.startup();
+		scheduler.task( "empty" ).every( 1, java.util.concurrent.TimeUnit.HOURS );
+		scheduler.task( "fine" ).call( () -> {
+		} ).every( 1, java.util.concurrent.TimeUnit.HOURS );
+
+		var record = scheduler.startupTask( "empty" );
+		assertThat( record.error ).isTrue();
+		assertThat( record.errorMessage ).contains( "Task [empty] has no callable" );
+		assertThat( record.scheduledAt ).isNull();
+
+		// another task still starts
+		assertThat( scheduler.startupTask( "fine" ).scheduledAt ).isNotNull();
+	}
+
 	@DisplayName( "It sizes its executor from the executor named by scheduler.executor" )
 	@Test
 	void testExecutorIsSizedFromConfig() {

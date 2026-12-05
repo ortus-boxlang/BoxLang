@@ -19,7 +19,10 @@ package ortus.boxlang.runtime.async.tasks;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.MonthDay;
+import java.time.Month;
 import java.time.ZoneId;
 import java.time.temporal.ChronoField;
 import java.util.List;
@@ -48,6 +51,7 @@ import ortus.boxlang.runtime.context.ThreadBoxContext;
 import ortus.boxlang.runtime.dynamic.IReferenceable;
 import ortus.boxlang.runtime.events.BoxEvent;
 import ortus.boxlang.runtime.interop.DynamicObject;
+import ortus.boxlang.runtime.interop.proxies.BaseProxy;
 import ortus.boxlang.runtime.net.NetworkUtil;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.services.InterceptorService;
@@ -55,7 +59,6 @@ import ortus.boxlang.runtime.types.Function;
 import ortus.boxlang.runtime.types.IStruct;
 import ortus.boxlang.runtime.types.Struct;
 import ortus.boxlang.runtime.types.util.DateTimeHelper;
-import ortus.boxlang.runtime.types.util.StringUtil;
 import ortus.boxlang.runtime.types.exceptions.AbortException;
 import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
 import ortus.boxlang.runtime.util.Timer;
@@ -144,6 +147,12 @@ public class ScheduledTask implements Runnable {
 	 * A handy boolean that is set when the task is annually scheduled
 	 */
 	private Boolean									annually							= false;
+
+	/**
+	 * The month and day an annually scheduled task runs on, null if it is not annual. The task ticks daily and
+	 * this date is the constraint: a fixed 365 day period drifts a day after every leap year and can never repeat Feb 29.
+	 */
+	private MonthDay								annualDate							= null;
 
 	/**
 	 * A handy boolean that disables the scheduling of this task
@@ -831,7 +840,8 @@ public class ScheduledTask implements Runnable {
 		} catch ( Throwable t ) {
 			Exception e = null;
 			if ( t instanceof Exception exceptionObject ) {
-				e = exceptionObject;
+				// A BoxLang task runs through a Java proxy that wraps what it throws: report the real exception
+				e = BaseProxy.unwrap( exceptionObject );
 			} else {
 				e = new BoxRuntimeException( "A low level exception occurred when running the scheduled task: " + t.getMessage(), t );
 			}
@@ -978,23 +988,6 @@ public class ScheduledTask implements Runnable {
 			this.spacedDelay = this.period;
 		}
 
-		// If we have a delay and a delayTimeUnit, then we need to compare to our
-		// current timeUnit and convert to support the delay
-		// ( only if our time unit is seconds , if not we disable the delay )
-		// for the previous issue where the delay and/or setting would replace
-		// the time setting of the task based on the order presented
-		if ( this.initialDelay > 0 &&
-		    this.initialDelayTimeUnit != null &&
-		    !this.initialDelayTimeUnit.equals( this.timeUnit ) ) {
-			if ( this.timeUnit != TimeUnit.SECONDS ) {
-				this.initialDelay = 0;
-				// reset the initial nextRunTime
-				this.stats.put( "nextRun", null );
-			} else {
-				this.initialDelay = DateTimeHelper.timeUnitToSeconds( this.initialDelay, this.initialDelayTimeUnit );
-			}
-		}
-
 		// If this is an interval-based (every()) task with an explicit daily start time and no
 		// initial delay was set some other way, align the first execution to the next period
 		// boundary counted from that start time instead of firing immediately on registration.
@@ -1002,10 +995,19 @@ public class ScheduledTask implements Runnable {
 			calculateStartTimeAlignedDelay();
 		}
 
+		// The delay has its own unit and the executor takes one unit for the delay and the period, so express all of
+		// them in the finer of the two. Converting the delay to the period's unit, or dropping it, lost it whenever
+		// the units differed (a one-off delay( 90, "seconds" ) ran at once).
+		final TimeUnit	delayUnit		= this.initialDelayTimeUnit != null ? this.initialDelayTimeUnit : this.timeUnit;
+		final TimeUnit	executorUnit	= delayUnit.toNanos( 1 ) <= this.timeUnit.toNanos( 1 ) ? delayUnit : this.timeUnit;
+		final long		executorDelay	= executorUnit.convert( this.initialDelay, delayUnit );
+		final long		executorPeriod	= executorUnit.convert( this.period, this.timeUnit );
+		final long		executorSpaced	= executorUnit.convert( this.spacedDelay, this.timeUnit );
+
 		// Remember when the first tick is due. Fixed-delay tasks have no backlog, so they are judged by the time they run.
 		this.nextDueInstant = this.spacedDelay > 0
 		    ? null
-		    : Instant.now().plus( Duration.of( this.initialDelay, this.timeUnit.toChronoUnit() ) );
+		    : Instant.now().plus( Duration.of( this.initialDelay, delayUnit.toChronoUnit() ) );
 
 		// Starting (or restarting) a cron task begins a fresh window, downtime is not replayed as missed fires
 		if ( this.cronCheckpoint != null ) {
@@ -1029,25 +1031,25 @@ public class ScheduledTask implements Runnable {
 			if ( this.spacedDelay > 0 ) {
 				return getExecutor().scheduledExecutor().scheduleWithFixedDelay(
 				    this,
-				    this.initialDelay,
-				    this.spacedDelay,
-				    this.timeUnit );
+				    executorDelay,
+				    executorSpaced,
+				    executorUnit );
 			}
 
 			// Startup a task with a frequency period
 			if ( period > 0 ) {
 				return getExecutor().scheduledExecutor().scheduleAtFixedRate(
 				    this,
-				    this.initialDelay,
-				    this.period,
-				    this.timeUnit );
+				    executorDelay,
+				    executorPeriod,
+				    executorUnit );
 			}
 
 			// Start off a one-off task
 			return getExecutor().scheduledExecutor().schedule(
 			    this,
-			    this.initialDelay,
-			    this.timeUnit );
+			    executorDelay,
+			    executorUnit );
 		} finally {
 			this.scheduled = true;
 		}
@@ -1297,6 +1299,12 @@ public class ScheduledTask implements Runnable {
 			return true;
 		}
 
+		// An annual task only runs on its own month and day. An exact match: a leap day never runs in other years
+		if ( this.annualDate != null &&
+		    ( now.getMonth() != this.annualDate.getMonth() || now.getDayOfMonth() != this.annualDate.getDayOfMonth() ) ) {
+			return true;
+		}
+
 		// Do we have day of the week?
 		if ( dayOfTheWeek > 0 &&
 		    now.getDayOfWeek().getValue() != dayOfTheWeek ) {
@@ -1341,10 +1349,12 @@ public class ScheduledTask implements Runnable {
 
 		// Do we have we have a start time and / or end time constraint
 		if ( startTime.length() > 0 || endTime.length() > 0 ) {
+			// Build the window on the date being judged: `now` carries a time of day, so it must not be concatenated as is
+			LocalDate		day				= now.toLocalDate();
 			LocalDateTime	targetStartTime	= DateTimeHelper
-			    .parse( now + "T" + ( startTime.length() > 0 ? startTime : "00:00:00" ) );
+			    .parse( day + "T" + ( startTime.length() > 0 ? startTime : "00:00:00" ) );
 			LocalDateTime	targetEndTime	= DateTimeHelper
-			    .parse( now + "T" + ( endTime.length() > 0 ? endTime : "23:59:59" ) );
+			    .parse( day + "T" + ( endTime.length() > 0 ? endTime : "23:59:59" ) );
 
 			if ( now.isBefore( targetStartTime ) || now.isAfter( targetEndTime ) ) {
 				return true;
@@ -1428,7 +1438,9 @@ public class ScheduledTask implements Runnable {
 	public ScheduledTask startOnTime( String time ) throws InvalidAttributeValueException {
 		debugLog( "startOnTime" );
 		// Validate time format
-		this.startTime = DateTimeHelper.validateTime( time );
+		String validated = DateTimeHelper.validateTime( time );
+		validateTimeWindow( validated, this.endTime );
+		this.startTime = validated;
 		return this;
 	}
 
@@ -1468,8 +1480,29 @@ public class ScheduledTask implements Runnable {
 	public ScheduledTask endOnTime( String time ) throws InvalidAttributeValueException {
 		debugLog( "endOnTime" );
 		// Validate time format
-		this.endTime = DateTimeHelper.validateTime( time );
+		String validated = DateTimeHelper.validateTime( time );
+		validateTimeWindow( this.startTime, validated );
+		this.endTime = validated;
 		return this;
+	}
+
+	/**
+	 * A time window runs from its start to its end on the same day. A window that ends before it starts could never
+	 * match, so the task would silently never run: reject it when it is configured.
+	 *
+	 * @param start The validated start time (HH:mm), empty if there is none
+	 * @param end   The validated end time (HH:mm), empty if there is none
+	 *
+	 * @throws BoxRuntimeException If both times are set and the end is before the start
+	 */
+	private void validateTimeWindow( String start, String end ) {
+		if ( start.isEmpty() || end.isEmpty() ) {
+			return;
+		}
+		if ( java.time.LocalTime.parse( end ).isBefore( java.time.LocalTime.parse( start ) ) ) {
+			throw new BoxRuntimeException(
+			    "The start time [" + start + "] must be before the end time [" + end + "]. Overnight windows are not supported; use two tasks or cron()" );
+		}
 	}
 
 	/**
@@ -1525,7 +1558,7 @@ public class ScheduledTask implements Runnable {
 		}
 
 		if ( this.initialDelay > 0 ) {
-			setNextRunTime();
+			setFirstRunTime();
 		}
 
 		return this;
@@ -1546,8 +1579,7 @@ public class ScheduledTask implements Runnable {
 	    long delay,
 	    String timeUnit,
 	    Boolean overwrites ) {
-		timeUnit = StringUtil.pluralize( timeUnit ).toUpperCase();
-		return delay( delay, TimeUnit.valueOf( timeUnit ), overwrites );
+		return delay( delay, DateTimeHelper.parseTimeUnit( timeUnit ), overwrites );
 	}
 
 	/**
@@ -1576,8 +1608,7 @@ public class ScheduledTask implements Runnable {
 	 * @return The ScheduledTask instance
 	 */
 	public ScheduledTask delay( long delay, String timeunit ) {
-		timeunit = StringUtil.pluralize( timeunit ).toUpperCase();
-		return delay( delay, TimeUnit.valueOf( timeunit ), false );
+		return delay( delay, DateTimeHelper.parseTimeUnit( timeunit ), false );
 	}
 
 	/**
@@ -1638,8 +1669,7 @@ public class ScheduledTask implements Runnable {
 	 * @return The ScheduledTask instance
 	 */
 	public ScheduledTask every( Double period, String timeUnit ) {
-		timeUnit = StringUtil.pluralize( timeUnit ).toUpperCase();
-		return every( period.longValue(), TimeUnit.valueOf( timeUnit ) );
+		return every( period.longValue(), DateTimeHelper.parseTimeUnit( timeUnit ) );
 	}
 
 	/**
@@ -1654,10 +1684,15 @@ public class ScheduledTask implements Runnable {
 	public ScheduledTask every( long period, TimeUnit timeUnit ) {
 		debugLog( "every", () -> Struct.ofNonConcurrent( "period", period, "timeUnit", timeUnit ) );
 
+		// A period of zero or less used to be accepted and the task silently ran once
+		if ( period <= 0 ) {
+			throw new BoxRuntimeException( "every() needs a period greater than zero, but was given [" + period + "]" );
+		}
+
 		this.period		= period;
 		this.timeUnit	= timeUnit;
 
-		setNextRunTime();
+		setFirstRunTime();
 
 		return this;
 	}
@@ -2015,29 +2050,39 @@ public class ScheduledTask implements Runnable {
 		debugLog( "everyYearOn", () -> Struct.ofNonConcurrent( "month", month, "day", day, "time", time ) );
 
 		// Validate time format
-		String	validatedTime	= DateTimeHelper.validateTime( time );
+		String validatedTime = DateTimeHelper.validateTime( time );
 
-		// Get times
-		var		now				= getNow();
-		var		nextRun			= now
-		    // Specific month
-		    .with( ChronoField.MONTH_OF_YEAR, month )
-		    // Specific day of the month
-		    .with( ChronoField.DAY_OF_MONTH, day )
-		    // Midnight
-		    .withHour( Integer.parseInt( validatedTime.split( ":" )[ 0 ] ) )
-		    .withMinute( Integer.parseInt( validatedTime.split( ":" )[ 1 ] ) )
-		    .withSecond( 0 );
+		// Validate the date. Feb 29 is valid: it runs on leap years only
+		if ( month < 1 || month > 12 ) {
+			throw new BoxRuntimeException( "Invalid month [" + month + "] for everyYearOn(). The month must be between 1 and 12" );
+		}
+		if ( day < 1 || day > Month.of( month ).maxLength() ) {
+			throw new BoxRuntimeException(
+			    "Invalid day [" + day + "] for month [" + month + "] in everyYearOn(). That month has at most " + Month.of( month ).maxLength() + " days" );
+		}
+		MonthDay		date	= MonthDay.of( month, day );
+		int				hour	= Integer.parseInt( validatedTime.split( ":" )[ 0 ] );
+		int				minute	= Integer.parseInt( validatedTime.split( ":" )[ 1 ] );
 
-		// If we passed it, then move to the next year
-		if ( now.compareTo( nextRun ) > 0 ) {
-			nextRun = nextRun.plusYears( 1 );
+		// The first run is the next year the date exists in at that time. A leap day waits for a leap year,
+		// which can be eight years away over a non leap century year
+		LocalDateTime	now		= getNow();
+		LocalDateTime	nextRun	= null;
+		for ( int year = now.getYear(); nextRun == null && year <= now.getYear() + 8; year++ ) {
+			if ( date.isValidYear( year ) ) {
+				LocalDateTime candidate = date.atYear( year ).atTime( hour, minute );
+				if ( !candidate.isBefore( now ) ) {
+					nextRun = candidate;
+				}
+			}
 		}
 
-		// Set the initial delay, period, and time unit
-		setInitialDelayPeriodAndTimeUnit( now, nextRun, TimeUnit.DAYS, 365 );
+		// Tick daily, the date constraint picks the day. Set the initial delay, period, and time unit
+		setInitialDelayPeriodAndTimeUnit( now, nextRun, TimeUnit.DAYS, 1 );
 		// Set constraints
-		this.annually = true;
+		this.annually	= true;
+		this.annualDate	= date;
+		this.taskTime	= validatedTime;
 
 		return this;
 	}
@@ -2584,6 +2629,16 @@ public class ScheduledTask implements Runnable {
 	}
 
 	/**
+	 * Calculates the first run time while the task is being configured. Unlike {@link #setNextRunTime()}, which
+	 * moves a run time that already exists forward by one period after a run, this starts over from now. Without it,
+	 * a delay() followed by every() added the period to the delay, and so did every cron() task.
+	 */
+	private synchronized void setFirstRunTime() {
+		this.stats.put( "nextRun", null );
+		setNextRunTime();
+	}
+
+	/**
 	 * This method calculates the next run date according to initial and recurrent
 	 * scenarios.
 	 */
@@ -2960,6 +3015,15 @@ public class ScheduledTask implements Runnable {
 	public ScheduledTask setTimeUnit( TimeUnit timeUnit ) {
 		this.timeUnit = timeUnit;
 		return this;
+	}
+
+	/**
+	 * Get the month and day an annual task runs on.
+	 *
+	 * @return The date, or null if the task is not annual
+	 */
+	public MonthDay getAnnualDate() {
+		return this.annualDate;
 	}
 
 	/**
