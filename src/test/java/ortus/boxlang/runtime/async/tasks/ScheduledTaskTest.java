@@ -688,6 +688,24 @@ class ScheduledTaskTest {
 		}
 	}
 
+	@DisplayName( "failure handlers receive the exception the task threw, not the proxy's wrapper" )
+	@Test
+	public void testFailureHandlersReceiveTheOriginalException() {
+		instance.executeSource(
+		    """
+		    	failure = "";
+		    	afterMessage = "";
+		    	task = ExecutorGet( "scheduled-tasks" ).newTask( "failureTest" )
+		    	task.call( () => { throw( message="boom", type="MyType" ); } )
+		    	task.onFailure( ( t, e ) => { failure = e.getMessage() & "|" & e.getClass().getSimpleName(); } )
+		    	task.after( ( t, r ) => { afterMessage = r.get().getMessage(); } )
+		    	task.run( true );
+		    """,
+		    context );
+		assertThat( variables.get( Key.of( "failure" ) ) ).isEqualTo( "boom|CustomException" );
+		assertThat( variables.get( Key.of( "afterMessage" ) ) ).isEqualTo( "boom" );
+	}
+
 	@Test
 	public void testCanExecuteBoxLangFunction() {
 		instance.executeSource(
