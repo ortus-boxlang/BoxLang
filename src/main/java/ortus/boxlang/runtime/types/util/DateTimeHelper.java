@@ -41,6 +41,7 @@ import ortus.boxlang.runtime.dynamic.casters.LongCaster;
 import ortus.boxlang.runtime.dynamic.casters.NumberCaster;
 import ortus.boxlang.runtime.dynamic.casters.StringCaster;
 import ortus.boxlang.runtime.types.DateTime;
+import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
 import ortus.boxlang.runtime.util.RegexBuilder;
 
 /**
@@ -473,18 +474,44 @@ public class DateTimeHelper {
 	 * @throws InvalidAttributeValueException
 	 */
 	public static String validateTime( String time ) throws InvalidAttributeValueException {
-
-		if ( !RegexBuilder.of( time, RegexBuilder.TWENTY_FOUR_HOUR_TIME ).matches() ) {
-
-			// Do we have only hours?
-			if ( time.contains( ":" ) ) {
-				throw new InvalidAttributeValueException( "Invalid time representation (" + time + "). Time is represented in 24 hour minute format => HH:mm" );
-			}
-
-			return validateTime( time + ":00" );
+		if ( RegexBuilder.of( time, RegexBuilder.TWENTY_FOUR_HOUR_TIME ).matches() ) {
+			return time;
 		}
 
-		return time;
+		// Do we have only hours? Then it is HH:00
+		if ( !time.contains( ":" ) && RegexBuilder.of( time + ":00", RegexBuilder.TWENTY_FOUR_HOUR_TIME ).matches() ) {
+			return time + ":00";
+		}
+
+		throw new InvalidAttributeValueException( "Invalid time representation (" + time + "). Time is represented in 24 hour minute format => HH:mm" );
+	}
+
+	/**
+	 * Converts the name of a time unit, as a scheduled task is given it, to a Java TimeUnit.
+	 * The name is case insensitive and may be singular or plural: "second", "Seconds" and "SECONDS" are the same unit.
+	 *
+	 * @param unit The name of the unit: days, hours, minutes, seconds, milliseconds, microseconds or nanoseconds
+	 *
+	 * @return The TimeUnit
+	 *
+	 * @throws BoxRuntimeException If the name is not a time unit, listing the valid ones
+	 */
+	public static TimeUnit parseTimeUnit( String unit ) {
+		String name = unit == null ? "" : unit.trim().toLowerCase();
+		if ( name.endsWith( "s" ) ) {
+			name = name.substring( 0, name.length() - 1 );
+		}
+		return switch ( name ) {
+			case "day" -> TimeUnit.DAYS;
+			case "hour" -> TimeUnit.HOURS;
+			case "minute" -> TimeUnit.MINUTES;
+			case "second" -> TimeUnit.SECONDS;
+			case "millisecond" -> TimeUnit.MILLISECONDS;
+			case "microsecond" -> TimeUnit.MICROSECONDS;
+			case "nanosecond" -> TimeUnit.NANOSECONDS;
+			default -> throw new BoxRuntimeException(
+			    "Invalid time unit [" + unit + "]. Valid units are: days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds" );
+		};
 	}
 
 	/**

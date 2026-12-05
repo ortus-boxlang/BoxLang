@@ -38,6 +38,30 @@ import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
 public abstract class BaseProxy {
 
 	/**
+	 * Every proxy wraps what its target throws in a BoxRuntimeException whose message starts with this text,
+	 * followed by the name of the functional interface.
+	 */
+	public static final String INVOKE_ERROR_PREFIX = "Error invoking ";
+
+	/**
+	 * Gives back what the proxied code actually threw. Callers that report errors to the user, such as a scheduled
+	 * task's failure handlers, want the exception raised by the code, not the generic wrapper a proxy adds around it.
+	 *
+	 * @param exception The exception caught from a proxy call
+	 *
+	 * @return The wrapped exception if the given one is a proxy wrapper, otherwise the given one
+	 */
+	public static Exception unwrap( Exception exception ) {
+		if ( exception.getClass() == BoxRuntimeException.class
+		    && exception.getMessage() != null
+		    && exception.getMessage().startsWith( INVOKE_ERROR_PREFIX )
+		    && exception.getCause() instanceof Exception cause ) {
+			return cause;
+		}
+		return exception;
+	}
+
+	/**
 	 * The target function or box class that this proxy is wrapping.
 	 */
 	protected Object				target;
