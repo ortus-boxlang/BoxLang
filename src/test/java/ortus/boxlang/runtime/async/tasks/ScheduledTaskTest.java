@@ -494,6 +494,37 @@ class ScheduledTaskTest {
 			assertThat( task.isConstrained() ).isTrue();
 		}
 
+		@DisplayName( "a time window that ends before it starts is rejected, because overnight windows are not supported" )
+		@Test
+		void testOvernightWindowIsRejected() {
+			BoxRuntimeException e = assertThrows( BoxRuntimeException.class, () -> task.between( "22:00", "06:00" ) );
+			assertThat( e.getMessage() ).contains( "The start time [22:00] must be before the end time [06:00]" );
+			assertThat( e.getMessage() ).contains( "Overnight windows are not supported" );
+			assertThat( e.getMessage() ).contains( "cron()" );
+		}
+
+		@DisplayName( "the window is rejected whichever bound is set last" )
+		@Test
+		void testOvernightWindowIsRejectedInEitherOrder() throws InvalidAttributeValueException {
+			task.startOnTime( "22:00" );
+			assertThrows( BoxRuntimeException.class, () -> task.endOnTime( "06:00" ) );
+			// the rejected bound is not kept
+			assertThat( task.getEndTime() ).isEmpty();
+
+			ScheduledTask other = new ScheduledTask( "other" );
+			other.endOnTime( "06:00" );
+			assertThrows( BoxRuntimeException.class, () -> other.startOnTime( "22:00" ) );
+			assertThat( other.getStartTime() ).isEmpty();
+		}
+
+		@DisplayName( "a window with the same start and end time is allowed" )
+		@Test
+		void testZeroLengthWindowIsAllowed() throws InvalidAttributeValueException {
+			task.between( "09:00", "09:00" );
+			assertThat( task.getStartTime() ).isEqualTo( "09:00" );
+			assertThat( task.getEndTime() ).isEqualTo( "09:00" );
+		}
+
 		@DisplayName( "can have a startOn constraints" )
 		@Test
 		void testCanHaveAStartOnConstraint() {

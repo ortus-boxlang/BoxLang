@@ -1428,7 +1428,9 @@ public class ScheduledTask implements Runnable {
 	public ScheduledTask startOnTime( String time ) throws InvalidAttributeValueException {
 		debugLog( "startOnTime" );
 		// Validate time format
-		this.startTime = DateTimeHelper.validateTime( time );
+		String validated = DateTimeHelper.validateTime( time );
+		validateTimeWindow( validated, this.endTime );
+		this.startTime = validated;
 		return this;
 	}
 
@@ -1468,8 +1470,29 @@ public class ScheduledTask implements Runnable {
 	public ScheduledTask endOnTime( String time ) throws InvalidAttributeValueException {
 		debugLog( "endOnTime" );
 		// Validate time format
-		this.endTime = DateTimeHelper.validateTime( time );
+		String validated = DateTimeHelper.validateTime( time );
+		validateTimeWindow( this.startTime, validated );
+		this.endTime = validated;
 		return this;
+	}
+
+	/**
+	 * A time window runs from its start to its end on the same day. A window that ends before it starts could never
+	 * match, so the task would silently never run: reject it when it is configured.
+	 *
+	 * @param start The validated start time (HH:mm), empty if there is none
+	 * @param end   The validated end time (HH:mm), empty if there is none
+	 *
+	 * @throws BoxRuntimeException If both times are set and the end is before the start
+	 */
+	private void validateTimeWindow( String start, String end ) {
+		if ( start.isEmpty() || end.isEmpty() ) {
+			return;
+		}
+		if ( java.time.LocalTime.parse( end ).isBefore( java.time.LocalTime.parse( start ) ) ) {
+			throw new BoxRuntimeException(
+			    "The start time [" + start + "] must be before the end time [" + end + "]. Overnight windows are not supported; use two tasks or cron()" );
+		}
 	}
 
 	/**
