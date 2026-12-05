@@ -249,7 +249,8 @@ class ScheduledTaskTest {
 		@Test
 		void testCanRegisterEveryYear() throws InvalidAttributeValueException {
 			var t = task.everyYear();
-			assertThat( t.getPeriod() ).isEqualTo( 31536000 );
+			// A daily tick constrained to the date: a fixed 365 day period drifts a day after every leap year
+			assertThat( t.getPeriod() ).isEqualTo( 86400 );
 			assertThat( t.getTimeUnit().toString().toLowerCase() ).isEqualTo( "seconds" );
 		}
 
@@ -257,8 +258,158 @@ class ScheduledTaskTest {
 		@Test
 		void testCanRegisterEveryYearOn() throws InvalidAttributeValueException {
 			var t = task.everyYearOn( 4, 15, "09:00" );
-			assertThat( t.getPeriod() ).isEqualTo( 31536000 );
+			assertThat( t.getPeriod() ).isEqualTo( 86400 );
 			assertThat( t.getTimeUnit().toString().toLowerCase() ).isEqualTo( "seconds" );
+		}
+
+		@DisplayName( "an unknown time unit is rejected with the list of valid units" )
+		@TestFactory
+		Stream<DynamicTest> testUnknownTimeUnitIsRejected() {
+			return Stream.<java.util.function.Consumer<ScheduledTask>>of(
+			    t -> t.every( 5.0, "fortnights" ),
+			    t -> t.delay( 5, "fortnights", false ),
+			    t -> t.delay( 5, "zz" )
+			).map( call -> dynamicTest( "unknown unit", () -> {
+				BoxRuntimeException e = assertThrows( BoxRuntimeException.class, () -> call.accept( task ) );
+				assertThat( e.getMessage() ).contains( "Invalid time unit [" );
+				assertThat( e.getMessage() ).contains( "Valid units are: days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds" );
+			} ) );
+		}
+
+		@DisplayName( "time units are accepted in any case, singular or plural" )
+		@TestFactory
+		Stream<DynamicTest> testTimeUnitSpelling() {
+			return Stream.of( "second", "Seconds", "MINUTES", "hour", "Day", "millisecond", "microseconds", "nanosecond" )
+			    .map( unit -> dynamicTest( unit, () -> {
+				    ScheduledTask t = new ScheduledTask( "units" );
+				    t.every( 5.0, unit );
+				    assertThat( t.getPeriod() ).isEqualTo( 5L );
+			    } ) );
+		}
+
+		@DisplayName( "every() needs a period greater than zero" )
+		@TestFactory
+		Stream<DynamicTest> testEveryNeedsAPositivePeriod() {
+			return Stream.of( 0L, -1L, -5000L ).map( period -> dynamicTest( "period " + period, () -> {
+				BoxRuntimeException e = assertThrows( BoxRuntimeException.class, () -> task.every( period, TimeUnit.SECONDS ) );
+				assertThat( e.getMessage() ).contains( "every() needs a period greater than zero" );
+				assertThat( e.getMessage() ).contains( "[" + period + "]" );
+			} ) );
+		}
+
+		@DisplayName( "an invalid time reports the text that was given" )
+		@Test
+		void testInvalidTimeReportsTheInput() {
+			InvalidAttributeValueException e = assertThrows( InvalidAttributeValueException.class, () -> task.everyDayAt( "1pm" ) );
+			assertThat( e.getMessage() ).contains( "Invalid time representation (1pm)." );
+			e = assertThrows( InvalidAttributeValueException.class, () -> task.everyDayAt( "9:05" ) );
+			assertThat( e.getMessage() ).contains( "Invalid time representation (9:05)." );
+		}
+
+		@DisplayName( "an hour on its own is a valid time" )
+		@Test
+		void testHourOnlyTime() throws InvalidAttributeValueException {
+			task.everyDayAt( "13" );
+			assertThat( task.getInitialDelay() ).isAtLeast( 0L );
+		}
+
+		@DisplayName( "everyYearOn() rejects dates that do not exist, with a clear message" )
+		@TestFactory
+		Stream<DynamicTest> testEveryYearOnRejectsInvalidDates() {
+			return Stream.of(
+			    new Object[] { 4, 31, "Invalid day [31] for month [4]" },
+			    new Object[] { 2, 30, "Invalid day [30] for month [2]" },
+			    new Object[] { 13, 1, "Invalid month [13]" },
+			    new Object[] { 0, 1, "Invalid month [0]" },
+			    new Object[] { 1, 0, "Invalid day [0] for month [1]" }
+			).map( c -> dynamicTest( c[ 0 ] + "/" + c[ 1 ], () -> {
+				BoxRuntimeException e = assertThrows( BoxRuntimeException.class, () -> task.everyYearOn( ( int ) c[ 0 ], ( int ) c[ 1 ], "09:00" ) );
+				assertThat( e.getMessage() ).contains( ( String ) c[ 2 ] );
+			} ) );
+		}
+
+		@DisplayName( "everyYearOn( 2, 29 ) is first due on the next leap year day" )
+		@Test
+		void testEveryYearOnLeapDay() throws InvalidAttributeValueException {
+			task.everyYearOn( 2, 29, "06:00" );
+
+			LocalDateTime nextRun = ( LocalDateTime ) task.getStats().get( "nextRun" );
+			assertThat( nextRun.getMonthValue() ).isEqualTo( 2 );
+			assertThat( nextRun.getDayOfMonth() ).isEqualTo( 29 );
+			assertThat( java.time.Year.isLeap( nextRun.getYear() ) ).isTrue();
+		}
+
+		@DisplayName( "everyYearOn() only matches its own date, so a leap day never runs in other years" )
+		@Test
+		void testEveryYearOnConstrainsToTheDate() throws InvalidAttributeValueException {
+			task.everyYearOn( 4, 15, "09:00" );
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 4, 15, 9, 0, 0 ) ) ).isFalse();
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 4, 14, 9, 0, 0 ) ) ).isTrue();
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 4, 16, 9, 0, 0 ) ) ).isTrue();
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 5, 15, 9, 0, 0 ) ) ).isTrue();
+		}
+
+		@DisplayName( "a leap day task matches Feb 29 and nothing in a non leap year" )
+		@Test
+		void testLeapDayConstraint() throws InvalidAttributeValueException {
+			task.everyYearOn( 2, 29, "06:00" );
+			assertThat( task.isConstrained( LocalDateTime.of( 2028, 2, 29, 6, 0, 0 ) ) ).isFalse();
+			assertThat( task.isConstrained( LocalDateTime.of( 2029, 2, 28, 6, 0, 0 ) ) ).isTrue();
+			assertThat( task.isConstrained( LocalDateTime.of( 2029, 3, 1, 6, 0, 0 ) ) ).isTrue();
+		}
+
+		@DisplayName( "a delay in a different unit than the period is kept when the task starts" )
+		@TestFactory
+		Stream<DynamicTest> testDelayKeepsItsOwnUnit() {
+			record Case( String name, long expectedSeconds, java.util.function.Consumer<ScheduledTask> configure ) {
+			}
+			return Stream.of(
+			    new Case( "delay in minutes, period in hours", 120, t -> t.delay( 2, TimeUnit.MINUTES ).every( 1, TimeUnit.HOURS ) ),
+			    new Case( "delay in seconds, period in minutes", 30, t -> t.delay( 30, TimeUnit.SECONDS ).every( 1, TimeUnit.MINUTES ) ),
+			    new Case( "period set before the delay", 30, t -> t.every( 1, TimeUnit.MINUTES ).delay( 30, TimeUnit.SECONDS ) ),
+			    new Case( "one-off task delayed in seconds", 90, t -> t.delay( 90, TimeUnit.SECONDS ) ),
+			    new Case( "spaced delay in minutes", 45, t -> t.delay( 45, TimeUnit.SECONDS ).spacedDelay( 10, TimeUnit.MINUTES ) ),
+			    new Case( "same unit", 600, t -> t.delay( 10, TimeUnit.MINUTES ).every( 30, TimeUnit.MINUTES ) )
+			).map( c -> dynamicTest( c.name(), () -> {
+				BoxExecutor		executor	= new BoxExecutor( new BoxScheduledExecutor( 2 ), "delay-test", AsyncService.ExecutorType.SCHEDULED, 2 );
+				ScheduledTask	t			= new ScheduledTask( "delay-" + UUID.randomUUID(), executor ).setTimezone( "UTC" );
+				t.call( ( Callable<Object> ) () -> null );
+				c.configure().accept( t );
+				try {
+					long remaining = t.start().getDelay( TimeUnit.SECONDS );
+					assertThat( remaining ).isAtLeast( c.expectedSeconds() - 2 );
+					assertThat( remaining ).isAtMost( c.expectedSeconds() );
+				} finally {
+					executor.scheduledExecutor().shutdownNow();
+				}
+			} ) );
+		}
+
+		@DisplayName( "nextRun is the initial delay when delay() is followed by every()" )
+		@Test
+		void testNextRunIsTheDelayWhenFollowedByEvery() {
+			LocalDateTime before = task.getNow();
+			task.delay( 5, TimeUnit.MINUTES ).every( 30, TimeUnit.MINUTES );
+
+			LocalDateTime	nextRun	= ( LocalDateTime ) task.getStats().get( "nextRun" );
+			long			seconds	= java.time.Duration.between( before, nextRun ).getSeconds();
+			// 5 minutes from registration, not 5 + 30
+			assertThat( seconds ).isAtLeast( 299L );
+			assertThat( seconds ).isAtMost( 301L );
+		}
+
+		@DisplayName( "nextRun is the next cron fire time, not one polling period away" )
+		@Test
+		void testNextRunOfACronTaskIsTheNextFireTime() {
+			LocalDateTime before = task.getNow();
+			// The poll period of a minute-level cron is 60 seconds, so a wrong nextRun would be about a minute away
+			task.cron( "0 0 0 1 1 *" );
+
+			LocalDateTime	nextRun		= ( LocalDateTime ) task.getStats().get( "nextRun" );
+			long			actualMs	= java.time.Duration.between( before, nextRun ).toMillis();
+			long			delayMs		= TimeUnit.MILLISECONDS.convert( task.getInitialDelay(), task.getInitialDelayTimeUnit() );
+			assertThat( actualMs ).isAtLeast( delayMs - 2000 );
+			assertThat( actualMs ).isAtMost( delayMs + 2000 );
 		}
 
 		@DisplayName( "can align every() + startOnTime() to the next period boundary instead of firing immediately" )
@@ -549,6 +700,56 @@ class ScheduledTaskTest {
 			var mockNow = task.getNow().plusDays( -1 );
 			task.endOn( mockNow.format( DateTimeHelper.ISO_DATE_ONLY ) );
 			assertThat( task.isConstrained() ).isTrue();
+		}
+
+		@DisplayName( "can have a between() time window constraint" )
+		@Test
+		void testCanHaveATimeWindowConstraint() throws InvalidAttributeValueException {
+			task.between( "09:00", "17:00" );
+
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 1, 1, 12, 0, 0 ) ) ).isFalse();
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 1, 1, 9, 0, 0 ) ) ).isFalse();
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 1, 1, 8, 59, 59 ) ) ).isTrue();
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 1, 1, 17, 0, 1 ) ) ).isTrue();
+		}
+
+		@DisplayName( "can have a startOnTime() constraint on its own" )
+		@Test
+		void testCanHaveAStartTimeConstraint() throws InvalidAttributeValueException {
+			task.startOnTime( "09:00" );
+
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 1, 1, 8, 59, 59 ) ) ).isTrue();
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 1, 1, 23, 30, 0 ) ) ).isFalse();
+		}
+
+		@DisplayName( "can have an endOnTime() constraint on its own" )
+		@Test
+		void testCanHaveAnEndTimeConstraint() throws InvalidAttributeValueException {
+			task.endOnTime( "17:00" );
+
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 1, 1, 0, 30, 0 ) ) ).isFalse();
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 1, 1, 17, 30, 0 ) ) ).isTrue();
+		}
+
+		@DisplayName( "a task inside its time window runs, and one outside it does not" )
+		@Test
+		void testTimeWindowGatesTheRun() throws InvalidAttributeValueException {
+			AtomicInteger runs = new AtomicInteger( 0 );
+			task.call( ( Callable<Object> ) () -> {
+				runs.incrementAndGet();
+				return null;
+			} );
+			task.between( "09:00", "17:00" );
+
+			// The tick was due at noon (a due time in the past: a future one is clamped to now): inside the window
+			task.setNextDueInstant( LocalDateTime.of( 2024, 1, 1, 12, 0, 0 ).atZone( task.getTimezone() ).toInstant() );
+			task.run();
+			assertThat( runs.get() ).isEqualTo( 1 );
+
+			// The tick was due at 20:00: outside the window
+			task.setNextDueInstant( LocalDateTime.of( 2024, 1, 1, 20, 0, 0 ).atZone( task.getTimezone() ).toInstant() );
+			task.run();
+			assertThat( runs.get() ).isEqualTo( 1 );
 		}
 	}
 
