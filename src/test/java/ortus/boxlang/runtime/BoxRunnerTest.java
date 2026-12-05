@@ -62,6 +62,73 @@ class BoxRunnerTest {
 		assertThat( ConfigSecretUtil.decryptIfEncrypted( secret ) ).isEqualTo( "my-sensitive-value" );
 	}
 
+	/**
+	 * Runs `boxlang schedule <file>` and returns the exit code, with what it printed to stderr.
+	 */
+	private record ScheduleRun( int exitCode, String stderr ) {
+	}
+
+	private ScheduleRun runSchedule( String file ) {
+		BoxRuntime				runtime		= BoxRuntime.getInstance( true );
+		CLIOptions				options		= new CLIOptions( null, null, null, null, false, false, null, false, false, List.of( file ),
+		    new String[ 0 ], null, "schedule" );
+		PrintStream				originalErr	= System.err;
+		PrintStream				originalOut	= System.out;
+		ByteArrayOutputStream	err			= new ByteArrayOutputStream();
+		System.setErr( new PrintStream( err ) );
+		System.setOut( new PrintStream( new ByteArrayOutputStream() ) );
+		try {
+			return new ScheduleRun( BoxRunner.runActionCommand( options, runtime ), err.toString() );
+		} finally {
+			System.setErr( originalErr );
+			System.setOut( originalOut );
+		}
+	}
+
+	@DisplayName( "schedule: a missing file is one clear line and exit code 1, not a stack trace" )
+	@Test
+	void testScheduleMissingFile( @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir ) {
+		var run = runSchedule( dir.resolve( "Nope.bx" ).toString() );
+		assertThat( run.exitCode() ).isEqualTo( 1 );
+		assertThat( run.stderr() ).contains( "Scheduler file not found:" );
+		assertThat( run.stderr() ).contains( "Nope.bx" );
+		assertThat( run.stderr() ).doesNotContain( "\tat " );
+	}
+
+	@DisplayName( "schedule: a file that is not a .bx class is one clear line and exit code 1" )
+	@Test
+	void testScheduleWrongExtension( @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir ) throws java.io.IOException {
+		java.nio.file.Path	script	= java.nio.file.Files.writeString( dir.resolve( "Script.bxs" ), "println( 1 )" );
+		var					run		= runSchedule( script.toString() );
+		assertThat( run.exitCode() ).isEqualTo( 1 );
+		assertThat( run.stderr() ).contains( "Scheduler must be a .bx file, found:" );
+		assertThat( run.stderr() ).doesNotContain( "\tat " );
+	}
+
+	@DisplayName( "schedule: a failure that the application's onError handled still exits with 1" )
+	@org.junit.jupiter.params.ParameterizedTest
+	@org.junit.jupiter.params.provider.ValueSource( strings = {
+	    "class { throw( \"boom while constructing\" ); }",
+	    "class { }"
+	} )
+	void testScheduleHandledFailureExitsNonZero( String source, @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir ) throws java.io.IOException {
+		// An onError that returns true means "handled": the run used to end normally, and so report success
+		java.nio.file.Files.writeString( dir.resolve( "Application.bx" ), "class { function onError( exception, eventName ) { return true; } }" );
+		java.nio.file.Path file = java.nio.file.Files.writeString( dir.resolve( "Broken.bx" ), source );
+		assertThat( runSchedule( file.toString() ).exitCode() ).isEqualTo( 1 );
+	}
+
+	@DisplayName( "schedule: Ctrl+C asks the scheduler for a graceful shutdown, so scheduler.shutdownGraceSeconds applies" )
+	@Test
+	void testScheduleStopIsGraceful() {
+		var scheduler = org.mockito.Mockito.mock( ortus.boxlang.runtime.async.tasks.IScheduler.class );
+
+		BoxRunner.stopSchedulerForExit( scheduler );
+
+		org.mockito.Mockito.verify( scheduler ).shutdown();
+		org.mockito.Mockito.verify( scheduler, org.mockito.Mockito.never() ).shutdown( true );
+	}
+
 	@DisplayName( "It can execute a task template" )
 	@Test
 	@Disabled
