@@ -261,6 +261,33 @@ class ScheduledTaskTest {
 			assertThat( t.getTimeUnit().toString().toLowerCase() ).isEqualTo( "seconds" );
 		}
 
+		@DisplayName( "nextRun is the initial delay when delay() is followed by every()" )
+		@Test
+		void testNextRunIsTheDelayWhenFollowedByEvery() {
+			LocalDateTime before = task.getNow();
+			task.delay( 5, TimeUnit.MINUTES ).every( 30, TimeUnit.MINUTES );
+
+			LocalDateTime	nextRun	= ( LocalDateTime ) task.getStats().get( "nextRun" );
+			long			seconds	= java.time.Duration.between( before, nextRun ).getSeconds();
+			// 5 minutes from registration, not 5 + 30
+			assertThat( seconds ).isAtLeast( 299L );
+			assertThat( seconds ).isAtMost( 301L );
+		}
+
+		@DisplayName( "nextRun is the next cron fire time, not one polling period away" )
+		@Test
+		void testNextRunOfACronTaskIsTheNextFireTime() {
+			LocalDateTime before = task.getNow();
+			// The poll period of a minute-level cron is 60 seconds, so a wrong nextRun would be about a minute away
+			task.cron( "0 0 0 1 1 *" );
+
+			LocalDateTime	nextRun		= ( LocalDateTime ) task.getStats().get( "nextRun" );
+			long			actualMs	= java.time.Duration.between( before, nextRun ).toMillis();
+			long			delayMs		= TimeUnit.MILLISECONDS.convert( task.getInitialDelay(), task.getInitialDelayTimeUnit() );
+			assertThat( actualMs ).isAtLeast( delayMs - 2000 );
+			assertThat( actualMs ).isAtMost( delayMs + 2000 );
+		}
+
 		@DisplayName( "can align every() + startOnTime() to the next period boundary instead of firing immediately" )
 		@Test
 		void testEveryWithStartOnTimeAlignsToBoundary() throws InvalidAttributeValueException {
