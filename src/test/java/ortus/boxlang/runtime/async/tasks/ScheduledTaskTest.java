@@ -307,6 +307,60 @@ class ScheduledTaskTest {
 			assertThat( task.isConstrained( LocalDateTime.of( 2029, 3, 1, 6, 0, 0 ) ) ).isTrue();
 		}
 
+		@DisplayName( "a delay in a different unit than the period is kept when the task starts" )
+		@TestFactory
+		Stream<DynamicTest> testDelayKeepsItsOwnUnit() {
+			record Case( String name, long expectedSeconds, java.util.function.Consumer<ScheduledTask> configure ) {
+			}
+			return Stream.of(
+			    new Case( "delay in minutes, period in hours", 120, t -> t.delay( 2, TimeUnit.MINUTES ).every( 1, TimeUnit.HOURS ) ),
+			    new Case( "delay in seconds, period in minutes", 30, t -> t.delay( 30, TimeUnit.SECONDS ).every( 1, TimeUnit.MINUTES ) ),
+			    new Case( "period set before the delay", 30, t -> t.every( 1, TimeUnit.MINUTES ).delay( 30, TimeUnit.SECONDS ) ),
+			    new Case( "one-off task delayed in seconds", 90, t -> t.delay( 90, TimeUnit.SECONDS ) ),
+			    new Case( "spaced delay in minutes", 45, t -> t.delay( 45, TimeUnit.SECONDS ).spacedDelay( 10, TimeUnit.MINUTES ) ),
+			    new Case( "same unit", 600, t -> t.delay( 10, TimeUnit.MINUTES ).every( 30, TimeUnit.MINUTES ) )
+			).map( c -> dynamicTest( c.name(), () -> {
+				BoxExecutor		executor	= new BoxExecutor( new BoxScheduledExecutor( 2 ), "delay-test", AsyncService.ExecutorType.SCHEDULED, 2 );
+				ScheduledTask	t			= new ScheduledTask( "delay-" + UUID.randomUUID(), executor ).setTimezone( "UTC" );
+				t.call( ( Callable<Object> ) () -> null );
+				c.configure().accept( t );
+				try {
+					long remaining = t.start().getDelay( TimeUnit.SECONDS );
+					assertThat( remaining ).isAtLeast( c.expectedSeconds() - 2 );
+					assertThat( remaining ).isAtMost( c.expectedSeconds() );
+				} finally {
+					executor.scheduledExecutor().shutdownNow();
+				}
+			} ) );
+		}
+
+		@DisplayName( "nextRun is the initial delay when delay() is followed by every()" )
+		@Test
+		void testNextRunIsTheDelayWhenFollowedByEvery() {
+			LocalDateTime before = task.getNow();
+			task.delay( 5, TimeUnit.MINUTES ).every( 30, TimeUnit.MINUTES );
+
+			LocalDateTime	nextRun	= ( LocalDateTime ) task.getStats().get( "nextRun" );
+			long			seconds	= java.time.Duration.between( before, nextRun ).getSeconds();
+			// 5 minutes from registration, not 5 + 30
+			assertThat( seconds ).isAtLeast( 299L );
+			assertThat( seconds ).isAtMost( 301L );
+		}
+
+		@DisplayName( "nextRun is the next cron fire time, not one polling period away" )
+		@Test
+		void testNextRunOfACronTaskIsTheNextFireTime() {
+			LocalDateTime before = task.getNow();
+			// The poll period of a minute-level cron is 60 seconds, so a wrong nextRun would be about a minute away
+			task.cron( "0 0 0 1 1 *" );
+
+			LocalDateTime	nextRun		= ( LocalDateTime ) task.getStats().get( "nextRun" );
+			long			actualMs	= java.time.Duration.between( before, nextRun ).toMillis();
+			long			delayMs		= TimeUnit.MILLISECONDS.convert( task.getInitialDelay(), task.getInitialDelayTimeUnit() );
+			assertThat( actualMs ).isAtLeast( delayMs - 2000 );
+			assertThat( actualMs ).isAtMost( delayMs + 2000 );
+		}
+
 		@DisplayName( "can align every() + startOnTime() to the next period boundary instead of firing immediately" )
 		@Test
 		void testEveryWithStartOnTimeAlignsToBoundary() throws InvalidAttributeValueException {
@@ -564,6 +618,56 @@ class ScheduledTaskTest {
 			var mockNow = task.getNow().plusDays( -1 );
 			task.endOn( mockNow.format( DateTimeHelper.ISO_DATE_ONLY ) );
 			assertThat( task.isConstrained() ).isTrue();
+		}
+
+		@DisplayName( "can have a between() time window constraint" )
+		@Test
+		void testCanHaveATimeWindowConstraint() throws InvalidAttributeValueException {
+			task.between( "09:00", "17:00" );
+
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 1, 1, 12, 0, 0 ) ) ).isFalse();
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 1, 1, 9, 0, 0 ) ) ).isFalse();
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 1, 1, 8, 59, 59 ) ) ).isTrue();
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 1, 1, 17, 0, 1 ) ) ).isTrue();
+		}
+
+		@DisplayName( "can have a startOnTime() constraint on its own" )
+		@Test
+		void testCanHaveAStartTimeConstraint() throws InvalidAttributeValueException {
+			task.startOnTime( "09:00" );
+
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 1, 1, 8, 59, 59 ) ) ).isTrue();
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 1, 1, 23, 30, 0 ) ) ).isFalse();
+		}
+
+		@DisplayName( "can have an endOnTime() constraint on its own" )
+		@Test
+		void testCanHaveAnEndTimeConstraint() throws InvalidAttributeValueException {
+			task.endOnTime( "17:00" );
+
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 1, 1, 0, 30, 0 ) ) ).isFalse();
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 1, 1, 17, 30, 0 ) ) ).isTrue();
+		}
+
+		@DisplayName( "a task inside its time window runs, and one outside it does not" )
+		@Test
+		void testTimeWindowGatesTheRun() throws InvalidAttributeValueException {
+			AtomicInteger runs = new AtomicInteger( 0 );
+			task.call( ( Callable<Object> ) () -> {
+				runs.incrementAndGet();
+				return null;
+			} );
+			task.between( "09:00", "17:00" );
+
+			// The tick was due at noon (a due time in the past: a future one is clamped to now): inside the window
+			task.setNextDueInstant( LocalDateTime.of( 2024, 1, 1, 12, 0, 0 ).atZone( task.getTimezone() ).toInstant() );
+			task.run();
+			assertThat( runs.get() ).isEqualTo( 1 );
+
+			// The tick was due at 20:00: outside the window
+			task.setNextDueInstant( LocalDateTime.of( 2024, 1, 1, 20, 0, 0 ).atZone( task.getTimezone() ).toInstant() );
+			task.run();
+			assertThat( runs.get() ).isEqualTo( 1 );
 		}
 	}
 

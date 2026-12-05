@@ -19,6 +19,7 @@ package ortus.boxlang.runtime.async.tasks;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.MonthDay;
 import java.time.Month;
@@ -986,23 +987,6 @@ public class ScheduledTask implements Runnable {
 			this.spacedDelay = this.period;
 		}
 
-		// If we have a delay and a delayTimeUnit, then we need to compare to our
-		// current timeUnit and convert to support the delay
-		// ( only if our time unit is seconds , if not we disable the delay )
-		// for the previous issue where the delay and/or setting would replace
-		// the time setting of the task based on the order presented
-		if ( this.initialDelay > 0 &&
-		    this.initialDelayTimeUnit != null &&
-		    !this.initialDelayTimeUnit.equals( this.timeUnit ) ) {
-			if ( this.timeUnit != TimeUnit.SECONDS ) {
-				this.initialDelay = 0;
-				// reset the initial nextRunTime
-				this.stats.put( "nextRun", null );
-			} else {
-				this.initialDelay = DateTimeHelper.timeUnitToSeconds( this.initialDelay, this.initialDelayTimeUnit );
-			}
-		}
-
 		// If this is an interval-based (every()) task with an explicit daily start time and no
 		// initial delay was set some other way, align the first execution to the next period
 		// boundary counted from that start time instead of firing immediately on registration.
@@ -1010,10 +994,19 @@ public class ScheduledTask implements Runnable {
 			calculateStartTimeAlignedDelay();
 		}
 
+		// The delay has its own unit and the executor takes one unit for the delay and the period, so express all of
+		// them in the finer of the two. Converting the delay to the period's unit, or dropping it, lost it whenever
+		// the units differed (a one-off delay( 90, "seconds" ) ran at once).
+		final TimeUnit	delayUnit		= this.initialDelayTimeUnit != null ? this.initialDelayTimeUnit : this.timeUnit;
+		final TimeUnit	executorUnit	= delayUnit.toNanos( 1 ) <= this.timeUnit.toNanos( 1 ) ? delayUnit : this.timeUnit;
+		final long		executorDelay	= executorUnit.convert( this.initialDelay, delayUnit );
+		final long		executorPeriod	= executorUnit.convert( this.period, this.timeUnit );
+		final long		executorSpaced	= executorUnit.convert( this.spacedDelay, this.timeUnit );
+
 		// Remember when the first tick is due. Fixed-delay tasks have no backlog, so they are judged by the time they run.
 		this.nextDueInstant = this.spacedDelay > 0
 		    ? null
-		    : Instant.now().plus( Duration.of( this.initialDelay, this.timeUnit.toChronoUnit() ) );
+		    : Instant.now().plus( Duration.of( this.initialDelay, delayUnit.toChronoUnit() ) );
 
 		// Starting (or restarting) a cron task begins a fresh window, downtime is not replayed as missed fires
 		if ( this.cronCheckpoint != null ) {
@@ -1037,25 +1030,25 @@ public class ScheduledTask implements Runnable {
 			if ( this.spacedDelay > 0 ) {
 				return getExecutor().scheduledExecutor().scheduleWithFixedDelay(
 				    this,
-				    this.initialDelay,
-				    this.spacedDelay,
-				    this.timeUnit );
+				    executorDelay,
+				    executorSpaced,
+				    executorUnit );
 			}
 
 			// Startup a task with a frequency period
 			if ( period > 0 ) {
 				return getExecutor().scheduledExecutor().scheduleAtFixedRate(
 				    this,
-				    this.initialDelay,
-				    this.period,
-				    this.timeUnit );
+				    executorDelay,
+				    executorPeriod,
+				    executorUnit );
 			}
 
 			// Start off a one-off task
 			return getExecutor().scheduledExecutor().schedule(
 			    this,
-			    this.initialDelay,
-			    this.timeUnit );
+			    executorDelay,
+			    executorUnit );
 		} finally {
 			this.scheduled = true;
 		}
@@ -1355,10 +1348,12 @@ public class ScheduledTask implements Runnable {
 
 		// Do we have we have a start time and / or end time constraint
 		if ( startTime.length() > 0 || endTime.length() > 0 ) {
+			// Build the window on the date being judged: `now` carries a time of day, so it must not be concatenated as is
+			LocalDate		day				= now.toLocalDate();
 			LocalDateTime	targetStartTime	= DateTimeHelper
-			    .parse( now + "T" + ( startTime.length() > 0 ? startTime : "00:00:00" ) );
+			    .parse( day + "T" + ( startTime.length() > 0 ? startTime : "00:00:00" ) );
 			LocalDateTime	targetEndTime	= DateTimeHelper
-			    .parse( now + "T" + ( endTime.length() > 0 ? endTime : "23:59:59" ) );
+			    .parse( day + "T" + ( endTime.length() > 0 ? endTime : "23:59:59" ) );
 
 			if ( now.isBefore( targetStartTime ) || now.isAfter( targetEndTime ) ) {
 				return true;
@@ -1539,7 +1534,7 @@ public class ScheduledTask implements Runnable {
 		}
 
 		if ( this.initialDelay > 0 ) {
-			setNextRunTime();
+			setFirstRunTime();
 		}
 
 		return this;
@@ -1671,7 +1666,7 @@ public class ScheduledTask implements Runnable {
 		this.period		= period;
 		this.timeUnit	= timeUnit;
 
-		setNextRunTime();
+		setFirstRunTime();
 
 		return this;
 	}
@@ -2605,6 +2600,16 @@ public class ScheduledTask implements Runnable {
 	public void cleanupTaskRun() {
 		debugLog( "cleanupTaskRun" );
 		// This cleanup is done by the runtime once a thread is done processing a request
+	}
+
+	/**
+	 * Calculates the first run time while the task is being configured. Unlike {@link #setNextRunTime()}, which
+	 * moves a run time that already exists forward by one period after a run, this starts over from now. Without it,
+	 * a delay() followed by every() added the period to the delay, and so did every cron() task.
+	 */
+	private synchronized void setFirstRunTime() {
+		this.stats.put( "nextRun", null );
+		setNextRunTime();
 	}
 
 	/**
