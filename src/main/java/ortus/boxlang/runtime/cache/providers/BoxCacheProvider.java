@@ -631,13 +631,11 @@ public class BoxCacheProvider extends AbstractCacheProvider {
 		// Record the hit
 		this.stats.recordHit();
 
-		// Update per-entry metadata tracking: hits, lastAccessed
-		cacheEntry
-		    .incrementHits()
-		    .touchLastAccessed();
-		// Is resetTimeoutOnAccess enabled? If so, jump up the creation time to increase the timeout
-		if ( BooleanCaster.cast( this.config.properties.get( Key.resetTimeoutOnAccess ) ) ) {
-			cacheEntry.resetCreated();
+		// Let the store record the access ( hits, lastAccessed and resetTimeoutOnAccess ). A store that keeps its entries
+		// outside memory, like the file system or a database, hands out a copy and only persists the change itself.
+		ICacheEntry touched = this.objectStore.get( cacheEntry.key() );
+		if ( touched != null ) {
+			cacheEntry = touched;
 		}
 
 		return cacheEntry.value();
