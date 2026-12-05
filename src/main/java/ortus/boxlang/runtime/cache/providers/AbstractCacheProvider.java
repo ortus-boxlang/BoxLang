@@ -293,7 +293,10 @@ public abstract class AbstractCacheProvider implements ICacheProvider {
 	}
 
 	/**
-	 * JVM Threshold checks
+	 * JVM Threshold checks: true when the free memory percentage of the JVM has fallen to the configured
+	 * <code>freeMemoryPercentageThreshold</code> or below, which means the cache should evict.
+	 *
+	 * @return True if the cache should evict because memory is low, false otherwise or when the threshold is disabled ( 0 )
 	 */
 	protected boolean memoryThresholdCheck() {
 		var threshold = IntegerCaster.cast( this.config.properties.get( Key.freeMemoryPercentageThreshold ) );
@@ -303,8 +306,23 @@ public abstract class AbstractCacheProvider implements ICacheProvider {
 			return false;
 		}
 
-		var jvmThreshold = ( ( Runtime.getRuntime().freeMemory() / Runtime.getRuntime().maxMemory() ) * 100 );
-		return ( threshold < jvmThreshold );
+		return isFreeMemoryAtOrBelow( threshold, Runtime.getRuntime().freeMemory(), Runtime.getRuntime().maxMemory() );
+	}
+
+	/**
+	 * Is the free memory percentage at or below a threshold?
+	 *
+	 * @param threshold The threshold percentage, 0 to 100
+	 * @param free      The free memory in bytes
+	 * @param max       The maximum memory in bytes
+	 *
+	 * @return True if <code>free / max * 100</code> is less than or equal to the threshold. The division is done in floating point.
+	 */
+	protected static boolean isFreeMemoryAtOrBelow( int threshold, long free, long max ) {
+		if ( max <= 0 ) {
+			return false;
+		}
+		return ( ( double ) free / max ) * 100 <= threshold;
 	}
 
 	/**
