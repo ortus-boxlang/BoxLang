@@ -668,9 +668,17 @@ public class CacheService extends BaseService {
 	 */
 	public void clearAllCaches() {
 		// Do it async using a stream
+		// clearAll(), not clear(): a bare clear() resolves to the varargs clear( String... keys ) with no keys, which removes nothing
+		// A cache that cannot be cleared (a file store whose directory is gone, say) must not leave the other caches full: log it and go on
 		this.caches.values()
 		    .parallelStream()
-		    .forEach( ICacheProvider::clear );
+		    .forEach( cache -> {
+			    try {
+				    cache.clearAll();
+			    } catch ( Exception e ) {
+				    this.logger.error( "Could not clear the cache [{}]: {}", cache.getName().getName(), e.getMessage(), e );
+			    }
+		    } );
 	}
 
 	/**
