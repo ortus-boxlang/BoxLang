@@ -161,6 +161,28 @@ class FileSystemStoreTest extends BaseStoreTest {
 	}
 
 	@Test
+	@DisplayName( "FileSystemStore: a get persists the hit count and the last access time" )
+	void testGetPersistsAccessStats() throws Exception {
+		Key key = Key.of( "access-stats" );
+		store.set( key, newTestEntry( "access-stats" ) );
+		var before = store.getQuiet( key );
+		assertThat( before.hits() ).isEqualTo( 0 );
+
+		Thread.sleep( 20 );
+		store.get( key );
+		store.get( key );
+
+		// Read the file again: the counters are on disk, not only on the copy that get returned
+		var after = store.getQuiet( key );
+		assertThat( after.hits() ).isEqualTo( 2 );
+		assertThat( after.lastAccessed().isAfter( before.lastAccessed() ) ).isTrue();
+
+		// A miss still writes nothing and returns null
+		assertThat( store.get( Key.of( "access-stats-missing" ) ) ).isNull();
+		assertThat( store.lookup( Key.of( "access-stats-missing" ) ) ).isFalse();
+	}
+
+	@Test
 	@DisplayName( "FileSystemStore: an empty entry file is a miss, not an error" )
 	void testEmptyEntryFileIsAMiss() throws Exception {
 		Key					key		= Key.of( "empty-entry" );
