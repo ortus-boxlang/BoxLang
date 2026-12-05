@@ -519,6 +519,56 @@ class ScheduledTaskTest {
 			task.endOn( mockNow.format( DateTimeHelper.ISO_DATE_ONLY ) );
 			assertThat( task.isConstrained() ).isTrue();
 		}
+
+		@DisplayName( "can have a between() time window constraint" )
+		@Test
+		void testCanHaveATimeWindowConstraint() throws InvalidAttributeValueException {
+			task.between( "09:00", "17:00" );
+
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 1, 1, 12, 0, 0 ) ) ).isFalse();
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 1, 1, 9, 0, 0 ) ) ).isFalse();
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 1, 1, 8, 59, 59 ) ) ).isTrue();
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 1, 1, 17, 0, 1 ) ) ).isTrue();
+		}
+
+		@DisplayName( "can have a startOnTime() constraint on its own" )
+		@Test
+		void testCanHaveAStartTimeConstraint() throws InvalidAttributeValueException {
+			task.startOnTime( "09:00" );
+
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 1, 1, 8, 59, 59 ) ) ).isTrue();
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 1, 1, 23, 30, 0 ) ) ).isFalse();
+		}
+
+		@DisplayName( "can have an endOnTime() constraint on its own" )
+		@Test
+		void testCanHaveAnEndTimeConstraint() throws InvalidAttributeValueException {
+			task.endOnTime( "17:00" );
+
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 1, 1, 0, 30, 0 ) ) ).isFalse();
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 1, 1, 17, 30, 0 ) ) ).isTrue();
+		}
+
+		@DisplayName( "a task inside its time window runs, and one outside it does not" )
+		@Test
+		void testTimeWindowGatesTheRun() throws InvalidAttributeValueException {
+			AtomicInteger runs = new AtomicInteger( 0 );
+			task.call( ( Callable<Object> ) () -> {
+				runs.incrementAndGet();
+				return null;
+			} );
+			task.between( "09:00", "17:00" );
+
+			// The tick was due at noon (a due time in the past: a future one is clamped to now): inside the window
+			task.setNextDueInstant( LocalDateTime.of( 2024, 1, 1, 12, 0, 0 ).atZone( task.getTimezone() ).toInstant() );
+			task.run();
+			assertThat( runs.get() ).isEqualTo( 1 );
+
+			// The tick was due at 20:00: outside the window
+			task.setNextDueInstant( LocalDateTime.of( 2024, 1, 1, 20, 0, 0 ).atZone( task.getTimezone() ).toInstant() );
+			task.run();
+			assertThat( runs.get() ).isEqualTo( 1 );
+		}
 	}
 
 	@Nested
