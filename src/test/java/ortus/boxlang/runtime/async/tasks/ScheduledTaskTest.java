@@ -261,6 +261,33 @@ class ScheduledTaskTest {
 			assertThat( t.getTimeUnit().toString().toLowerCase() ).isEqualTo( "seconds" );
 		}
 
+		@DisplayName( "a delay in a different unit than the period is kept when the task starts" )
+		@TestFactory
+		Stream<DynamicTest> testDelayKeepsItsOwnUnit() {
+			record Case( String name, long expectedSeconds, java.util.function.Consumer<ScheduledTask> configure ) {
+			}
+			return Stream.of(
+			    new Case( "delay in minutes, period in hours", 120, t -> t.delay( 2, TimeUnit.MINUTES ).every( 1, TimeUnit.HOURS ) ),
+			    new Case( "delay in seconds, period in minutes", 30, t -> t.delay( 30, TimeUnit.SECONDS ).every( 1, TimeUnit.MINUTES ) ),
+			    new Case( "period set before the delay", 30, t -> t.every( 1, TimeUnit.MINUTES ).delay( 30, TimeUnit.SECONDS ) ),
+			    new Case( "one-off task delayed in seconds", 90, t -> t.delay( 90, TimeUnit.SECONDS ) ),
+			    new Case( "spaced delay in minutes", 45, t -> t.delay( 45, TimeUnit.SECONDS ).spacedDelay( 10, TimeUnit.MINUTES ) ),
+			    new Case( "same unit", 600, t -> t.delay( 10, TimeUnit.MINUTES ).every( 30, TimeUnit.MINUTES ) )
+			).map( c -> dynamicTest( c.name(), () -> {
+				BoxExecutor		executor	= new BoxExecutor( new BoxScheduledExecutor( 2 ), "delay-test", AsyncService.ExecutorType.SCHEDULED, 2 );
+				ScheduledTask	t			= new ScheduledTask( "delay-" + UUID.randomUUID(), executor ).setTimezone( "UTC" );
+				t.call( ( Callable<Object> ) () -> null );
+				c.configure().accept( t );
+				try {
+					long remaining = t.start().getDelay( TimeUnit.SECONDS );
+					assertThat( remaining ).isAtLeast( c.expectedSeconds() - 2 );
+					assertThat( remaining ).isAtMost( c.expectedSeconds() );
+				} finally {
+					executor.scheduledExecutor().shutdownNow();
+				}
+			} ) );
+		}
+
 		@DisplayName( "can align every() + startOnTime() to the next period boundary instead of firing immediately" )
 		@Test
 		void testEveryWithStartOnTimeAlignsToBoundary() throws InvalidAttributeValueException {
