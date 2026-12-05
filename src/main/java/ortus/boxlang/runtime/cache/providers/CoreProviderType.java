@@ -82,6 +82,20 @@ public enum CoreProviderType {
 	/**
 	 * Build out the provider according to the Enum type
 	 */
+	/**
+	 * Get the class that implements this core provider
+	 *
+	 * @return The provider class
+	 */
+	public Class<? extends ICacheProvider> getProviderClass() {
+		switch ( this ) {
+			case BOXCACHE :
+				return BoxCacheProvider.class;
+			default :
+				throw new BoxRuntimeException( "No Core Provider " + CoreProviderType.class.getCanonicalName() );
+		}
+	}
+
 	public ICacheProvider buildProvider() {
 		switch ( this ) {
 			case BOXCACHE :
