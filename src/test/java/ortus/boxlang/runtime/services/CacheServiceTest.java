@@ -24,11 +24,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
 import java.util.UUID;
 
 import ortus.boxlang.runtime.BoxRuntime;
+import ortus.boxlang.runtime.cache.providers.BoxCacheProvider;
 import ortus.boxlang.runtime.cache.providers.ICacheProvider;
 import ortus.boxlang.runtime.types.Struct;
+import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
 
 public class CacheServiceTest {
 
@@ -76,5 +80,46 @@ public class CacheServiceTest {
 			service.shutdownCache( ortus.boxlang.runtime.scopes.Key.of( firstName ) );
 			service.shutdownCache( ortus.boxlang.runtime.scopes.Key.of( secondName ) );
 		}
+	}
+
+	@DisplayName( "The core provider is listed, found and loadable by name" )
+	@Test
+	void testCoreProviderIsRegistered() {
+		assertThat( service.getRegisteredProviders() ).contains( "BoxCacheProvider" );
+		assertThat( service.hasProvider( "BoxCacheProvider" ) ).isTrue();
+		assertThat( service.hasProvider( "boxcacheprovider" ) ).isTrue();
+		assertThat( service.hasProvider( "BoxCache" ) ).isTrue();
+		assertThat( service.hasProvider( "NoSuchProvider" ) ).isFalse();
+		assertThat( service.getProvider( "BoxCacheProvider" ) ).isEqualTo( BoxCacheProvider.class );
+	}
+
+	@DisplayName( "A custom provider is listed next to the core provider" )
+	@Test
+	void testCustomProviderIsListedWithCore() {
+		String name = "CustomProvider" + UUID.randomUUID().toString().replace( "-", "" );
+		service.registerProvider( name, BoxCacheProvider.class );
+		try {
+			assertThat( service.getRegisteredProviders() ).contains( name );
+			assertThat( service.getRegisteredProviders() ).contains( "BoxCacheProvider" );
+			assertThat( service.hasProvider( name ) ).isTrue();
+		} finally {
+			service.removeProvider( name );
+		}
+		assertThat( service.hasProvider( name ) ).isFalse();
+	}
+
+	@DisplayName( "A custom provider cannot take the name of a core provider" )
+	@Test
+	void testCustomProviderCannotShadowCore() {
+		BoxRuntimeException e = assertThrows( BoxRuntimeException.class, () -> service.registerProvider( "BoxCacheProvider", BoxCacheProvider.class ) );
+		assertThat( e.getMessage() ).contains( "already exists" );
+	}
+
+	@DisplayName( "The unknown provider error lists the providers that exist" )
+	@Test
+	void testUnknownProviderErrorListsCoreProviders() {
+		BoxRuntimeException e = assertThrows( BoxRuntimeException.class, () -> service.createCache( "x" + UUID.randomUUID(), "NoSuchProvider", new Struct() ) );
+		assertThat( e.getMessage() ).contains( "NoSuchProvider" );
+		assertThat( e.getMessage() ).contains( "BoxCacheProvider" );
 	}
 }
