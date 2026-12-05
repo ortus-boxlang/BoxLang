@@ -668,9 +668,10 @@ public class CacheService extends BaseService {
 	 */
 	public void clearAllCaches() {
 		// Do it async using a stream
+		// clearAll(), not clear(): a bare clear() resolves to the varargs clear( String... keys ) with no keys, which removes nothing
 		this.caches.values()
 		    .parallelStream()
-		    .forEach( ICacheProvider::clear );
+		    .forEach( cache -> cache.clearAll() );
 	}
 
 	/**

@@ -24,7 +24,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.UUID;
+
 import ortus.boxlang.runtime.BoxRuntime;
+import ortus.boxlang.runtime.cache.providers.ICacheProvider;
+import ortus.boxlang.runtime.types.Struct;
 
 public class CacheServiceTest {
 
@@ -48,5 +52,29 @@ public class CacheServiceTest {
 	@Test
 	void testItCanGetInstance() {
 		assertThat( service ).isNotNull();
+	}
+
+	@DisplayName( "clearAllCaches empties every registered cache" )
+	@Test
+	void testClearAllCachesEmptiesEveryCache() {
+		String			firstName	= "clearAll-" + UUID.randomUUID();
+		String			secondName	= "clearAll-" + UUID.randomUUID();
+		ICacheProvider	first		= service.createCache( firstName, "BoxCacheProvider", new Struct() );
+		ICacheProvider	second		= service.createCache( secondName, "BoxCacheProvider", new Struct() );
+		try {
+			first.set( "a", 1 );
+			first.set( "b", 2 );
+			second.set( "c", 3 );
+			assertThat( first.getSize() ).isEqualTo( 2 );
+
+			service.clearAllCaches();
+
+			assertThat( first.getSize() ).isEqualTo( 0 );
+			assertThat( second.getSize() ).isEqualTo( 0 );
+			assertThat( first.lookup( "a" ) ).isFalse();
+		} finally {
+			service.shutdownCache( ortus.boxlang.runtime.scopes.Key.of( firstName ) );
+			service.shutdownCache( ortus.boxlang.runtime.scopes.Key.of( secondName ) );
+		}
 	}
 }
