@@ -249,7 +249,8 @@ class ScheduledTaskTest {
 		@Test
 		void testCanRegisterEveryYear() throws InvalidAttributeValueException {
 			var t = task.everyYear();
-			assertThat( t.getPeriod() ).isEqualTo( 31536000 );
+			// A daily tick constrained to the date: a fixed 365 day period drifts a day after every leap year
+			assertThat( t.getPeriod() ).isEqualTo( 86400 );
 			assertThat( t.getTimeUnit().toString().toLowerCase() ).isEqualTo( "seconds" );
 		}
 
@@ -257,8 +258,53 @@ class ScheduledTaskTest {
 		@Test
 		void testCanRegisterEveryYearOn() throws InvalidAttributeValueException {
 			var t = task.everyYearOn( 4, 15, "09:00" );
-			assertThat( t.getPeriod() ).isEqualTo( 31536000 );
+			assertThat( t.getPeriod() ).isEqualTo( 86400 );
 			assertThat( t.getTimeUnit().toString().toLowerCase() ).isEqualTo( "seconds" );
+		}
+
+		@DisplayName( "everyYearOn() rejects dates that do not exist, with a clear message" )
+		@TestFactory
+		Stream<DynamicTest> testEveryYearOnRejectsInvalidDates() {
+			return Stream.of(
+			    new Object[] { 4, 31, "Invalid day [31] for month [4]" },
+			    new Object[] { 2, 30, "Invalid day [30] for month [2]" },
+			    new Object[] { 13, 1, "Invalid month [13]" },
+			    new Object[] { 0, 1, "Invalid month [0]" },
+			    new Object[] { 1, 0, "Invalid day [0] for month [1]" }
+			).map( c -> dynamicTest( c[ 0 ] + "/" + c[ 1 ], () -> {
+				BoxRuntimeException e = assertThrows( BoxRuntimeException.class, () -> task.everyYearOn( ( int ) c[ 0 ], ( int ) c[ 1 ], "09:00" ) );
+				assertThat( e.getMessage() ).contains( ( String ) c[ 2 ] );
+			} ) );
+		}
+
+		@DisplayName( "everyYearOn( 2, 29 ) is first due on the next leap year day" )
+		@Test
+		void testEveryYearOnLeapDay() throws InvalidAttributeValueException {
+			task.everyYearOn( 2, 29, "06:00" );
+
+			LocalDateTime nextRun = ( LocalDateTime ) task.getStats().get( "nextRun" );
+			assertThat( nextRun.getMonthValue() ).isEqualTo( 2 );
+			assertThat( nextRun.getDayOfMonth() ).isEqualTo( 29 );
+			assertThat( java.time.Year.isLeap( nextRun.getYear() ) ).isTrue();
+		}
+
+		@DisplayName( "everyYearOn() only matches its own date, so a leap day never runs in other years" )
+		@Test
+		void testEveryYearOnConstrainsToTheDate() throws InvalidAttributeValueException {
+			task.everyYearOn( 4, 15, "09:00" );
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 4, 15, 9, 0, 0 ) ) ).isFalse();
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 4, 14, 9, 0, 0 ) ) ).isTrue();
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 4, 16, 9, 0, 0 ) ) ).isTrue();
+			assertThat( task.isConstrained( LocalDateTime.of( 2030, 5, 15, 9, 0, 0 ) ) ).isTrue();
+		}
+
+		@DisplayName( "a leap day task matches Feb 29 and nothing in a non leap year" )
+		@Test
+		void testLeapDayConstraint() throws InvalidAttributeValueException {
+			task.everyYearOn( 2, 29, "06:00" );
+			assertThat( task.isConstrained( LocalDateTime.of( 2028, 2, 29, 6, 0, 0 ) ) ).isFalse();
+			assertThat( task.isConstrained( LocalDateTime.of( 2029, 2, 28, 6, 0, 0 ) ) ).isTrue();
+			assertThat( task.isConstrained( LocalDateTime.of( 2029, 3, 1, 6, 0, 0 ) ) ).isTrue();
 		}
 
 		@DisplayName( "a delay in a different unit than the period is kept when the task starts" )
