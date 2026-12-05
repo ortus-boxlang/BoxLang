@@ -20,6 +20,8 @@ package ortus.boxlang.runtime.cache.util;
 import java.time.Instant;
 import java.util.concurrent.atomic.AtomicLong;
 
+import ortus.boxlang.runtime.cache.providers.ICacheProvider;
+import ortus.boxlang.runtime.cache.store.IObjectStore;
 import ortus.boxlang.runtime.types.IStruct;
 import ortus.boxlang.runtime.types.Struct;
 
@@ -30,19 +32,34 @@ public class BoxCacheStats implements ICacheStats {
 	 * Private Properties
 	 * --------------------------------------------------------------------------
 	 */
-	private AtomicLong	garbageCollections;
-	private AtomicLong	evictionCount;
-	private AtomicLong	hits;
-	private AtomicLong	misses;
-	private Instant		lastReapDatetime;
-	private AtomicLong	reapCount;
-	private Instant		started;
-	private long		size;
+	private AtomicLong				garbageCollections;
+	private AtomicLong				evictionCount;
+	private AtomicLong				hits;
+	private AtomicLong				misses;
+	private Instant					lastReapDatetime;
+	private AtomicLong				reapCount;
+	private Instant					started;
+	private long					size;
+
+	/**
+	 * The provider whose store is counted for the live statistics, or null for a stats object that has no cache behind it
+	 */
+	private final ICacheProvider	provider;
+
+	/**
+	 * Constructor for stats that have no cache behind them: the live counts are always 0
+	 */
+	public BoxCacheStats() {
+		this( null );
+	}
 
 	/**
 	 * Constructor
+	 *
+	 * @param provider The provider that owns these stats. Its store is read for {@link #objectCount()} and {@link #expiredCount()}
 	 */
-	public BoxCacheStats() {
+	public BoxCacheStats( ICacheProvider provider ) {
+		this.provider = provider;
 		reset();
 	}
 
@@ -122,8 +139,7 @@ public class BoxCacheStats implements ICacheStats {
 	 * @return The live object count regardless of expiration
 	 */
 	public int objectCount() {
-		// todo: implement
-		return 0;
+		return this.provider == null ? 0 : this.provider.getSize();
 	}
 
 	/**
@@ -132,8 +148,15 @@ public class BoxCacheStats implements ICacheStats {
 	 * @return The expired count
 	 */
 	public int expiredCount() {
-		// todo: implement
-		return 0;
+		IObjectStore store = this.provider == null ? null : this.provider.getObjectStore();
+		if ( store == null ) {
+			return 0;
+		}
+		// A live snapshot: entries that have expired but have not been removed yet. Reading them quietly keeps hits and access times untouched
+		return ( int ) store.getKeysStream()
+		    .map( store::getQuiet )
+		    .filter( entry -> entry != null && entry.isExpired() )
+		    .count();
 	}
 
 	/**

@@ -260,7 +260,7 @@ public abstract class AbstractCacheProvider implements ICacheProvider {
 		this.config				= config;
 		this.name				= config.name;
 		// Create the stats
-		this.stats				= new BoxCacheStats();
+		this.stats				= new BoxCacheStats( this );
 		// Create local interceptor pool
 		this.interceptorPool	= new InterceptorPool( this.name, cacheService.getRuntime() ).registerInterceptionPoint( BoxEvent.toArray() );
 		return this;

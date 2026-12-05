@@ -121,4 +121,11 @@ public class BoxCacheStatsTest {
 		// Then
 		assertThat( cacheStats.garbageCollections() ).isEqualTo( 1L );
 	}
+
+	@Test
+	@DisplayName( "Stats with no cache behind them report no entries" )
+	void testLiveCountsWithoutAProvider() {
+		assertThat( cacheStats.objectCount() ).isEqualTo( 0 );
+		assertThat( cacheStats.expiredCount() ).isEqualTo( 0 );
+	}
 }
