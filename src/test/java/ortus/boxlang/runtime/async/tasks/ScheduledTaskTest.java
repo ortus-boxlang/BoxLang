@@ -261,6 +261,57 @@ class ScheduledTaskTest {
 			assertThat( t.getTimeUnit().toString().toLowerCase() ).isEqualTo( "seconds" );
 		}
 
+		@DisplayName( "an unknown time unit is rejected with the list of valid units" )
+		@TestFactory
+		Stream<DynamicTest> testUnknownTimeUnitIsRejected() {
+			return Stream.<java.util.function.Consumer<ScheduledTask>>of(
+			    t -> t.every( 5.0, "fortnights" ),
+			    t -> t.delay( 5, "fortnights", false ),
+			    t -> t.delay( 5, "zz" )
+			).map( call -> dynamicTest( "unknown unit", () -> {
+				BoxRuntimeException e = assertThrows( BoxRuntimeException.class, () -> call.accept( task ) );
+				assertThat( e.getMessage() ).contains( "Invalid time unit [" );
+				assertThat( e.getMessage() ).contains( "Valid units are: days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds" );
+			} ) );
+		}
+
+		@DisplayName( "time units are accepted in any case, singular or plural" )
+		@TestFactory
+		Stream<DynamicTest> testTimeUnitSpelling() {
+			return Stream.of( "second", "Seconds", "MINUTES", "hour", "Day", "millisecond", "microseconds", "nanosecond" )
+			    .map( unit -> dynamicTest( unit, () -> {
+				    ScheduledTask t = new ScheduledTask( "units" );
+				    t.every( 5.0, unit );
+				    assertThat( t.getPeriod() ).isEqualTo( 5L );
+			    } ) );
+		}
+
+		@DisplayName( "every() needs a period greater than zero" )
+		@TestFactory
+		Stream<DynamicTest> testEveryNeedsAPositivePeriod() {
+			return Stream.of( 0L, -1L, -5000L ).map( period -> dynamicTest( "period " + period, () -> {
+				BoxRuntimeException e = assertThrows( BoxRuntimeException.class, () -> task.every( period, TimeUnit.SECONDS ) );
+				assertThat( e.getMessage() ).contains( "every() needs a period greater than zero" );
+				assertThat( e.getMessage() ).contains( "[" + period + "]" );
+			} ) );
+		}
+
+		@DisplayName( "an invalid time reports the text that was given" )
+		@Test
+		void testInvalidTimeReportsTheInput() {
+			InvalidAttributeValueException e = assertThrows( InvalidAttributeValueException.class, () -> task.everyDayAt( "1pm" ) );
+			assertThat( e.getMessage() ).contains( "Invalid time representation (1pm)." );
+			e = assertThrows( InvalidAttributeValueException.class, () -> task.everyDayAt( "9:05" ) );
+			assertThat( e.getMessage() ).contains( "Invalid time representation (9:05)." );
+		}
+
+		@DisplayName( "an hour on its own is a valid time" )
+		@Test
+		void testHourOnlyTime() throws InvalidAttributeValueException {
+			task.everyDayAt( "13" );
+			assertThat( task.getInitialDelay() ).isAtLeast( 0L );
+		}
+
 		@DisplayName( "can align every() + startOnTime() to the next period boundary instead of firing immediately" )
 		@Test
 		void testEveryWithStartOnTimeAlignsToBoundary() throws InvalidAttributeValueException {

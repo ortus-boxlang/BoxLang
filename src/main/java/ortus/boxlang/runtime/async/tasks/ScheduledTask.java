@@ -55,7 +55,6 @@ import ortus.boxlang.runtime.types.Function;
 import ortus.boxlang.runtime.types.IStruct;
 import ortus.boxlang.runtime.types.Struct;
 import ortus.boxlang.runtime.types.util.DateTimeHelper;
-import ortus.boxlang.runtime.types.util.StringUtil;
 import ortus.boxlang.runtime.types.exceptions.AbortException;
 import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
 import ortus.boxlang.runtime.util.Timer;
@@ -1546,8 +1545,7 @@ public class ScheduledTask implements Runnable {
 	    long delay,
 	    String timeUnit,
 	    Boolean overwrites ) {
-		timeUnit = StringUtil.pluralize( timeUnit ).toUpperCase();
-		return delay( delay, TimeUnit.valueOf( timeUnit ), overwrites );
+		return delay( delay, DateTimeHelper.parseTimeUnit( timeUnit ), overwrites );
 	}
 
 	/**
@@ -1576,8 +1574,7 @@ public class ScheduledTask implements Runnable {
 	 * @return The ScheduledTask instance
 	 */
 	public ScheduledTask delay( long delay, String timeunit ) {
-		timeunit = StringUtil.pluralize( timeunit ).toUpperCase();
-		return delay( delay, TimeUnit.valueOf( timeunit ), false );
+		return delay( delay, DateTimeHelper.parseTimeUnit( timeunit ), false );
 	}
 
 	/**
@@ -1638,8 +1635,7 @@ public class ScheduledTask implements Runnable {
 	 * @return The ScheduledTask instance
 	 */
 	public ScheduledTask every( Double period, String timeUnit ) {
-		timeUnit = StringUtil.pluralize( timeUnit ).toUpperCase();
-		return every( period.longValue(), TimeUnit.valueOf( timeUnit ) );
+		return every( period.longValue(), DateTimeHelper.parseTimeUnit( timeUnit ) );
 	}
 
 	/**
@@ -1653,6 +1649,11 @@ public class ScheduledTask implements Runnable {
 	 */
 	public ScheduledTask every( long period, TimeUnit timeUnit ) {
 		debugLog( "every", () -> Struct.ofNonConcurrent( "period", period, "timeUnit", timeUnit ) );
+
+		// A period of zero or less used to be accepted and the task silently ran once
+		if ( period <= 0 ) {
+			throw new BoxRuntimeException( "every() needs a period greater than zero, but was given [" + period + "]" );
+		}
 
 		this.period		= period;
 		this.timeUnit	= timeUnit;
