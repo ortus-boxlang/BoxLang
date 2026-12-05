@@ -777,7 +777,7 @@ public class ScheduledTask implements Runnable {
 					this.stats.put( "lastResult", Optional.empty() );
 				}
 				case Function castedTask -> {
-					castedTask.invoke(
+					Object result = castedTask.invoke(
 					    Function.generateFunctionContext(
 					        castedTask,
 					        this.taskContext,
@@ -788,6 +788,8 @@ public class ScheduledTask implements Runnable {
 					        null
 					    )
 					);
+					// Record it like the other kinds of task, or lastResult keeps the previous run's value
+					this.stats.put( "lastResult", Optional.ofNullable( result ) );
 				}
 				default -> {
 					throw new IllegalArgumentException( "Task is not a DynamicObject or a Callable or a Runnable" );

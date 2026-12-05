@@ -53,6 +53,7 @@ import ortus.boxlang.runtime.util.conversion.serializers.ExceptionSerializer;
 import ortus.boxlang.runtime.util.conversion.serializers.JavaArraySerializer;
 import ortus.boxlang.runtime.util.conversion.serializers.KeySerializer;
 import ortus.boxlang.runtime.util.conversion.serializers.NumberSerializer;
+import ortus.boxlang.runtime.util.conversion.serializers.OptionalSerializer;
 
 /**
  * This class provides a JSON provider for BoxLang using our lib: Jackson JR
@@ -67,6 +68,10 @@ public class BoxJsonProvider extends ReaderWriterProvider {
 
 		if ( Duration.class.isAssignableFrom( type ) ) {
 			return new DurationSerializer();
+		}
+
+		if ( java.util.Optional.class.isAssignableFrom( type ) ) {
+			return new OptionalSerializer();
 		}
 
 		if ( DateTimeCaster.isKnownDateClass( type ) ) {

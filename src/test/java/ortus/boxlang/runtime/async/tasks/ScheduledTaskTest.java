@@ -920,6 +920,21 @@ class ScheduledTaskTest {
 		}
 	}
 
+	@DisplayName( "a BoxLang function registered through call( Object ) records its result" )
+	@Test
+	public void testFunctionTaskRecordsItsResult() {
+		instance.executeSource( "fn = () => 42;", context );
+		ortus.boxlang.runtime.types.Function fn = ( ortus.boxlang.runtime.types.Function ) variables.get( Key.of( "fn" ) );
+
+		task.call( ( Object ) fn );
+		task.run( true );
+
+		@SuppressWarnings( "unchecked" )
+		java.util.Optional<Object> lastResult = ( java.util.Optional<Object> ) task.getStats().get( "lastResult" );
+		assertThat( lastResult.isPresent() ).isTrue();
+		assertThat( lastResult.get() ).isEqualTo( 42 );
+	}
+
 	@DisplayName( "failure handlers receive the exception the task threw, not the proxy's wrapper" )
 	@Test
 	public void testFailureHandlersReceiveTheOriginalException() {
