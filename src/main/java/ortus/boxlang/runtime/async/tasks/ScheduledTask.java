@@ -20,6 +20,8 @@ package ortus.boxlang.runtime.async.tasks;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.MonthDay;
+import java.time.Month;
 import java.time.ZoneId;
 import java.time.temporal.ChronoField;
 import java.util.List;
@@ -144,6 +146,12 @@ public class ScheduledTask implements Runnable {
 	 * A handy boolean that is set when the task is annually scheduled
 	 */
 	private Boolean									annually							= false;
+
+	/**
+	 * The month and day an annually scheduled task runs on, null if it is not annual. The task ticks daily and
+	 * this date is the constraint: a fixed 365 day period drifts a day after every leap year and can never repeat Feb 29.
+	 */
+	private MonthDay								annualDate							= null;
 
 	/**
 	 * A handy boolean that disables the scheduling of this task
@@ -1297,6 +1305,12 @@ public class ScheduledTask implements Runnable {
 			return true;
 		}
 
+		// An annual task only runs on its own month and day. An exact match: a leap day never runs in other years
+		if ( this.annualDate != null &&
+		    ( now.getMonth() != this.annualDate.getMonth() || now.getDayOfMonth() != this.annualDate.getDayOfMonth() ) ) {
+			return true;
+		}
+
 		// Do we have day of the week?
 		if ( dayOfTheWeek > 0 &&
 		    now.getDayOfWeek().getValue() != dayOfTheWeek ) {
@@ -2015,29 +2029,39 @@ public class ScheduledTask implements Runnable {
 		debugLog( "everyYearOn", () -> Struct.ofNonConcurrent( "month", month, "day", day, "time", time ) );
 
 		// Validate time format
-		String	validatedTime	= DateTimeHelper.validateTime( time );
+		String validatedTime = DateTimeHelper.validateTime( time );
 
-		// Get times
-		var		now				= getNow();
-		var		nextRun			= now
-		    // Specific month
-		    .with( ChronoField.MONTH_OF_YEAR, month )
-		    // Specific day of the month
-		    .with( ChronoField.DAY_OF_MONTH, day )
-		    // Midnight
-		    .withHour( Integer.parseInt( validatedTime.split( ":" )[ 0 ] ) )
-		    .withMinute( Integer.parseInt( validatedTime.split( ":" )[ 1 ] ) )
-		    .withSecond( 0 );
+		// Validate the date. Feb 29 is valid: it runs on leap years only
+		if ( month < 1 || month > 12 ) {
+			throw new BoxRuntimeException( "Invalid month [" + month + "] for everyYearOn(). The month must be between 1 and 12" );
+		}
+		if ( day < 1 || day > Month.of( month ).maxLength() ) {
+			throw new BoxRuntimeException(
+			    "Invalid day [" + day + "] for month [" + month + "] in everyYearOn(). That month has at most " + Month.of( month ).maxLength() + " days" );
+		}
+		MonthDay		date	= MonthDay.of( month, day );
+		int				hour	= Integer.parseInt( validatedTime.split( ":" )[ 0 ] );
+		int				minute	= Integer.parseInt( validatedTime.split( ":" )[ 1 ] );
 
-		// If we passed it, then move to the next year
-		if ( now.compareTo( nextRun ) > 0 ) {
-			nextRun = nextRun.plusYears( 1 );
+		// The first run is the next year the date exists in at that time. A leap day waits for a leap year,
+		// which can be eight years away over a non leap century year
+		LocalDateTime	now		= getNow();
+		LocalDateTime	nextRun	= null;
+		for ( int year = now.getYear(); nextRun == null && year <= now.getYear() + 8; year++ ) {
+			if ( date.isValidYear( year ) ) {
+				LocalDateTime candidate = date.atYear( year ).atTime( hour, minute );
+				if ( !candidate.isBefore( now ) ) {
+					nextRun = candidate;
+				}
+			}
 		}
 
-		// Set the initial delay, period, and time unit
-		setInitialDelayPeriodAndTimeUnit( now, nextRun, TimeUnit.DAYS, 365 );
+		// Tick daily, the date constraint picks the day. Set the initial delay, period, and time unit
+		setInitialDelayPeriodAndTimeUnit( now, nextRun, TimeUnit.DAYS, 1 );
 		// Set constraints
-		this.annually = true;
+		this.annually	= true;
+		this.annualDate	= date;
+		this.taskTime	= validatedTime;
 
 		return this;
 	}
@@ -2960,6 +2984,15 @@ public class ScheduledTask implements Runnable {
 	public ScheduledTask setTimeUnit( TimeUnit timeUnit ) {
 		this.timeUnit = timeUnit;
 		return this;
+	}
+
+	/**
+	 * Get the month and day an annual task runs on.
+	 *
+	 * @return The date, or null if the task is not annual
+	 */
+	public MonthDay getAnnualDate() {
+		return this.annualDate;
 	}
 
 	/**
