@@ -1525,7 +1525,7 @@ public class ScheduledTask implements Runnable {
 		}
 
 		if ( this.initialDelay > 0 ) {
-			setNextRunTime();
+			setFirstRunTime();
 		}
 
 		return this;
@@ -1657,7 +1657,7 @@ public class ScheduledTask implements Runnable {
 		this.period		= period;
 		this.timeUnit	= timeUnit;
 
-		setNextRunTime();
+		setFirstRunTime();
 
 		return this;
 	}
@@ -2581,6 +2581,16 @@ public class ScheduledTask implements Runnable {
 	public void cleanupTaskRun() {
 		debugLog( "cleanupTaskRun" );
 		// This cleanup is done by the runtime once a thread is done processing a request
+	}
+
+	/**
+	 * Calculates the first run time while the task is being configured. Unlike {@link #setNextRunTime()}, which
+	 * moves a run time that already exists forward by one period after a run, this starts over from now. Without it,
+	 * a delay() followed by every() added the period to the delay, and so did every cron() task.
+	 */
+	private synchronized void setFirstRunTime() {
+		this.stats.put( "nextRun", null );
+		setNextRunTime();
 	}
 
 	/**
