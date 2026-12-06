@@ -55,7 +55,7 @@ public class JDBCStore extends AbstractStore {
 	/**
 	 * Database vendor enumeration for SQL dialect differences
 	 */
-	private enum DatabaseVendor {
+	enum DatabaseVendor {
 		ORACLE,
 		MYSQL,
 		MARIADB,
@@ -247,7 +247,7 @@ public class JDBCStore extends AbstractStore {
 		// Build SQL to delete entries based on policy
 		// Filter out eternal entries (timeout = 0 AND lastAccessTimeout = 0)
 		String	orderByClause	= getPolicy().getSQLOrderBy();
-		String	sql				= buildEvictionSQL( evictCount, orderByClause );
+		String	sql				= buildEvictionSQL( this.vendor, this.tableName, evictCount, orderByClause );
 
 		// Execute the delete
 		QueryExecute.execute(
@@ -977,39 +977,42 @@ public class JDBCStore extends AbstractStore {
 	/**
 	 * Build database-specific DELETE SQL for eviction that handles different SQL dialects.
 	 * Different databases have different ways to limit deletions:
-	 * - MySQL/MariaDB/PostgreSQL: DELETE with subquery using LIMIT
+	 * - MySQL/MariaDB/PostgreSQL/SQLite: DELETE with subquery using LIMIT
 	 * - SQL Server: DELETE TOP (n)
 	 * - Oracle/Derby/HSQLDB: DELETE with subquery using FETCH FIRST n ROWS ONLY
 	 *
+	 * @param vendor        The database vendor
+	 * @param tableName     The cache table name
 	 * @param limit         The number of rows to evict
 	 * @param orderByClause The ORDER BY clause from the eviction policy
 	 *
 	 * @return The database-specific DELETE SQL statement
 	 */
-	private String buildEvictionSQL( int limit, String orderByClause ) {
-		switch ( this.vendor ) {
+	static String buildEvictionSQL( DatabaseVendor vendor, String tableName, int limit, String orderByClause ) {
+		switch ( vendor ) {
 			case SQLSERVER :
 				// SQL Server: DELETE TOP (n) FROM table WHERE ... ORDER BY ...
-				return "DELETE TOP (" + limit + ") FROM " + this.tableName
+				return "DELETE TOP (" + limit + ") FROM " + tableName
 				    + " WHERE NOT (timeout = 0 AND lastAccessTimeout = 0)"
 				    + " ORDER BY " + orderByClause;
 
 			case MYSQL :
 			case MARIADB :
 				// MySQL/MariaDB: DELETE FROM table WHERE key IN (SELECT key ... LIMIT n)
-				return "DELETE FROM " + this.tableName
+				return "DELETE FROM " + tableName
 				    + " WHERE objectKey IN ("
-				    + "SELECT objectKey FROM " + this.tableName
+				    + "SELECT objectKey FROM " + tableName
 				    + " WHERE NOT (timeout = 0 AND lastAccessTimeout = 0)"
 				    + " ORDER BY " + orderByClause
 				    + " LIMIT " + limit
 				    + ")";
 
+			case SQLITE :
 			case POSTGRESQL :
-				// PostgreSQL: DELETE FROM table WHERE key IN (SELECT key ... LIMIT n)
-				return "DELETE FROM " + this.tableName
+				// PostgreSQL/SQLite: DELETE FROM table WHERE key IN (SELECT key ... LIMIT n)
+				return "DELETE FROM " + tableName
 				    + " WHERE objectKey IN ("
-				    + "SELECT objectKey FROM " + this.tableName
+				    + "SELECT objectKey FROM " + tableName
 				    + " WHERE NOT (timeout = 0 AND lastAccessTimeout = 0)"
 				    + " ORDER BY " + orderByClause
 				    + " LIMIT " + limit
@@ -1017,9 +1020,9 @@ public class JDBCStore extends AbstractStore {
 
 			case ORACLE :
 				// Oracle 12c+: DELETE WHERE key IN (SELECT ... FETCH FIRST n ROWS ONLY)
-				return "DELETE FROM " + this.tableName
+				return "DELETE FROM " + tableName
 				    + " WHERE objectKey IN ("
-				    + "SELECT objectKey FROM " + this.tableName
+				    + "SELECT objectKey FROM " + tableName
 				    + " WHERE NOT (timeout = 0 AND lastAccessTimeout = 0)"
 				    + " ORDER BY " + orderByClause
 				    + " FETCH FIRST " + limit + " ROWS ONLY"
@@ -1027,13 +1030,12 @@ public class JDBCStore extends AbstractStore {
 
 			case DERBY :
 			case HSQLDB :
-			case SQLITE :
 			case UNKNOWN :
 			default :
 				// Derby/HSQLDB: DELETE WHERE key IN (SELECT ... FETCH FIRST n ROWS ONLY)
-				return "DELETE FROM " + this.tableName
+				return "DELETE FROM " + tableName
 				    + " WHERE objectKey IN ("
-				    + "SELECT objectKey FROM " + this.tableName
+				    + "SELECT objectKey FROM " + tableName
 				    + " WHERE NOT (timeout = 0 AND lastAccessTimeout = 0)"
 				    + " ORDER BY " + orderByClause
 				    + " FETCH FIRST " + limit + " ROWS ONLY"
