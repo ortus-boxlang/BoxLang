@@ -26,6 +26,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIf;
 
 import ortus.boxlang.runtime.BoxRuntime;
+import ortus.boxlang.runtime.cache.BoxCacheEntry;
+import ortus.boxlang.runtime.cache.ICacheEntry;
 import ortus.boxlang.runtime.context.IBoxContext;
 import ortus.boxlang.runtime.context.ScriptingRequestBoxContext;
 import ortus.boxlang.runtime.jdbc.DataSource;
@@ -125,5 +127,24 @@ class JDBCStoreTest extends BaseStoreTest {
 		assertThat( mysqlStore.lookup( Key.of( "test" ) ) ).isTrue();
 		assertThat( mysqlStore.get( Key.of( "test" ) ) ).isEqualTo( testEntry );
 		assertThat( mysqlStore.getSize() ).isEqualTo( 1 );
+	}
+
+	@Test
+	@DisplayName( "get() hits, created and lastAccessed come from the table columns (BL-2851)" )
+	public void testStatsAreReadFromColumns() {
+		Key			key		= Key.of( "statsTest" );
+		String		value	= "stats";
+		ICacheEntry	entry	= new BoxCacheEntry( Key.of( "default" ), 60, 10, key, value, new Struct() );
+		store.set( key, entry );
+		assertThat( store.getQuiet( key ).hits() ).isEqualTo( 0L );
+
+		store.get( key );
+		store.get( key );
+		store.get( key );
+
+		ICacheEntry fromStore = store.getQuiet( key );
+		assertThat( fromStore.hits() ).isEqualTo( 3L );
+		assertThat( fromStore.lastAccessed() ).isAtLeast( entry.created() );
+		assertThat( fromStore.value().get() ).isEqualTo( value );
 	}
 }

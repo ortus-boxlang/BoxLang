@@ -639,6 +639,7 @@ public class Key implements Comparable<Key>, Serializable {
 	public static final Key		hint								= Key.of( "hint" );
 	public static final Key		hikariConfig						= Key.of( "hikariConfig" );
 	public static final Key		hits								= Key.of( "hits" );
+	public static final Key		created								= Key.of( "created" );
 	public static final Key		hostname							= Key.of( "hostname" );
 	public static final Key		hour								= Key.of( "hour" );
 	public static final Key		hours								= Key.of( "hours" );
@@ -751,6 +752,7 @@ public class Key implements Comparable<Key>, Serializable {
 	public static final Key		lambda								= Key.of( "lambda" );
 	public static final Key		language							= Key.of( "language" );
 	public static final Key		lastAccessTimeout					= Key.of( "lastAccessTimeout" );
+	public static final Key		lastAccessed						= Key.of( "lastAccessed" );
 	public static final Key		lastEventId							= Key.of( "lastEventId" );
 	public static final Key		lastUsedTimestamp					= Key.of( "lastUsedTimestamp" );
 	public static final Key		lastVisit							= Key.of( "lastVisit" );

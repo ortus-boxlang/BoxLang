@@ -18,6 +18,7 @@
 package ortus.boxlang.runtime.cache.store;
 
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.AbstractMap;
 import java.util.Base64;
 import java.util.stream.Stream;
@@ -705,8 +706,10 @@ public class JDBCStore extends AbstractStore {
 			Object result = deserializeValue( base64Value );
 
 			// If it's already an ICacheEntry, return it as-is (preserves all properties)
-			if ( result instanceof ICacheEntry ) {
-				return ( ICacheEntry ) result;
+			if ( result instanceof ICacheEntry entry ) {
+				// The serialized entry only has the stats from the last set(). The columns hold the current ones.
+				applyRowStats( entry, row );
+				return entry;
 			} else {
 				// Otherwise, wrap it in a new entry (backward compatibility)
 				return new BoxCacheEntry(
@@ -721,6 +724,51 @@ public class JDBCStore extends AbstractStore {
 		} catch ( Exception e ) {
 			throw new BoxRuntimeException( "Failed to deserialize cache entry", e );
 		}
+	}
+
+	/**
+	 * Overlay the hits, created and lastAccessed columns from a row onto a deserialized entry,
+	 * since get() persists these to the columns and not to the serialized value.
+	 *
+	 * @param entry The deserialized entry
+	 * @param row   The database row
+	 */
+	private void applyRowStats( ICacheEntry entry, IStruct row ) {
+		if ( ! ( entry instanceof BoxCacheEntry boxEntry ) ) {
+			return;
+		}
+		Object hits = row.get( Key.hits );
+		if ( hits instanceof Number n ) {
+			boxEntry.setHits( n.longValue() );
+		}
+		Instant created = toInstant( row.get( Key.created ) );
+		if ( created != null ) {
+			boxEntry.setCreated( created );
+		}
+		Instant lastAccessed = toInstant( row.get( Key.lastAccessed ) );
+		if ( lastAccessed != null ) {
+			boxEntry.setLastAccessed( lastAccessed );
+		}
+	}
+
+	/**
+	 * Convert a timestamp column value to an Instant. Drivers return Timestamps, or epoch millis (SQLite).
+	 *
+	 * @param value The column value
+	 *
+	 * @return The Instant or null if it can't be converted
+	 */
+	private Instant toInstant( Object value ) {
+		if ( value instanceof java.sql.Timestamp ts ) {
+			return ts.toInstant();
+		} else if ( value instanceof Instant i ) {
+			return i;
+		} else if ( value instanceof Number n ) {
+			return Instant.ofEpochMilli( n.longValue() );
+		} else if ( value instanceof java.util.Date d ) {
+			return d.toInstant();
+		}
+		return null;
 	}
 
 	/**
