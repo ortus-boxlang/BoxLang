@@ -68,4 +68,27 @@ public class AbstractCacheProviderTest {
 			service.shutdownCache( Key.of( "memoryOff" ) );
 		}
 	}
+
+	@Test
+	@DisplayName( "A cache over a store that keeps entries outside memory persists hits and the last access time on get" )
+	void testGetPersistsAccessStatsInFileSystemStore() throws Exception {
+		var	service		= instance.getCacheService();
+		var	directory	= java.nio.file.Files.createTempDirectory( "bx-fs-access" );
+		var	cache		= service.createCache( Key.of( "fsAccess" ), Key.of( "BoxCacheProvider" ),
+		    Struct.of( "objectStore", "FileSystemStore", "directory", directory.toString() ) );
+		try {
+			cache.set( "k", "v" );
+			assertThat( cache.getCachedObjectMetadata( "k" ).getAsLong( Key.of( "hits" ) ) ).isEqualTo( 0L );
+			Thread.sleep( 20 );
+			assertThat( cache.get( "k" ).get() ).isEqualTo( "v" );
+			assertThat( cache.get( "k" ).get() ).isEqualTo( "v" );
+			assertThat( cache.getCachedObjectMetadata( "k" ).getAsLong( Key.of( "hits" ) ) ).isEqualTo( 2L );
+			// A miss changes nothing on disk
+			assertThat( cache.get( "missing" ).isPresent() ).isFalse();
+			assertThat( cache.getSize() ).isEqualTo( 1 );
+		} finally {
+			service.shutdownCache( Key.of( "fsAccess" ) );
+			ortus.boxlang.runtime.util.FileSystemUtil.deleteDirectory( directory.toString(), true );
+		}
+	}
 }

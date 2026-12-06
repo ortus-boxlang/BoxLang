@@ -482,6 +482,10 @@ public class FileSystemStore extends AbstractStore {
 			if ( BooleanCaster.cast( this.config.get( Key.resetTimeoutOnAccess ) ) ) {
 				results.resetCreated();
 			}
+
+			// The entry was read from a file, so the changes above only live in this copy. Write it back
+			// so hits, the last access time and a reset timeout survive, as they do in the JDBCStore.
+			FileSystemUtil.serializeToFile( results, cacheKeyToPath( key ) );
 		}
 
 		return results;
