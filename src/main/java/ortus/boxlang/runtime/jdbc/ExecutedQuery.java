@@ -234,6 +234,15 @@ public final class ExecutedQuery implements Serializable {
 						if ( debug )
 							e.printStackTrace();
 						throw new DatabaseException( e );
+					} catch ( NullPointerException e ) {
+						// Some drivers (SQLite) throw an NPE from getResultSet() when the statement already failed during execution.
+						// Surface the original execution error instead of the NPE.
+						if ( raisedError == null ) {
+							throw e;
+						}
+						if ( debug )
+							e.printStackTrace();
+						hasResults = false;
 					}
 				} else {
 
