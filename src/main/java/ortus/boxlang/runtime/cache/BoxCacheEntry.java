@@ -249,6 +249,26 @@ public class BoxCacheEntry implements ICacheEntry {
 	}
 
 	/**
+	 * Set the created timestamp, used when rehydrating an entry from a persistent store
+	 *
+	 * @param created The created instant
+	 */
+	public ICacheEntry setCreated( Instant created ) {
+		this.created.set( created );
+		return this;
+	}
+
+	/**
+	 * Set the last accessed timestamp, used when rehydrating an entry from a persistent store
+	 *
+	 * @param lastAccessed The last accessed instant
+	 */
+	public ICacheEntry setLastAccessed( Instant lastAccessed ) {
+		this.lastAccessed.set( lastAccessed );
+		return this;
+	}
+
+	/**
 	 * --------------------------------------------------------------------------
 	 * Interface Methods
 	 * --------------------------------------------------------------------------
