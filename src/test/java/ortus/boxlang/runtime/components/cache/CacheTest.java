@@ -276,6 +276,24 @@ public class CacheTest {
 
 	}
 
+	@DisplayName( "It can delete a single item with the delete action" )
+	@Test
+	public void testComponentBXDeleteAction() {
+		variables.put( Key.cacheName, testCacheKey.getName() );
+		instance.executeSource(
+		    """
+		    bx:cache action="put" key="gone" cachename="#cachename#" value="bar";
+		    bx:cache action="put" key="kept" cachename="#cachename#" value="baz";
+		    bx:cache action="delete" key="gone" cachename="#cachename#";
+		    bx:cache action="get" key="kept" cachename="#cachename#" name="kept";
+		    """,
+		    context, BoxSourceType.BOXSCRIPT );
+
+		assertEquals( "baz", variables.getAsString( Key.of( "kept" ) ) );
+		assertFalse( instance.getCacheService().getCache( testCacheKey ).lookup( "gone" ) );
+		assertTrue( instance.getCacheService().getCache( testCacheKey ).lookup( "kept" ) );
+	}
+
 	@DisplayName( "It can flush a directory cache" )
 	@Test
 	public void testComponentBXDirectoryFlush() {
