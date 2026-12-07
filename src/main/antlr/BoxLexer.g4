@@ -612,9 +612,10 @@ COMPONENT_WHITESPACE: [\p{White_Space}] -> skip;
 
 fragment ATTRIBUTE_DIGIT: [0-9];
 
-fragment ATTRIBUTE_NameChar: ATTRIBUTE_NameStartChar | '_' | '-' | ATTRIBUTE_DIGIT | ':';
+fragment ATTRIBUTE_NameChar: ATTRIBUTE_NameStartChar | '_' | '-' | ATTRIBUTE_DIGIT | ':' | '.';
 
-fragment ATTRIBUTE_NameStartChar: [a-z_];
+// '@' and ':' may start a name so Alpine/Vue style attributes (@click, :value) parse. '.' allows modifiers (x-on:keydown.enter)
+fragment ATTRIBUTE_NameStartChar: [a-z_@:];
 
 // *********************************************************************************************************************
 mode TEMPLATE_OUTPUT_MODE;
