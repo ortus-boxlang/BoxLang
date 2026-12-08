@@ -358,6 +358,17 @@ class ScheduledTaskTest {
 			assertThat( task.isConstrained( LocalDateTime.of( 2029, 3, 1, 6, 0, 0 ) ) ).isTrue();
 		}
 
+		@DisplayName( "everyMonthOn() 29-31 runs on the last day of a non leap February" )
+		@Test
+		void testEveryMonthOnClampsInNonLeapFebruary() throws InvalidAttributeValueException {
+			for ( int day : new int[] { 29, 30, 31 } ) {
+				var t = new ScheduledTask( "clamp" + day );
+				t.everyMonthOn( day, "09:00" );
+				assertThat( t.isConstrained( LocalDateTime.of( 2025, 2, 28, 9, 0, 0 ) ) ).isFalse();
+				assertThat( t.isConstrained( LocalDateTime.of( 2025, 2, 27, 9, 0, 0 ) ) ).isTrue();
+			}
+		}
+
 		@DisplayName( "a delay in a different unit than the period is kept when the task starts" )
 		@TestFactory
 		Stream<DynamicTest> testDelayKeepsItsOwnUnit() {
