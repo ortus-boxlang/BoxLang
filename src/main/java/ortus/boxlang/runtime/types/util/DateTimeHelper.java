@@ -277,7 +277,8 @@ public class DateTimeHelper {
 	 * @return The number of days in the month
 	 */
 	public static int daysInMonth( LocalDateTime now ) {
-		return now.getMonth().maxLength();
+		// Use the real length for this date: Month.maxLength() is 29 for every February
+		return now.toLocalDate().lengthOfMonth();
 	}
 
 	/**
