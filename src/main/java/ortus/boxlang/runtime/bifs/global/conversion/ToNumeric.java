@@ -61,7 +61,7 @@ public class ToNumeric extends BIF {
 	 *
 	 * @argument.radix The radix to use when casting the value. Valid values are 2-36, "bin" (2), "oct" (8), "dec" (10) and "hex" (16).
 	 *
-	 * @throws BoxCastException       If the value cannot be cast to a number.
+	 * @throws ortus.boxlang.runtime.types.exceptions.BoxCastException If the value cannot be cast to a number.
 	 *
 	 * @throws BoxValidationException If the radix is not valid.
 	 *

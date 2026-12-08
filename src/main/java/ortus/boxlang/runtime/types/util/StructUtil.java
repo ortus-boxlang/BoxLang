@@ -100,7 +100,7 @@ import ortus.boxlang.runtime.util.LocalizationUtil;
  *
  * // Conversion
  * String queryString = StructUtil.toQueryString( myStruct );
- * IStruct fromQuery = StructUtil.fromQueryString( "foo=bar&baz=qux" );
+ * IStruct fromQuery = StructUtil.fromQueryString( "foo=bar&amp;baz=qux" );
  * </pre>
  *
  * @author BoxLang Development Team
@@ -1389,7 +1389,7 @@ public class StructUtil {
 	 * Get a map of common comparators for sorting structs with a specific locale.
 	 * This map contains comparators for text, numeric, and case-insensitive text sorting,
 	 * localized according to the provided Locale.
-	 * This method sorts on a struct's entries, which are Map.Entry<Key, Object> pairs.
+	 * This method sorts on a struct's entries, which are {@code Map.Entry<Key, Object>} pairs.
 	 *
 	 * @param locale The Locale to use for text comparisons.
 	 *

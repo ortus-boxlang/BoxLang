@@ -1792,7 +1792,7 @@ public class CFTranspilerVisitor extends ReplacingBoxVisitor {
 	 * - !foo eq bar becomes !(foo eq bar)
 	 * - !obj.prop > 5 becomes !(obj.prop > 5)
 	 *
-	 * This affects all comparison operators: EQ, NEQ, LT, LTE, GT, GTE, ==, !=, >, >=, <, <=
+	 * This affects all comparison operators: EQ, NEQ, LT, LTE, GT, GTE, {@code ==}, {@code !=}, {@code >}, {@code >=}, {@code <}, {@code <=}
 	 *
 	 * The transformation:
 	 * 1. Detects NOT operator on the left side of comparison

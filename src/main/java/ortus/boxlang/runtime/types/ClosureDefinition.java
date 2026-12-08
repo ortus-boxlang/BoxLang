@@ -35,7 +35,6 @@ public class ClosureDefinition extends CompiledFunction {
 	/**
 	 * Constructor
 	 *
-	 * @param declaringContext The context in which this closure was declared
 	 * @param name             The name of the function
 	 * @param arguments        The arguments of the function
 	 * @param returnType       The return type of the function

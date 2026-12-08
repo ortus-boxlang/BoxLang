@@ -51,7 +51,7 @@ import ortus.boxlang.runtime.util.NameValuePair;
  * builder.addParameter( "filter", "name=John" );
  * builder.setPort( 8080 );
  * URI uri = builder.build();
- * // Result: http://example.com:8080/api?key=value&filter=name=John
+ * // Result: http://example.com:8080/api?key=value&amp;filter=name=John
  * </pre>
  * <p>
  * <b>Thread Safety:</b> This class is not thread-safe. Each thread should use its own instance.
@@ -152,7 +152,7 @@ public class URIBuilder {
 	 * builder.addParameter( "age", "30" );
 	 * builder.addParameter( "tags", "java" );
 	 * builder.addParameter( "tags", "programming" );
-	 * // Results in: ?name=John Doe&age=30&tags=java&tags=programming
+	 * // Results in: ?name=John Doe&amp;age=30&amp;tags=java&amp;tags=programming
 	 * </pre>
 	 *
 	 * @param name  The parameter name (required)
@@ -199,7 +199,7 @@ public class URIBuilder {
 	 * Builds and returns the final URI with all configured components.
 	 * <p>
 	 * This method combines the base path with all added query parameters to
-	 * create a complete URI. Query parameters are joined with '&' and appended
+	 * create a complete URI. Query parameters are joined with {@code &} and appended
 	 * to the base path with '?' as the separator.
 	 * <p>
 	 * The method preserves URL encoding of parameters and does not perform
@@ -212,7 +212,7 @@ public class URIBuilder {
 	 * builder.addParameter( "q", "hello world" );
 	 * builder.addParameter( "limit", "10" );
 	 * URI result = builder.build();
-	 * // Result: http://api.example.com/search?q=hello world&limit=10
+	 * // Result: http://api.example.com/search?q=hello world&amp;limit=10
 	 * </pre>
 	 *
 	 * @return A new URI instance representing the complete URI

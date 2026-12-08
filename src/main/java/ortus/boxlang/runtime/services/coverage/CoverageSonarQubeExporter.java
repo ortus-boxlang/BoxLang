@@ -70,8 +70,8 @@ public final class CoverageSonarQubeExporter {
 
 	/**
 	 * Generate the SonarQube Generic Coverage XML for the per-line coverage data
-	 * in the given {@link Struct}, which is assumed to be the output of
-	 * {@link CoverageDataBuilder#buildLineCoverage(Blueprint.Kind...)}.
+	 * in the given {@link IStruct}, which is assumed to be the output of
+	 * {@link CoverageDataBuilder#buildLineCoverage}.
 	 *
 	 * @param lineCoverage the per-line coverage data
 	 *

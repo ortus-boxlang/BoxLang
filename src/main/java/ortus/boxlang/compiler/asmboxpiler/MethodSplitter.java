@@ -301,8 +301,7 @@ public class MethodSplitter {
 	 * <p>
 	 * Splitting is bounded by the JVM's 64KB per-method bytecode limit. When no legal
 	 * split exists, the method is returned unchanged and the caller
-	 * ({@link AsmHelper}) reports it as a compilation error - see
-	 * {@link #largestSegmentSize(List)}.
+	 * ({@link AsmHelper}) reports it as a compilation error.
 	 *
 	 * @param nodes         The original instruction list
 	 * @param methodName    The base name for generating sub-method names

@@ -720,12 +720,10 @@ public class BoxClassSupport {
 	 * @param superClass         The super class, if any
 	 * @param interfaces         The list of interfaces implemented
 	 * @param abstractMethods    The abstract methods defined
-	 * @param compileTimeMethods The methods known at compile time
 	 * @param annotations        The class annotations
 	 * @param documentation      The class documentation
 	 * @param properties         The class properties
 	 * @param staticScope        The static scope
-	 * @param variablesScope     The variables scope (for function lookup)
 	 *
 	 * @return The metadata as a struct
 	 */
@@ -1081,7 +1079,7 @@ public class BoxClassSupport {
 	 * @param context     The context to use
 	 * @param targetClass The class to get the inner box classes from
 	 * 
-	 * @return Map of short name Key -> actual Class<?> reference
+	 * @return Map of short name Key to actual {@code Class<?>} reference
 	 */
 	@SuppressWarnings( "unchecked" )
 	public static Map<Key, Class<?>> getInnerBoxClasses( IBoxContext context, DynamicObject targetClass ) {

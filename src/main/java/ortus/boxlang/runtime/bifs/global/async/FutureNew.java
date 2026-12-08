@@ -58,7 +58,7 @@ public class FutureNew extends BIF {
 	 * @argument.executor The executor (name or BoxExecutor) used to run the function when the value is a function. By default the common
 	 *                    ForkJoinPool is used.
 	 *
-	 * @throws KeyNotFoundException If an executor name is passed that is not registered.
+	 * @throws ortus.boxlang.runtime.types.exceptions.KeyNotFoundException If an executor name is passed that is not registered.
 	 *
 	 * @return The newly created BoxFuture object.
 	 */

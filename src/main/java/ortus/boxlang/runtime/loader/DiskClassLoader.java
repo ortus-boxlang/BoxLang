@@ -331,7 +331,7 @@ public class DiskClassLoader extends URLClassLoader {
 	 * 
 	 * @throws ClassNotFoundException If the class cannot be found or compiled
 	 *
-	 * @see #needsCompile(ClassInfo, Path, String, String)
+	 * @see #needsCompile(ClassInfo, Path, String, String, ObjectRef)
 	 * @see #defineClasses(String, File, ClassInfo)
 	 */
 	@Override
@@ -716,7 +716,7 @@ public class DiskClassLoader extends URLClassLoader {
 	 *
 	 * @throws RuntimeException If the file cannot be read or processed
 	 *
-	 * @see #renameClassAndReferences(byte[], String, String, ClassInfo, boolean)
+	 * @see #renameClassAndReferences(byte[], String, String, ClassInfo, boolean, ObjectRef)
 	 */
 	public List<byte[]> defineClasses( String fqn, File sourceFile, ClassInfo classInfo ) {
 		List<byte[]> classes = new ArrayList<>();

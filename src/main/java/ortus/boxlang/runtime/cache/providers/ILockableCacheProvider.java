@@ -35,9 +35,9 @@ public interface ILockableCacheProvider {
 	    int expiryTimeMillis );
 
 	/**
-	 * Renew a distributed lock for the given key.
+	 * Renew a distributed lock.
 	 * 
-	 * @param lockKey          The key to renew the lock for.
+	 * @param lock             The lock to renew.
 	 * @param expiryTimeMillis The new expiry time for the lock in milliseconds.
 	 * 
 	 * @return True if the lock was successfully renewed, false otherwise.

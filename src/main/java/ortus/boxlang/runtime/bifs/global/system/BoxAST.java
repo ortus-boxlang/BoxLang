@@ -89,7 +89,7 @@ public class BoxAST extends BIF {
 	 * ast = boxAST( source = "cfset x = 1", sourceType = "cfscript" );
 	 *
 	 * // Parse template syntax
-	 * ast = boxAST( source = "<bx:output>#now()#</bx:output>", sourceType = "template" );
+	 * ast = boxAST( source = "&lt;bx:output&gt;#now()#&lt;/bx:output&gt;", sourceType = "template" );
 	 * </pre>
 	 *
 	 * <p>

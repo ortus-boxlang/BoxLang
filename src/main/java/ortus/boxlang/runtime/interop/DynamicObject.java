@@ -682,7 +682,7 @@ public class DynamicObject implements IReferenceable, Serializable {
 	/**
 	 * Equals override.
 	 * Check for instance equality (by both reference and logical equality)
-	 * Then for class equality (by reference equality against Class<?> obj)
+	 * Then for class equality (by reference equality against a {@code Class<?>} object)
 	 * 
 	 * If there is an instance, do not consider class equality, because two DynamicObjects of different
 	 * instances should not be considered equal if they only share a Class

@@ -109,7 +109,7 @@ public class JSONSerialize extends BIF {
 	 *
 	 * @throws BoxRuntimeException    If the value cannot be serialized.
 	 *
-	 * @throws BoxValidationException If queryFormat is not one of the valid values.
+	 * @throws ortus.boxlang.runtime.types.exceptions.BoxValidationException If queryFormat is not one of the valid values.
 	 *
 	 * @return The JSON string representation of the value.
 	 */

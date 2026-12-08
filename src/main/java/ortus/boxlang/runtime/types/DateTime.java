@@ -205,7 +205,7 @@ public class DateTime implements IType, IReferenceable, IRangeable<DateTime>, Se
 	/**
 	 * The format mask currently applied to this DateTime instance.
 	 * This field is used to preserve the format mask during serialization and deserialization.
-	 * By default, it is initialized to {@link #TS_FORMAT_MASK}.
+	 * It is initially null.
 	 */
 	private String									appliedFormatMask						= null;
 

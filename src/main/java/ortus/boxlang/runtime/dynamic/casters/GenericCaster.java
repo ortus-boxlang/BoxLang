@@ -74,7 +74,7 @@ public class GenericCaster implements IBoxCaster {
 	 * If the input value is null and the type is "any", the CastAttempt will contain a NullValue() instance.
 	 *
 	 * @param object The value to cast
-	 * @param oType  The type to cast to
+	 * @param type   The type to cast to
 	 * @param strict True to throw exception when casting non-null value to null/void
 	 *
 	 * @return A CastAttempt, which contains the casted value, if successful
@@ -166,7 +166,7 @@ public class GenericCaster implements IBoxCaster {
 	 * for a NullValue() instance.
 	 *
 	 * @param object The value to cast
-	 * @param oType  The type to cast to
+	 * @param type   The type to cast to
 	 * @param fail   True to throw exception when failing.
 	 *
 	 * @return The value, or null when cannot be cast or if the type was "null" or "void"

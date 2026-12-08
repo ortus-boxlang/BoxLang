@@ -722,16 +722,16 @@ public class SpanCollectorVisitor extends VoidBoxVisitor {
 	 * A statement block (curly-brace {@code { ... }} body) executes as a unit: its
 	 * body statements each open/close their own span (mirroring
 	 * {@link #visitChildren}), and the BLOCK ITSELF — both the opening
-	 * {@code {} and closing {@code }} braces — is executable. Entering the block
+	 * opening and closing braces — is executable. Entering the block
 	 * runs the opening brace; reaching the end runs the closing brace; a
 	 * {@code break}/{@code return}/{@code throw} mid-body still counts the block
 	 * as "entered". Because the block executes atomically at the brace level, both
 	 * braces are registered as ONE span GROUP so Pass B emits a single varargs
 	 * {@code mark(fileId, {open, close})} at block entry.
 	 * <p>
-	 * The opening brace region ({@code {} plus trailing whitespace to the first
+	 * The opening brace region (the opening brace plus trailing whitespace to the first
 	 * body statement) is dropped by the first body statement's plain assignment of
-	 * {@code runningStart} — only the {@code {} character itself is its own span.
+	 * {@code runningStart} — only the opening brace itself is its own span.
 	 * Likewise the semicolon(s) after the last body statement are NOT executable,
 	 * so we reset {@code runningStart} to {@code null} after registering — the
 	 * enclosing statement's {@code closeRunningSpan} then cannot mint a phantom
@@ -740,7 +740,7 @@ public class SpanCollectorVisitor extends VoidBoxVisitor {
 	<p>
 	 * Tag-based bodies are ALSO {@link BoxStatementBlock}s but have no curlies —
 	 * their source text is the template body, not {@code { } }. Detect a real
-	 * curly block by the source starting with {@code {} and ending with {@code }}.
+	 * curly block by the source starting with an opening brace and ending with a closing brace.
 	 * A null position / source (manual or unsourced node) is left alone.
 	 */
 	@Override
@@ -1868,8 +1868,8 @@ public class SpanCollectorVisitor extends VoidBoxVisitor {
 	 * A try/catch/finally executes its try body (with its braces batch-marked at
 	 * entry), its catch bodies (braces marked only when a catch actually runs),
 	 * and its finally body (braces batch-marked when the finally runs). Each
-	 * construct's braces — the header span covering {@code try {}/{@code catch(
-	 * ... ) {}/{@code finally {} and the closing {@code }} — are registered as ONE
+	 * construct's braces — the header span covering the try, catch, or finally
+	 * keyword and opening brace, and the closing brace — are registered as ONE
 	 * span GROUP and batch-marked at the construct's entry point.
 	 * 
 	<p>
@@ -3639,7 +3639,7 @@ public class SpanCollectorVisitor extends VoidBoxVisitor {
 
 	/**
 	 * Visit an interface declaration. Interfaces hold executable spans in their
-	 * SHELL (the {@code interface ... { } header, marked once at interface load),
+	 * SHELL (the interface header and opening brace, marked once at interface load),
 	 * their STATIC INITIALIZER (header + closing brace, batch-marked at static
 	 * load), and their STATIC functions and DEFAULT methods (shell + body, marked
 	 * at declaration and again when invoked). Abstract members have no body and

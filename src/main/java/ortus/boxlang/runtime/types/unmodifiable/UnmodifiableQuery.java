@@ -385,7 +385,7 @@ public class UnmodifiableQuery extends Query implements IUnmodifiable {
 	/**
 	 * Duplicate the current query.
 	 * 
-	 * @param deep If true, nested objects will be duplicated as well.
+	 * @param context The box context.
 	 *
 	 * @return A copy of the current query.
 	 */
