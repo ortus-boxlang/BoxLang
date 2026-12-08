@@ -84,7 +84,7 @@ public class AsyncAllApply extends BIF {
 	 * @argument.timeUnit The time unit of the timeout. Defaults to seconds. Allowed values are: DAYS, HOURS, MINUTES, SECONDS, MILLISECONDS,
 	 *                    MICROSECONDS, NANOSECONDS.
 	 *
-	 * @throws KeyNotFoundException If the executor name passed is not valid.
+	 * @throws KeyNotFoundException                                       If the executor name passed is not valid.
 	 *
 	 * @throws ortus.boxlang.runtime.types.exceptions.BoxRuntimeException If the items are not an array or struct, or the timeout elapses.
 	 *

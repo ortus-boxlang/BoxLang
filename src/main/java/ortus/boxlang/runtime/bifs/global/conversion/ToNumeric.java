@@ -63,7 +63,7 @@ public class ToNumeric extends BIF {
 	 *
 	 * @throws ortus.boxlang.runtime.types.exceptions.BoxCastException If the value cannot be cast to a number.
 	 *
-	 * @throws BoxValidationException If the radix is not valid.
+	 * @throws BoxValidationException                                  If the radix is not valid.
 	 *
 	 * @return The numeric value of the input.
 	 */

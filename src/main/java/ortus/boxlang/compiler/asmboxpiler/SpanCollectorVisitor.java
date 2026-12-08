@@ -737,7 +737,7 @@ public class SpanCollectorVisitor extends VoidBoxVisitor {
 	 * enclosing statement's {@code closeRunningSpan} then cannot mint a phantom
 	 * {@code ;\n} span.
 	 * 
-	<p>
+	 * <p>
 	 * Tag-based bodies are ALSO {@link BoxStatementBlock}s but have no curlies —
 	 * their source text is the template body, not {@code { } }. Detect a real
 	 * curly block by the source starting with an opening brace and ending with a closing brace.
@@ -1872,12 +1872,12 @@ public class SpanCollectorVisitor extends VoidBoxVisitor {
 	 * keyword and opening brace, and the closing brace — are registered as ONE
 	 * span GROUP and batch-marked at the construct's entry point.
 	 * 
-	<p>
+	 * <p>
 	 * Body statements each open/close their own span, and the running span is
 	 * reset after each construct so no phantom {@code ;\n} span is minted over the
 	 * trailing semicolons (which are NOT executable).
 	 * 
-	<p>
+	 * <p>
 	 * Tag-based tries are also {@link BoxTry} but have no curlies (their source is
 	 * the {@code <bx:try>...} markup). Only register braces when the source
 	 * genuinely contains them.

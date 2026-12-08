@@ -713,17 +713,17 @@ public class BoxClassSupport {
 	 * This follows the format of Lucee and Adobe's "combined" metadata
 	 * This is to keep compatibility for CFML engines
 	 *
-	 * @param targetClass        The class reference (for future use)
-	 * @param name               The class name key
-	 * @param sourceType         The source type of the class
-	 * @param runnablePath       The path to the class file
-	 * @param superClass         The super class, if any
-	 * @param interfaces         The list of interfaces implemented
-	 * @param abstractMethods    The abstract methods defined
-	 * @param annotations        The class annotations
-	 * @param documentation      The class documentation
-	 * @param properties         The class properties
-	 * @param staticScope        The static scope
+	 * @param targetClass     The class reference (for future use)
+	 * @param name            The class name key
+	 * @param sourceType      The source type of the class
+	 * @param runnablePath    The path to the class file
+	 * @param superClass      The super class, if any
+	 * @param interfaces      The list of interfaces implemented
+	 * @param abstractMethods The abstract methods defined
+	 * @param annotations     The class annotations
+	 * @param documentation   The class documentation
+	 * @param properties      The class properties
+	 * @param staticScope     The static scope
 	 *
 	 * @return The metadata as a struct
 	 */
