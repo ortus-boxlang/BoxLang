@@ -61,18 +61,7 @@ public class ArgumentsPrinter {
 		String	separator	= visitor.config.getArguments().getSeparator().getSymbol();
 
 		for ( int i = 0; i < arguments.size(); i++ ) {
-			var		arg			= arguments.get( i );
-
-			// Measure the whole argument as written (`name = value` or `value`). The value node's own source text can be
-			// partial: a dotted path such as `arguments.entityName` only records `.entityName`.
-			String	argSource	= arg.getSourceText();
-			if ( argSource != null && !argSource.isBlank() ) {
-				length += calculateSingleLineSourceLength( argSource );
-				if ( i < arguments.size() - 1 ) {
-					length += 2; // ", "
-				}
-				continue;
-			}
+			var arg = arguments.get( i );
 
 			// Named argument: name = value
 			if ( arg.getName() != null ) {
@@ -88,10 +77,10 @@ public class ArgumentsPrinter {
 			}
 
 			// Argument value
-			String valueSource = arg.getValue().getSourceText();
-			if ( valueSource != null ) {
-				length += calculateSingleLineSourceLength( valueSource );
-			}
+			// Measured as printed, not from the source: the printer may rewrite the value (a concatenation printed as
+			// an interpolation, quotes changed), and measuring the source made the next pass break differently
+			int valueWidth = visitor.flatWidth( arg.getValue() );
+			length += valueWidth >= 0 ? valueWidth : visitor.unbrokenWidth( arg.getValue() );
 
 			if ( i < arguments.size() - 1 ) {
 				length += 2; // ", "
@@ -188,19 +177,24 @@ public class ArgumentsPrinter {
 	}
 
 	/**
-	 * Whether the statement holding a call is too long for one line, judged from its source with whitespace collapsed and
-	 * its nesting depth, so the decision is the same on every pass however the statement was laid out
+	 * Whether the statement holding a call is too long for one line, judged from how it prints on one line and its
+	 * nesting depth. Measured as printed, not from its source: the source of a statement this printer laid out before
+	 * holds alignment spaces, and measuring it made the next pass break the call differently.
 	 */
 	private boolean statementTooLong( BoxNode call ) {
+		if ( this.visitor.measuring ) {
+			return false;
+		}
 		BoxNode statement = call;
 		while ( statement != null && ! ( statement instanceof ortus.boxlang.compiler.ast.BoxStatement ) ) {
 			statement = statement.getParent();
 		}
-		if ( statement == null || statement.getSourceText() == null ) {
+		if ( statement == null ) {
 			return false;
 		}
-		int width = this.visitor.helperPrinter.blockDepth( statement ) * this.visitor.config.getIndentSize()
-		    + calculateSingleLineSourceLength( statement.getSourceText() );
+		int	printed	= this.visitor.flatWidth( statement );
+		int	width	= this.visitor.helperPrinter.blockDepth( statement ) * this.visitor.config.getIndentSize()
+		    + ( printed >= 0 ? printed : this.visitor.unbrokenWidth( statement ) );
 		return width > this.visitor.config.getMaxLineLength();
 	}
 
@@ -284,7 +278,7 @@ public class ArgumentsPrinter {
 			multilineByLength	= false;
 		} else {
 			multilineByCount	= size > ( visitor.config.getArguments().getMultilineCount() - 1 );
-			multilineByLength	= !suppressMultilineByLength && wouldBreakByLength( arguments );
+			multilineByLength	= !suppressMultilineByLength && !visitor.measuring && wouldBreakByLength( arguments );
 		}
 		// A line comment between the arguments breaks the list anyway: print it one argument per line, aligned
 		var	multiline				= multilineByCount || multilineByLength || hasLineComment( arguments );
@@ -411,5 +405,4 @@ public class ArgumentsPrinter {
 		currentDoc.append( visitor.popDoc() );
 
 	}
-
 }

@@ -34,13 +34,9 @@ import ortus.boxlang.compiler.ast.BoxNode;
 import ortus.boxlang.compiler.ast.BoxStatement;
 import ortus.boxlang.compiler.ast.comment.BoxComment;
 import ortus.boxlang.compiler.ast.comment.BoxSingleLineComment;
-import ortus.boxlang.compiler.ast.expression.BoxBooleanLiteral;
-import ortus.boxlang.compiler.ast.expression.BoxDecimalLiteral;
-import ortus.boxlang.compiler.ast.expression.BoxDotAccess;
-import ortus.boxlang.compiler.ast.expression.BoxIntegerLiteral;
-import ortus.boxlang.compiler.ast.expression.BoxScope;
+import ortus.boxlang.compiler.ast.expression.BoxAssignment;
 import ortus.boxlang.compiler.ast.expression.BoxFQN;
-import ortus.boxlang.compiler.ast.expression.BoxIdentifier;
+import ortus.boxlang.compiler.ast.expression.BoxStringInterpolation;
 import ortus.boxlang.compiler.ast.expression.BoxStringLiteral;
 import ortus.boxlang.compiler.ast.statement.BoxAnnotation;
 import ortus.boxlang.compiler.ast.statement.BoxBufferOutput;
@@ -130,9 +126,13 @@ public class HelperPrinter {
 			boolean isClassMember = statement instanceof BoxFunctionDeclaration &&
 			    ( statement.getParent() instanceof BoxClass || statement.getParent() instanceof BoxInterface );
 
-			// if there is a previous statement, check for empty lines in source
-			// if so, add a hard line break
-			if ( previousStatement != null && statement.hasLinesBetweenWithComments( previousStatement ) ) {
+			// Class members are separated by member_spacing blank lines whatever the source has: deciding from the source
+			// gave a different count on the next pass (a blank line dropped before a comment, then added back)
+			if ( previousStatement != null && isClassMember ) {
+				for ( int i = 0; i < memberSpacing; i++ ) {
+					visitor.newLine();
+				}
+			} else if ( previousStatement != null && statement.hasLinesBetweenWithComments( previousStatement ) ) {
 				// Check if we should preserve blank lines before comments
 				boolean	preserveBlankLines	= visitor.config.getComments().getPreserveBlankLines();
 				boolean	hasPreComments		= statement.getComments().stream().anyMatch( c -> c.isBefore( statement ) );
@@ -224,29 +224,21 @@ public class HelperPrinter {
 	}
 
 	/**
-	 * How many blocks a statement is nested in, to estimate its indentation
-	 */
-	/**
-	 * The width of an expression printed on one line, estimated from its source with whitespace collapsed. A chained
-	 * access or call only records its own part (`.name`, `.run()`), so its receiver is added.
+	 * The width of an expression printed on one line. Measured from how it prints, not from its source: the source
+	 * changes from one pass to the next (spacing, quotes, line breaks), and measuring it made the next pass lay the
+	 * literal out differently. An expression that always prints on several lines (a closure with a body) is measured
+	 * with its line breaks left out.
 	 *
 	 * @param expression the expression
 	 *
-	 * @return the estimated width
+	 * @return the width
 	 */
 	int inlineWidth( BoxExpression expression ) {
 		if ( expression == null ) {
 			return 0;
 		}
-		String	source	= expression.getSourceText();
-		int		own		= source == null ? 0 : source.replaceAll( "\\s+", " " ).trim().length();
-		if ( expression instanceof ortus.boxlang.compiler.ast.expression.BoxDotAccess dot && source != null && source.startsWith( "." ) ) {
-			return inlineWidth( dot.getContext() ) + own;
-		}
-		if ( expression instanceof ortus.boxlang.compiler.ast.expression.BoxMethodInvocation method && source != null && source.startsWith( "." ) ) {
-			return inlineWidth( method.getObj() ) + own;
-		}
-		return own;
+		int width = visitor.flatWidth( expression );
+		return width >= 0 ? width : visitor.unbrokenWidth( expression );
 	}
 
 	/**
@@ -533,6 +525,9 @@ public class HelperPrinter {
 		var currentDoc = visitor.getCurrentDoc();
 		if ( visitor.isTemplate() ) {
 			printTemplateBody( statements );
+			// a comment after the last statement of a template block (</cfloop><!--- note ---></cfif>) is attached to the
+			// block itself
+			visitor.printInsideComments( node, false );
 		} else {
 			// Determine if opening brace should be on a new line based on braces.style config
 			String	braceStyle		= visitor.config.getBraces().getStyle();
@@ -640,10 +635,12 @@ public class HelperPrinter {
 	/**
 	 * Prints annotation-style key/value pairs such as class annotations, component attributes, or template tag attributes.
 	 * <p>
-	 * Values are emitted as quoted expressions via the string printer. When assignment alignment is enabled and allowed,
-	 * keys are padded to the longest key length in the group before the {@code =}. Header contexts can pass
-	 * {@code alignAssignments=false} to avoid padding declarations such as {@code extends="..."} to match longer sibling
-	 * attributes.
+	 * In a template, values are quoted (a non-string value as {@code "#expr#"}). In script, any value that is not a string
+	 * is printed as written: a component attribute value is an expression ({@code transaction datasource=dsn} reads the
+	 * variable dsn) and an annotation value is a literal, so quoting it as {@code "#expr#"} would change it into a string.
+	 * When assignment alignment is enabled and allowed, keys are padded to the longest key length in the group before the
+	 * {@code =}. Header contexts can pass {@code alignAssignments=false} to avoid padding declarations such as
+	 * {@code extends="..."} to match longer sibling attributes.
 	 *
 	 * @param attrs            annotations or attributes to print
 	 * @param padded           true to leave a trailing break/space after the attributes for padded contexts such as headers
@@ -651,28 +648,12 @@ public class HelperPrinter {
 	 * @param alignAssignments true to apply configured consecutive assignment alignment when script mode allows it
 	 */
 	public void printKeyValueAnnotations( List<BoxAnnotation> attrs, boolean padded, boolean forceLineBreaks, boolean alignAssignments ) {
-		printKeyValueAnnotations( attrs, padded, forceLineBreaks, alignAssignments, false );
-	}
-
-	/**
-	 * Prints annotation-style key/value pairs, choosing how bare identifier values are written.
-	 * <p>
-	 * In an annotation, a bare identifier value ({@code @output false}, {@code property type=string}) is a literal, so it is
-	 * printed as-is inside the quotes. In a script component ({@code transaction datasource=dsn}), every attribute value is an
-	 * expression, so a bare identifier reads a variable: it stays unquoted, since {@code "dsn"} would be a string.
-	 *
-	 * @param attrs            annotations or attributes to print
-	 * @param padded           true to leave a trailing break/space after the attributes for padded contexts such as headers
-	 * @param forceLineBreaks  true to emit hard line breaks between attributes
-	 * @param alignAssignments true to apply configured consecutive assignment alignment when script mode allows it
-	 * @param expressionValues true when the values are expressions (script component attributes), false for annotations
-	 */
-	public void printKeyValueAnnotations( List<BoxAnnotation> attrs, boolean padded, boolean forceLineBreaks, boolean alignAssignments,
-	    boolean expressionValues ) {
 		var	currentDoc		= visitor.getCurrentDoc();
 		var	attrsDoc		= visitor.pushDoc( DocType.GROUP );
 		int	maxKeyLength	= 0;
-		// Alignment only applies to script mode (e.g. struct literals), not template tag attributes
+		// Alignment only applies to script mode (e.g. struct literals), not template tag attributes, and only when every
+		// attribute is on its own line: padding keys on a single line just inserts runs of spaces before the "="
+		alignAssignments = alignAssignments && forceLineBreaks;
 		if ( alignAssignments && visitor.config.getAlignConsecutiveAssignments() && !visitor.isTemplate() ) {
 			for ( var attr : attrs ) {
 				if ( attr.getValue() != null && attr.getKey() != null ) {
@@ -697,13 +678,16 @@ public class HelperPrinter {
 					if ( alignAssignments && visitor.config.getAlignConsecutiveAssignments() && maxKeyLength > 0 ) {
 						contentsDoc.append( " ".repeat( Math.max( 0, maxKeyLength - keyText.length() ) ) );
 					}
-					if ( expressionValues && isBareAttributeValue( attr.getValue() ) ) {
-						// A variable, dotted path, number or boolean stays as written: `transaction datasource=dsn`
+					BoxExpression value = attr.getValue();
+					if ( !visitor.isTemplate()
+					    && ! ( value instanceof BoxStringLiteral || value instanceof BoxStringInterpolation || value instanceof BoxAssignment ) ) {
+						// Script attribute values are expressions: print them as written. Quoting one as "#expr#" turns
+						// a boolean, number, struct or object value into a string, and an identifier into a literal.
 						contentsDoc.append( "=" );
-						attr.getValue().accept( visitor );
+						value.accept( visitor );
 					} else {
 						contentsDoc.append( "=\"" );
-						visitor.stringPrinter.printQuotedExpression( attr.getValue() );
+						visitor.stringPrinter.printQuotedExpression( value );
 						contentsDoc.append( "\"" );
 					}
 				}
@@ -718,26 +702,6 @@ public class HelperPrinter {
 			attrsDoc.append( !attrs.isEmpty() ? Line.HARD : Line.LINE );
 		}
 		currentDoc.append( visitor.popDoc() );
-	}
-
-	/**
-	 * Whether a script component attribute value can be printed unquoted, exactly as an expression: a variable
-	 * ({@code dsn}), a dotted path of names ({@code arguments.lockName}), a number or a boolean. Quoting such a value as
-	 * {@code "dsn"} would turn the variable into a string. Any other expression is printed quoted as {@code "#expr#"}.
-	 *
-	 * @param value the attribute value
-	 *
-	 * @return true when the value can be printed without quotes
-	 */
-	private boolean isBareAttributeValue( BoxExpression value ) {
-		if ( value instanceof BoxIdentifier || value instanceof BoxScope || value instanceof BoxIntegerLiteral
-		    || value instanceof BoxDecimalLiteral || value instanceof BoxBooleanLiteral ) {
-			return true;
-		}
-		return value instanceof BoxDotAccess dot
-		    && !Boolean.TRUE.equals( dot.isSafe() )
-		    && dot.getAccess() instanceof BoxIdentifier
-		    && isBareAttributeValue( dot.getContext() );
 	}
 
 	/**
