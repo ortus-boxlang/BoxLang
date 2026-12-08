@@ -19,7 +19,6 @@ package ortus.boxlang.compiler.prettyprint;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Pattern;
 
 import ortus.boxlang.compiler.ast.BoxStatement;
 import ortus.boxlang.compiler.ast.expression.BoxFQN;
@@ -40,9 +39,6 @@ public class FunctionDeclarationPrinter {
 	    BoxMethodDeclarationModifier.ABSTRACT,
 	    BoxMethodDeclarationModifier.STATIC,
 	    BoxMethodDeclarationModifier.FINAL );
-
-	/** Text that ends with a line break followed only by spaces or tabs. */
-	private static final Pattern							TRAILING_NEWLINE	= Pattern.compile( "[\\r\\n][\\t ]*$" );
 
 	private Visitor											visitor;
 
@@ -155,17 +151,18 @@ public class FunctionDeclarationPrinter {
 				currentDoc.append( "</" + prefix + "function>" );
 				return;
 			}
-			// Content kept as-is. The parser drops the whitespace before the first statement, so the body starts on a
-			// new, indented line unless it already opens with a newline; it ends on its own trailing whitespace, if any.
+			// Text output is kept exactly as written: with output enabled any whitespace added to it would be output
+			// too. The parser keeps no whitespace before or after a tag, so a body that starts or ends with one gets
+			// its own lines.
 			var bodyDoc = this.visitor.pushDoc( DocType.INDENT );
-			if ( !startsWithNewline( body.get( 0 ) ) ) {
+			if ( ! ( body.getFirst() instanceof BoxBufferOutput ) ) {
 				bodyDoc.append( Line.HARD );
 			}
 			for ( var statement : body ) {
 				statement.accept( this.visitor );
 			}
 			currentDoc.append( this.visitor.popDoc() );
-			if ( !endsWithNewline( body.get( body.size() - 1 ) ) ) {
+			if ( ! ( body.getLast() instanceof BoxBufferOutput ) ) {
 				currentDoc.append( Line.HARD );
 			}
 			currentDoc.append( "</" + prefix + "function>" );
@@ -186,33 +183,6 @@ public class FunctionDeclarationPrinter {
 		return statement instanceof BoxBufferOutput buffer
 		    && buffer.getExpression() instanceof BoxStringLiteral text
 		    && text.getValue().isBlank();
-	}
-
-	/**
-	 * Whether a template statement is text output that starts with a line break.
-	 *
-	 * @param statement the statement
-	 *
-	 * @return true when it starts with a line break
-	 */
-	private boolean startsWithNewline( BoxStatement statement ) {
-		return statement instanceof BoxBufferOutput buffer
-		    && buffer.getExpression() instanceof BoxStringLiteral text
-		    && ( text.getValue().startsWith( "\n" ) || text.getValue().startsWith( "\r" ) );
-	}
-
-	/**
-	 * Whether a template statement is text output whose last line holds only whitespace, so it already moves the closing
-	 * tag onto its own line.
-	 *
-	 * @param statement the statement
-	 *
-	 * @return true when it ends with a line break followed only by spaces or tabs
-	 */
-	private boolean endsWithNewline( BoxStatement statement ) {
-		return statement instanceof BoxBufferOutput buffer
-		    && buffer.getExpression() instanceof BoxStringLiteral text
-		    && TRAILING_NEWLINE.matcher( text.getValue() ).find();
 	}
 
 	/**

@@ -153,6 +153,11 @@ public class Visitor extends VoidBoxVisitor {
 	/** True for a printer used only to measure how wide a node prints on one line. */
 	boolean											measuring						= false;
 	/**
+	 * Nodes already printed by a measuring printer, by source type: shared with every measuring printer made from this
+	 * one, so nested literals and chains are each measured once instead of once per enclosing measurement
+	 */
+	private Map<BoxSourceType, Map<BoxNode, Doc>>	measuredDocs					= new IdentityHashMap<>();
+	/**
 	 * How many {@code #...#} string interpolations are being printed; method and property chains do not break inside one
 	 */
 	int												interpolationDepth				= 0;
@@ -226,6 +231,28 @@ public class Visitor extends VoidBoxVisitor {
 	}
 
 	/**
+	 * A node printed by a measuring printer with the same settings, printed once per node and source type.
+	 *
+	 * @param node the node
+	 *
+	 * @return the printed doc
+	 */
+	private Doc measure( BoxNode node ) {
+		BoxSourceType		type	= currentSourceType.peek();
+		Map<BoxNode, Doc>	docs	= measuredDocs.computeIfAbsent( type, t -> new IdentityHashMap<>() );
+		Doc					doc		= docs.get( node );
+		if ( doc == null ) {
+			Visitor measure = new Visitor( type, config );
+			measure.measuring		= true;
+			measure.measuredDocs	= measuredDocs;
+			node.accept( measure );
+			doc = measure.getRoot();
+			docs.put( node, doc );
+		}
+		return doc;
+	}
+
+	/**
 	 * The width a node prints at on a single line, measured by printing it with the same settings.
 	 *
 	 * @param node the node
@@ -246,10 +273,8 @@ public class Visitor extends VoidBoxVisitor {
 	 * @return the length
 	 */
 	int unbrokenWidth( BoxNode node ) {
-		Visitor measure = new Visitor( currentSourceType.peek(), config );
-		measure.measuring = true;
-		node.accept( measure );
-		return WHITESPACE_RUN.matcher( measure.getRoot().textWithoutBreaks() ).replaceAll( " " ).strip().length();
+		Doc measured = measure( node );
+		return WHITESPACE_RUN.matcher( measured.textWithoutBreaks() ).replaceAll( " " ).strip().length();
 	}
 
 	/**
@@ -261,10 +286,31 @@ public class Visitor extends VoidBoxVisitor {
 	 * @return the text, or null when the node always prints on several lines
 	 */
 	String flatText( BoxNode node ) {
-		Visitor measure = new Visitor( currentSourceType.peek(), config );
-		measure.measuring = true;
-		node.accept( measure );
-		return measure.getRoot().flatText();
+		Doc measured = measure( node );
+		return measured.flatText();
+	}
+
+	/**
+	 * The script text of a template condition attribute's expression ("i < 3"), printed from the whole expression: a
+	 * node's own source text can cover only part of it (".hasNext()" for "it.hasNext()").
+	 *
+	 * @param expression the condition expression
+	 *
+	 * @return the expression as script source
+	 */
+	String conditionText( BoxNode expression ) {
+		BoxSourceType	scriptType	= switch ( rootSourceType ) {
+										case CFSCRIPT, CFTEMPLATE -> BoxSourceType.CFSCRIPT;
+										default -> BoxSourceType.BOXSCRIPT;
+									};
+		Visitor			script		= new Visitor( scriptType, config );
+		script.measuring = true;
+		expression.accept( script );
+		String text = script.getRoot().flatText();
+		if ( text != null ) {
+			return text.strip();
+		}
+		return expression.getSourceText() != null ? expression.getSourceText() : expression.toString().trim();
 	}
 
 	public Doc getRoot() {
@@ -615,7 +661,7 @@ public class Visitor extends VoidBoxVisitor {
 				// no-op
 			} else {
 				node.getExpression().accept( this );
-				if ( !config.getSemicolons() && ( nextStatementStartsWithParenOrBracket( node ) || endsWithOpenRange( node ) ) ) {
+				if ( !config.getSemicolons() && !measuring && ( nextStatementStartsWithParenOrBracket( node ) || endsWithOpenRange( node ) ) ) {
 					// without it "f()" followed by "( a ) => b" or "[ 1 ].each()" reads as one expression, and so does
 					// an open-ended range "x = 1.." followed by the next line
 					printRequiredSemicolon();
@@ -635,10 +681,8 @@ public class Visitor extends VoidBoxVisitor {
 	 * @return true when it ends with ".."
 	 */
 	private boolean endsWithOpenRange( BoxExpressionStatement node ) {
-		Visitor measure = new Visitor( currentSourceType.peek(), config );
-		measure.measuring = true;
-		node.getExpression().accept( measure );
-		return measure.getRoot().textWithoutBreaks().strip().endsWith( ".." );
+		Doc measured = measure( node.getExpression() );
+		return measured.textWithoutBreaks().strip().endsWith( ".." );
 	}
 
 	/**
@@ -662,10 +706,11 @@ public class Visitor extends VoidBoxVisitor {
 				if ( source.startsWith( "(" ) || source.startsWith( "[" ) ) {
 					return true;
 				}
-				Visitor measure = new Visitor( currentSourceType.peek(), config );
-				measure.measuring = true;
-				next.accept( measure );
-				String printed = measure.getRoot().textWithoutBreaks().strip();
+				// Only an expression statement can print starting with "(" or "["
+				if ( ! ( next instanceof BoxExpressionStatement expressionStatement ) ) {
+					return false;
+				}
+				String printed = measure( expressionStatement.getExpression() ).textWithoutBreaks().strip();
 				return printed.startsWith( "(" ) || printed.startsWith( "[" );
 			}
 		}
@@ -1111,7 +1156,8 @@ public class Visitor extends VoidBoxVisitor {
 		// ones written before the whole chain ahead of its root.
 		List<BoxComment> pending = this.pendingChainComments != null ? this.pendingChainComments : new ArrayList<>();
 		this.pendingChainComments = null;
-		List<BoxComment> chainComments = new ArrayList<>();
+		List<BoxComment>	chainComments		= new ArrayList<>();
+		List<Runnable>		restoreNameComments	= new ArrayList<>();
 		for ( var element : chain ) {
 			if ( element.isMethodInvocation() ) {
 				var methodNode = element.asMethodInvocation();
@@ -1120,8 +1166,11 @@ public class Visitor extends VoidBoxVisitor {
 				// between the dot and the name, so it is printed before the call like the others
 				var name = methodNode.getName();
 				if ( name != null && name.getComments().stream().anyMatch( comment -> comment.isBefore( name ) ) ) {
-					name.getComments().stream().filter( comment -> comment.isBefore( name ) ).forEach( chainComments::add );
-					name.setComments( new ArrayList<>( name.getComments().stream().filter( comment -> !comment.isBefore( name ) ).toList() ) );
+					var nameComments = name.getComments();
+					nameComments.stream().filter( comment -> comment.isBefore( name ) ).forEach( chainComments::add );
+					// Hidden from the name only while this chain prints: the AST is put back as it was afterwards
+					name.setComments( new ArrayList<>( nameComments.stream().filter( comment -> !comment.isBefore( name ) ).toList() ) );
+					restoreNameComments.add( () -> name.setComments( nameComments ) );
 				}
 			}
 		}
@@ -1213,6 +1262,7 @@ public class Visitor extends VoidBoxVisitor {
 		}
 		chainGroup.append( popDoc() );
 		currentDoc.append( popDoc() );
+		restoreNameComments.forEach( Runnable::run );
 	}
 
 	/**
@@ -2525,8 +2575,7 @@ public class Visitor extends VoidBoxVisitor {
 		if ( isTemplate() ) {
 			// The condition attribute holds the expression's source text as a plain string ("i < 3"); "#i < 3#" does
 			// not parse there
-			String condition = node.getCondition().getSourceText() != null ? node.getCondition().getSourceText()
-			    : node.getCondition().toString().trim();
+			String condition = conditionText( node.getCondition() ).replace( "#", "##" );
 			if ( condition.contains( "\"" ) && !condition.contains( "'" ) ) {
 				print( "<" + componentPrefix + "while condition='" + condition + "'" );
 			} else {
@@ -2816,10 +2865,8 @@ public class Visitor extends VoidBoxVisitor {
 	private int printedChainLength( BoxNode chainNode, List<ChainElement> chain, BoxNode root ) {
 		// A chain that cannot print on one line (a closure with a body) is measured from its printed text without the line
 		// breaks, not from its source: the source changes between passes (semicolons, comments, spacing)
-		Visitor measure = new Visitor( currentSourceType.peek(), config );
-		measure.measuring = true;
-		chainNode.accept( measure );
-		return WHITESPACE_RUN.matcher( measure.getRoot().textWithoutBreaks() ).replaceAll( "" ).length();
+		Doc measured = measure( chainNode );
+		return WHITESPACE_RUN.matcher( measured.textWithoutBreaks() ).replaceAll( "" ).length();
 	}
 
 	/**

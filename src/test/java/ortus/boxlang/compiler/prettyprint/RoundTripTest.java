@@ -649,6 +649,46 @@ public class RoundTripTest extends PrettyPrintTest {
 		                                         """, config );
 	}
 
+	@Test
+	@DisplayName( "template loop and while conditions keep the whole expression and its # signs" )
+	public void testTemplateConditions() throws IOException {
+		String out = roundTrip( BoxSourceType.BOXTEMPLATE, false,
+		    "<bx:set it = [ 1 ].iterator()><bx:while condition=\"it.hasNext()\"><bx:set it.next()></bx:while>\n" );
+		assertThat( out ).contains( "condition=\"it.hasNext()\"" );
+		out = roundTrip( BoxSourceType.BOXTEMPLATE, false,
+		    "<bx:set it = [ 1 ].iterator()><bx:loop condition=\"it.hasNext()\"><bx:set it.next()></bx:loop>\n" );
+		assertThat( out ).contains( "condition=\"it.hasNext()\"" );
+		out = roundTrip( BoxSourceType.BOXTEMPLATE, false, "<bx:set s = ''><bx:while condition=\"s != '####'\"><bx:set s &= '##'></bx:while>\n" );
+		assertThat( out ).contains( "####" );
+	}
+
+	@Test
+	@DisplayName( "template function output is kept as written when content is not re-indented" )
+	public void testTemplateFunctionOutput() throws IOException {
+		Config config = new Config();
+		config.getTemplate().setIndentContent( false );
+		String out = roundTrip( BoxSourceType.BOXTEMPLATE, false, "<bx:function name=\"f\" output=\"true\">X</bx:function>\n", config );
+		assertThat( out ).contains( "output=\"true\">X</bx:function>" );
+	}
+
+	@Test
+	@DisplayName( "a comment before a chained call used as an argument is printed on every pass" )
+	public void testCommentedChainInArguments() throws IOException {
+		String out = roundTrip( BoxSourceType.BOXSCRIPT, false, "foo( qb\n\t.from( 'x' )\n\t// keep me\n\t.where( 1 )\n\t.get(), 2 );\n" );
+		assertThat( out ).contains( "// keep me" );
+	}
+
+	@Test
+	@DisplayName( "deeply nested literals format in reasonable time with cfformat rules" )
+	public void testNestedLiteralsMeasuredOnce() throws IOException {
+		String	nested	= "[ ".repeat( 30 ) + "1" + " ]".repeat( 30 );
+		Config	config	= new Config();
+		config.setCFFormatCompatibility( true );
+		long start = System.nanoTime();
+		roundTrip( BoxSourceType.BOXSCRIPT, false, "x = " + nested + ";\n", config );
+		assertThat( ( System.nanoTime() - start ) / 1_000_000 ).isLessThan( 10_000L );
+	}
+
 	/**
 	 * Formats the source, checks that the result means the same and formats to itself, and returns it.
 	 *
@@ -713,8 +753,12 @@ public class RoundTripTest extends PrettyPrintTest {
 				if ( key.equals( "position" ) || key.equals( "comments" ) || ( node && key.equals( "sourceText" ) ) ) {
 					continue;
 				}
-				if ( key.equals( "documentation" ) || ( "BoxBufferOutput".equals( type ) && key.equals( "expression" ) ) ) {
-					result.put( key, normalizeText( entry.getValue() ) );
+				if ( key.equals( "documentation" ) ) {
+					result.put( key, normalizeText( entry.getValue(), false ) );
+					continue;
+				}
+				if ( "BoxBufferOutput".equals( type ) && key.equals( "expression" ) ) {
+					result.put( key, normalizeText( entry.getValue(), true ) );
 					continue;
 				}
 				result.put( key, normalize( entry.getValue() ) );
@@ -733,17 +777,28 @@ public class RoundTripTest extends PrettyPrintTest {
 		return value;
 	}
 
-	/** Collapses whitespace in the string values of a subtree (template text and doc text are re-flowed by design). */
+	/**
+	 * Normalizes the string values of a subtree. Doc text is re-flowed by design, so all its whitespace is collapsed.
+	 * Template text is re-indented, so only line indentation, blank lines and the whitespace around it are ignored: a
+	 * change to the text on a line still fails.
+	 *
+	 * @param value       the subtree
+	 * @param indentation true to ignore only indentation (template text), false to collapse all whitespace (doc text)
+	 *
+	 * @return the normalized subtree
+	 */
 	@SuppressWarnings( "unchecked" )
-	private static Object normalizeText( Object value ) {
+	private static Object normalizeText( Object value, boolean indentation ) {
 		Object normalized = normalize( value );
 		if ( normalized instanceof Map<?, ?> map ) {
 			Map<String, Object> copy = new TreeMap<>( ( Map<String, Object> ) map );
-			copy.replaceAll( ( k, v ) -> v instanceof String s && k.equals( "value" ) ? s.replaceAll( "\\s+", " " ).strip() : normalizeText( v ) );
+			copy.replaceAll( ( k, v ) -> v instanceof String s && k.equals( "value" )
+			    ? ( indentation ? s.replaceAll( "[ \\t]*(\\r\\n|\\r|\\n)[ \\t\\r\\n]*", "\n" ) : s.replaceAll( "\\s+", " " ) ).strip()
+			    : normalizeText( v, indentation ) );
 			return copy;
 		}
 		if ( normalized instanceof List<?> list ) {
-			return list.stream().map( RoundTripTest::normalizeText ).toList();
+			return list.stream().map( item -> normalizeText( item, indentation ) ).toList();
 		}
 		return normalized;
 	}

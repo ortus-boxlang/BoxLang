@@ -264,17 +264,12 @@ public class ComponentPrinter {
 			    && attr.getValue() instanceof BoxClosure closure
 			    && closure.getArgs().isEmpty()
 			    && closure.getBody() instanceof BoxReturn retStmt ) {
-				// Use the closure's source text (original condition expression) if available,
-				// otherwise toString() the return expression
-				String conditionText;
-				if ( closure.getSourceText() != null ) {
-					conditionText = closure.getSourceText();
-				} else if ( retStmt.getExpression() != null ) {
-					conditionText = retStmt.getExpression().toString();
-				} else {
+				// Printed from the whole return expression: the closure's source text can cover only part of it
+				if ( retStmt.getExpression() == null ) {
 					attributes.add( attr );
 					continue;
 				}
+				String conditionText = this.visitor.conditionText( retStmt.getExpression() );
 				attributes.add( new BoxAnnotation( attr.getKey(), new BoxStringLiteral( conditionText, null, null ), attr.getPosition(),
 				    attr.getSourceText() ) );
 			} else {
