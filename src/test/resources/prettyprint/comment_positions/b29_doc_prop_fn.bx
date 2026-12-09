@@ -1,0 +1,12 @@
+class {
+	/** KEEP32 prop doc */
+	property name="a";
+
+	/**
+	 * KEEP33 fn doc
+	 */
+	function f() {
+		/** KEEP34 inner doc */
+		foo()
+	}
+}

@@ -1,0 +1,9 @@
+class {
+	function f() {
+		x = {
+			a: 1,
+			// KEEP14
+			b: 2
+		}
+	}
+}

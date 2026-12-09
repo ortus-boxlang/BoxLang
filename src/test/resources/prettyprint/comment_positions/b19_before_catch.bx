@@ -1,0 +1,11 @@
+class {
+	function f() {
+		try {
+			foo()
+		}
+		// KEEP20
+		catch ( any e ) {
+			bar()
+		}
+	}
+}

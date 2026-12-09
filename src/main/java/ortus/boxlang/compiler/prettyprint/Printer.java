@@ -29,7 +29,10 @@ import ortus.boxlang.compiler.prettyprint.config.Config;
 
 public class Printer {
 
-	private final Config config;
+	/** A marker command: the next lone space is not printed */
+	private static final Object	SUPPRESS_SPACE	= new Object();
+
+	private final Config		config;
 
 	public Printer( Config config ) {
 		this.config = config;
@@ -87,7 +90,7 @@ public class Printer {
 					}
 				}
 			} else if ( content instanceof Line lineContent ) {
-				if ( cmd.getMode() == PrintCmd.Mode.BREAK || lineContent == Line.HARD ) {
+				if ( cmd.getMode() == PrintCmd.Mode.BREAK || lineContent == Line.HARD || lineContent == Line.BLOCK_START ) {
 					return true;
 				} else if ( lineContent == Line.LINE ) {
 					remainingSpace--;
@@ -100,6 +103,8 @@ public class Printer {
 	public String print( Doc doc ) {
 		StringBuilder	sb				= new StringBuilder();
 		int				currentColumn	= 0;
+		// set by a SUPPRESS_SPACE marker: the next string loses its leading space
+		boolean			suppressSpace	= false;
 		Stack<PrintCmd>	cmdStack		= new Stack<>();
 		List<PrintCmd>	lineSuffix		= new ArrayList<>();
 
@@ -111,7 +116,17 @@ public class Printer {
 			PrintCmd	cmd		= cmdStack.pop();
 			var			content	= cmd.getContent();
 
-			if ( content instanceof String str ) {
+			if ( content == SUPPRESS_SPACE ) {
+				suppressSpace = true;
+			} else if ( content instanceof String original ) {
+				String str = original;
+				if ( suppressSpace && !str.isEmpty() ) {
+					// the space that separates a comment from the code before it, but the comment starts a line here
+					suppressSpace = false;
+					if ( str.charAt( 0 ) == ' ' ) {
+						str = str.substring( 1 );
+					}
+				}
 				sb.append( str );
 				// Track newlines in raw strings (e.g., template HTML content) so currentColumn
 				// reflects the actual position on the last line, not total string length.
@@ -168,7 +183,18 @@ public class Printer {
 							}
 						}
 						case BREAK -> {
-							if ( !lineSuffix.isEmpty() ) {
+							if ( !lineSuffix.isEmpty() && lineContent == Line.BLOCK_START ) {
+								// trailing comments still waiting for the end of the line belong inside the block, each on its own line
+								var	lineBreak	= new PrintCmd( cmd.getMode(), cmd.getIndent(), Line.HARD );
+								var	pending		= new ArrayList<>( lineSuffix );
+								lineSuffix.clear();
+								cmdStack.push( new PrintCmd( cmd.getMode(), cmd.getIndent(), Line.HARD ) );
+								for ( int i = pending.size() - 1; i >= 0; i-- ) {
+									cmdStack.push( pending.get( i ) );
+									cmdStack.push( new PrintCmd( cmd.getMode(), cmd.getIndent(), SUPPRESS_SPACE ) );
+									cmdStack.push( lineBreak );
+								}
+							} else if ( !lineSuffix.isEmpty() ) {
 								cmdStack.push( cmd );
 								for ( int i = lineSuffix.size() - 1; i >= 0; i-- ) {
 									cmdStack.push( lineSuffix.get( i ) );

@@ -1,0 +1,6 @@
+class {
+	function f() {
+		x = // KEEP277
+			a + b
+	}
+}

@@ -1,0 +1,5 @@
+class {
+	function f() {}
+}
+// KEEP328
+/* KEEP329 */

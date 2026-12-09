@@ -1,0 +1,6 @@
+class {
+	function f() {
+		x = [ 1, 2 // KEEP239
+		]
+	}
+}

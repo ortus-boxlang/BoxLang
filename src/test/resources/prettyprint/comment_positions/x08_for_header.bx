@@ -1,0 +1,8 @@
+class {
+	function f() {
+		for ( var i = 0; // KEEP217
+			i < 3; i++ ) {
+			foo()
+		}
+	}
+}
