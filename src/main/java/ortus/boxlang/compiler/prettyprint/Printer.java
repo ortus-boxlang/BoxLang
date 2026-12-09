@@ -112,6 +112,11 @@ public class Printer {
 			var			content	= cmd.getContent();
 
 			if ( content instanceof String str ) {
+				// Raw text that begins with a line break ends the current line: indentation printed for it would be left
+				// behind as trailing whitespace
+				if ( !str.isEmpty() && ( str.charAt( 0 ) == '\n' || str.charAt( 0 ) == '\r' ) ) {
+					trim( sb );
+				}
 				sb.append( str );
 				// Track newlines in raw strings (e.g., template HTML content) so currentColumn
 				// reflects the actual position on the last line, not total string length.

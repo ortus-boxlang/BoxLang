@@ -31,6 +31,7 @@ import ortus.boxlang.compiler.ast.BoxClass;
 import ortus.boxlang.compiler.ast.BoxExpression;
 import ortus.boxlang.compiler.ast.BoxInterface;
 import ortus.boxlang.compiler.ast.BoxNode;
+import ortus.boxlang.compiler.ast.Point;
 import ortus.boxlang.compiler.ast.BoxStatement;
 import ortus.boxlang.compiler.ast.comment.BoxComment;
 import ortus.boxlang.compiler.ast.comment.BoxSingleLineComment;
@@ -418,6 +419,7 @@ public class HelperPrinter {
 					statement.accept( visitor );
 				}
 			}
+			printMissingComments( statements );
 			return;
 		}
 
@@ -425,43 +427,311 @@ public class HelperPrinter {
 		    .anyMatch( s -> s != null && !isWhitespaceOnlyBuffer( s ) );
 
 		if ( !hasAnyMeaningful ) {
+			// a body of only whitespace can still carry comments (the whitespace nodes hold them)
+			var		indentDoc	= visitor.pushDoc( DocType.INDENT );
+			boolean	printed		= printSkippedComments( statements, indentDoc );
+			var		contentsDoc	= visitor.popDoc();
+			if ( printed ) {
+				visitor.getCurrentDoc().append( contentsDoc ).append( Line.HARD );
+			}
 			return;
 		}
 
-		var		indentDoc				= visitor.pushDoc( DocType.INDENT );
-		boolean	lastWasBuffer			= false;
+		// A body that is only inline text and expressions on one line ("<cfif x>#a#<cfelse>N/A</cfif>") stays inline:
+		// breaking it onto lines would add whitespace to the output
+		if ( isInlineBody( statements ) ) {
+			for ( var statement : statements ) {
+				if ( statement != null ) {
+					statement.accept( visitor );
+				}
+			}
+			printMissingComments( statements );
+			return;
+		}
+
+		TemplateVerbatim	verbatim				= visitor.templateVerbatim( statements.stream().filter( s -> s != null ).findFirst().get() );
+
+		var					indentDoc				= visitor.pushDoc( DocType.INDENT );
+		boolean				lastWasBuffer			= false;
 		// Tracks whether a whitespace-only newline buffer was filtered between
 		// two consecutive BufferOutput nodes, indicating a meaningful line break
 		// (e.g., #html.doctype()# followed by a newline then <html lang="en">).
-		boolean	hadNewlineSinceBuffer	= false;
+		boolean				hadNewlineSinceBuffer	= false;
+		// the statement printed just before the current one, to know whether text before ended with a line break
+		BoxStatement		previous				= null;
+		// restored (not cleared) afterwards: this body may itself sit inside another body, whose text still needs stripping
+		boolean				previousStrip			= visitor.stripBufferLeadingWhitespace;
 		visitor.stripBufferLeadingWhitespace = true;
-		for ( var statement : statements ) {
+		for ( int i = 0; i < statements.size(); i++ ) {
+			var statement = statements.get( i );
 			if ( statement == null )
 				continue;
 
-			// Skip whitespace-only buffers but remember that a newline separator was present
-			if ( isWhitespaceOnlyBuffer( statement ) ) {
+			boolean	verbatimStatement	= verbatim != null && verbatim.isVerbatim( statement );
+			boolean	previousVerbatim	= verbatim != null && previous != null && verbatim.isVerbatim( previous );
+
+			// Skip whitespace-only buffers but remember that a newline separator was present. Whitespace inside a pre or
+			// textarea is content and is printed as written.
+			if ( !verbatimStatement && isWhitespaceOnlyBuffer( statement ) ) {
 				hadNewlineSinceBuffer = true;
+				if ( printSkippedComments( List.of( statement ), indentDoc ) ) {
+					// the comments were printed on their own lines: the next statement starts a fresh one
+					lastWasBuffer = false;
+				}
 				continue;
 			}
 
 			boolean isBuffer = statement instanceof BoxBufferOutput;
-			// Break before non-buffer statements, before the first BufferOutput in a
-			// consecutive run, when a whitespace-newline buffer was filtered between two
-			// consecutive BufferOutputs, or when the next buffer's string content starts
-			// with a newline (the stripped newline represents a meaningful line break).
-			if ( !isBuffer || !lastWasBuffer || hadNewlineSinceBuffer || bufferStartsWithNewline( statement ) ) {
-				indentDoc.append( Line.HARD );
+			if ( verbatimStatement && previousVerbatim ) {
+				// inside one pre/textarea: nothing may be added between its parts
+				printVerbatim( statement, false, !nextIsVerbatim( statements, i, verbatim ) );
+			} else {
+				// Break before non-buffer statements, before the first BufferOutput in a
+				// consecutive run, when a whitespace-newline buffer was filtered between two
+				// consecutive BufferOutputs, when the next buffer's string content starts
+				// with a newline (the stripped newline represents a meaningful line break), or when the
+				// text before ended with a line break that printing strips.
+				boolean lineBreak = false;
+				if ( !isBuffer || !lastWasBuffer || hadNewlineSinceBuffer || bufferStartsWithNewline( statement ) || endsWithNewline( previous ) ) {
+					indentDoc.append( Line.HARD );
+					lineBreak = true;
+				}
+				if ( verbatimStatement ) {
+					printVerbatim( statement, true, !nextIsVerbatim( statements, i, verbatim ) );
+				} else {
+					visitor.afterTemplateLineBreak = lineBreak;
+					statement.accept( visitor );
+					visitor.afterTemplateLineBreak = false;
+				}
 			}
 			lastWasBuffer			= isBuffer;
 			hadNewlineSinceBuffer	= false;
-			statement.accept( visitor );
+			previous				= statement;
 		}
-		visitor.stripBufferLeadingWhitespace = false;
+		visitor.stripBufferLeadingWhitespace = previousStrip;
+		printMissingComments( statements );
 		var contentsDoc = visitor.popDoc();
 		visitor.getCurrentDoc()
 		    .append( contentsDoc )
 		    .append( Line.HARD );
+	}
+
+	/**
+	 * Whether a body is only text and {@code #expressions#} with no line break anywhere in it (and no whitespace-only
+	 * parts), such as the {@code N/A} of {@code <cfif x>#a#<cfelse>N/A</cfif>}.
+	 *
+	 * @param statements the body statements
+	 *
+	 * @return true when the body must stay on the line of its tags
+	 */
+	private boolean isInlineBody( List<? extends BoxStatement> statements ) {
+		boolean any = false;
+		for ( var statement : statements ) {
+			if ( statement == null ) {
+				continue;
+			}
+			if ( ! ( statement instanceof BoxBufferOutput buffer ) ) {
+				return false;
+			}
+			any = true;
+			if ( buffer.getExpression() instanceof BoxStringLiteral text ) {
+				String value = text.getValue();
+				if ( value.indexOf( '\n' ) >= 0 || value.indexOf( '\r' ) >= 0 ) {
+					return false;
+				}
+			} else if ( buffer.getSourceText() != null && ( buffer.getSourceText().indexOf( '\n' ) >= 0 || buffer.getSourceText().indexOf( '\r' ) >= 0 ) ) {
+				return false;
+			}
+			if ( !buffer.getComments().isEmpty() ) {
+				return false;
+			}
+		}
+		return any;
+	}
+
+	/**
+	 * Whether the statement after position {@code index} is part of a pre/textarea as well.
+	 */
+	private boolean nextIsVerbatim( List<? extends BoxStatement> statements, int index, TemplateVerbatim verbatim ) {
+		for ( int i = index + 1; i < statements.size(); i++ ) {
+			var next = statements.get( i );
+			if ( next != null ) {
+				return verbatim.isVerbatim( next );
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Prints a template statement that sits in or around a {@code 
+	 * 
+	 * 
+	
+	<pre>
+	 * }/{@code <textarea>} exactly as written: its
+	 * whitespace is content. Only the line break before the first part and after the last one is left to the structure
+	 * around it (the printer adds one there), so those are stripped to keep the output stable on a second pass.
+	 *
+	 * @param statement     the statement
+	 * @param stripLeading  true to drop a line break and indentation at the start of text
+	 * @param stripTrailing true to drop a line break and indentation at the end of text
+	 */
+	private void printVerbatim( BoxStatement statement, boolean stripLeading, boolean stripTrailing ) {
+		if ( statement instanceof BoxBufferOutput buffer && buffer.getExpression() instanceof BoxStringLiteral text ) {
+			visitor.printPreComments( buffer );
+			String value = text.getValue();
+			if ( buffer.getFirstAncestorOfType( ortus.boxlang.compiler.ast.statement.component.BoxComponent.class,
+			    comp -> comp.getName().equalsIgnoreCase( "output" ) ) != null ) {
+				value = value.replace( "#", "##" );
+			}
+			if ( stripLeading ) {
+				value = value.replaceFirst( "^(?:\\r\\n|\\r|\\n)[\\t ]*", "" );
+			}
+			if ( stripTrailing ) {
+				value = value.replaceFirst( "[\\t ]*(?:\\r\\n|\\r|\\n)[\\t ]*$", "" );
+			}
+			visitor.print( value );
+			visitor.printPostComments( buffer.getExpression() );
+			visitor.printPostComments( buffer );
+			return;
+		}
+		if ( statement instanceof BoxBufferOutput ) {
+			// an expression such as #name#
+			statement.accept( visitor );
+			return;
+		}
+		// A tag inside the element: print it without re-indenting its body, which would add whitespace to the content
+		var		template		= visitor.config.getTemplate();
+		boolean	indentContent	= template.getIndentContent();
+		boolean	strip			= visitor.stripBufferLeadingWhitespace;
+		template.setIndentContent( false );
+		visitor.stripBufferLeadingWhitespace = false;
+		try {
+			statement.accept( visitor );
+		} finally {
+			template.setIndentContent( indentContent );
+			visitor.stripBufferLeadingWhitespace = strip;
+		}
+	}
+
+	/**
+	 * Whether a statement is template text that ends with a line break (and indentation). Printing strips that line break,
+	 * so whatever follows needs its own line or it would be joined to the text.
+	 */
+	private boolean endsWithNewline( BoxStatement statement ) {
+		return statement instanceof BoxBufferOutput buffer
+		    && buffer.getExpression() instanceof BoxStringLiteral text
+		    && !text.getValue().isBlank()
+		    && text.getValue().matches( "(?s).*[\\r\\n][\\t ]*" );
+	}
+
+	/**
+	 * Prints the comments held by template whitespace that printing skips, each on its own line.
+	 *
+	 * @param statements the statements (the skipped whitespace nodes)
+	 * @param doc        the document to print into
+	 *
+	 * @return true when a comment was printed
+	 */
+	private boolean printSkippedComments( List<? extends BoxStatement> statements, Doc doc ) {
+		boolean printed = false;
+		for ( var statement : statements ) {
+			if ( statement == null || !isWhitespaceOnlyBuffer( statement ) ) {
+				continue;
+			}
+			for ( BoxComment comment : statement.getComments() ) {
+				if ( visitor.printedComments.contains( comment ) ) {
+					continue;
+				}
+				doc.append( Line.HARD );
+				comment.accept( visitor );
+				printed = true;
+			}
+		}
+		return printed;
+	}
+
+	/**
+	 * Prints the comments that sit between a tag's opening tag and its first child but are attached to the tag or to one
+	 * of its attribute expressions (a template comment right after <code>&lt;bx:switch expression="#x#"&gt;</code> hangs
+	 * off the expression), each on its own line, so they are not lost.
+	 *
+	 * @param node       the tag
+	 * @param children   the children the tag's body prints
+	 * @param attributes the tag's attribute expressions the printer already printed
+	 */
+	void printOpeningTagComments( BoxNode node, List<? extends BoxNode> children, BoxNode... attributes ) {
+		if ( visitor.measuring ) {
+			return;
+		}
+		Point				firstChild	= children.isEmpty() || children.get( 0 ).getPosition() == null ? null : children.get( 0 ).getPosition().getStart();
+		List<BoxComment>	found		= new ArrayList<>();
+		collectUnprinted( node, found, false );
+		for ( BoxNode attribute : attributes ) {
+			if ( attribute != null ) {
+				collectUnprinted( attribute, found, true );
+			}
+		}
+		for ( BoxComment comment : found ) {
+			if ( comment.getPosition() != null && ( firstChild == null || isBefore( comment.getPosition().getStart(), firstChild ) ) ) {
+				comment.accept( visitor );
+				visitor.getCurrentDoc().append( Line.HARD );
+			}
+		}
+	}
+
+	private void collectUnprinted( BoxNode node, List<BoxComment> found, boolean deep ) {
+		for ( BoxComment comment : node.getComments() ) {
+			if ( !visitor.printedComments.contains( comment ) && !found.contains( comment ) ) {
+				found.add( comment );
+			}
+		}
+		if ( deep ) {
+			for ( BoxNode child : node.getChildren() ) {
+				if ( ! ( child instanceof BoxComment ) ) {
+					collectUnprinted( child, found, true );
+				}
+			}
+		}
+	}
+
+	private static boolean isBefore( Point a, Point b ) {
+		return a.getLine() < b.getLine() || ( a.getLine() == b.getLine() && a.getColumn() < b.getColumn() );
+	}
+
+	/**
+	 * A safety net: prints any comment attached to the statements (or anything inside them) that no printer printed, each
+	 * on its own line, so formatting never deletes a comment.
+	 *
+	 * @param statements the statements of the body that was just printed
+	 */
+	private void printMissingComments( List<? extends BoxStatement> statements ) {
+		if ( visitor.measuring ) {
+			return;
+		}
+		List<BoxComment> missing = new ArrayList<>();
+		for ( var statement : statements ) {
+			if ( statement != null ) {
+				collectUnprinted( statement, missing );
+			}
+		}
+		for ( BoxComment comment : missing ) {
+			visitor.getCurrentDoc().append( Line.HARD );
+			comment.accept( visitor );
+		}
+	}
+
+	private void collectUnprinted( BoxNode node, List<BoxComment> missing ) {
+		for ( BoxComment comment : node.getComments() ) {
+			if ( !visitor.printedComments.contains( comment ) && !missing.contains( comment ) ) {
+				missing.add( comment );
+			}
+		}
+		for ( BoxNode child : node.getChildren() ) {
+			if ( ! ( child instanceof BoxComment ) ) {
+				collectUnprinted( child, missing );
+			}
+		}
 	}
 
 	/**
@@ -505,8 +775,12 @@ public class HelperPrinter {
 		}
 		var expr = bufOutput.getExpression();
 		if ( expr instanceof BoxStringLiteral str ) {
-			String v = str.getValue();
-			return v.startsWith( "\n" ) || v.startsWith( "\r" );
+			String	v	= str.getValue();
+			int		i	= 0;
+			while ( i < v.length() && ( v.charAt( i ) == ' ' || v.charAt( i ) == '\t' ) ) {
+				i++;
+			}
+			return i < v.length() && ( v.charAt( i ) == '\n' || v.charAt( i ) == '\r' );
 		}
 		return false;
 	}

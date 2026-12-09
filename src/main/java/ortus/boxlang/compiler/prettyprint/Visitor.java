@@ -140,6 +140,11 @@ import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
  */
 public class Visitor extends VoidBoxVisitor {
 
+	/** Spaces and tabs, a line break, and the indentation after it, at the start of template text */
+	private static final Pattern					LEADING_LINE_BREAK				= Pattern.compile( "^[\\t ]*(?:\\r\\n|\\r|\\n)[\\t ]*" );
+	/** Spaces and tabs before a line break */
+	private static final Pattern					TRAILING_BLANKS					= Pattern.compile( "[\\t ]+(?=\\r\\n|\\r|\\n)" );
+
 	/** A run of whitespace. */
 	private static final java.util.regex.Pattern	WHITESPACE_RUN					= java.util.regex.Pattern.compile( "\\s+" );
 
@@ -150,6 +155,12 @@ public class Visitor extends VoidBoxVisitor {
 	Config											config;
 	String											componentPrefix;
 	boolean											stripBufferLeadingWhitespace	= false;
+	/**
+	 * True while printing the template statement that comes right after a line break the template printer added: leading
+	 * blanks of its text are then redundant (the line break already separates it from what is before) and are dropped, so
+	 * a second pass prints the same thing.
+	 */
+	boolean											afterTemplateLineBreak			= false;
 	/** True for a printer used only to measure how wide a node prints on one line. */
 	boolean											measuring						= false;
 	/**
@@ -187,6 +198,15 @@ public class Visitor extends VoidBoxVisitor {
 	 * the {@link Source} itself.
 	 */
 	private final Map<Source, String[]>				sourceLinesCache				= new IdentityHashMap<>();
+
+	/**
+	 * Comments printed so far, by identity. A printer that skips a node (template whitespace, for example) skips the comments
+	 * attached to it too; the template printer prints whatever is still missing so no comment is ever dropped.
+	 */
+	final java.util.Set<BoxComment>					printedComments					= java.util.Collections.newSetFromMap( new IdentityHashMap<>() );
+	/** The parts of the template whose whitespace is content (pre, textarea), computed once per run */
+	private TemplateVerbatim						templateVerbatim;
+	private boolean									templateVerbatimComputed		= false;
 
 	CommentsPrinter									commentsPrinter;
 	ClassPrinter									classPrinter;
@@ -513,18 +533,64 @@ public class Visitor extends VoidBoxVisitor {
 
 	@Override
 	public void visit( BoxSingleLineComment node ) {
+		markCommentPrinted( node );
 		commentsPrinter.printSingleLineComment( node );
 
 	}
 
 	@Override
 	public void visit( BoxMultiLineComment node ) {
+		markCommentPrinted( node );
 		commentsPrinter.printMultiLineComment( node );
 	}
 
 	@Override
 	public void visit( BoxDocComment node ) {
+		markCommentPrinted( node );
 		commentsPrinter.printDocComment( node );
+	}
+
+	/**
+	 * Removes the blanks at the end of the text printed just before, when the next text starts with a line break (the two
+	 * text nodes of "a<tab>" and "newline b" are one line break apart, so the tab is trailing whitespace).
+	 */
+	private void trimTrailingBlanksOfPreviousText() {
+		var contents = getCurrentDoc().getContents();
+		if ( !contents.isEmpty() && contents.get( contents.size() - 1 ) instanceof String last ) {
+			int end = last.length();
+			while ( end > 0 && ( last.charAt( end - 1 ) == ' ' || last.charAt( end - 1 ) == '\t' ) ) {
+				end--;
+			}
+			if ( end != last.length() ) {
+				contents.set( contents.size() - 1, last.substring( 0, end ) );
+			}
+		}
+	}
+
+	/**
+	 * Records that a comment was printed. A measuring printer prints into a document that is thrown away, so it does not count.
+	 *
+	 * @param comment the comment
+	 */
+	private void markCommentPrinted( BoxComment comment ) {
+		if ( !this.measuring ) {
+			this.printedComments.add( comment );
+		}
+	}
+
+	/**
+	 * The parts of the template this node belongs to whose whitespace is content, or null when there are none.
+	 *
+	 * @param any any node of the template
+	 *
+	 * @return the analysis or null
+	 */
+	TemplateVerbatim templateVerbatim( BoxNode any ) {
+		if ( !this.templateVerbatimComputed ) {
+			this.templateVerbatim			= TemplateVerbatim.of( any );
+			this.templateVerbatimComputed	= true;
+		}
+		return this.templateVerbatim;
 	}
 
 	@Override
@@ -599,7 +665,9 @@ public class Visitor extends VoidBoxVisitor {
 
 	@Override
 	public void visit( BoxBufferOutput node ) {
-		printPreComments( node );
+		boolean afterLineBreak = this.afterTemplateLineBreak;
+		this.afterTemplateLineBreak = false;
+		boolean printedPreComments = printPreComments( node );
 		// printPreComments( node.getExpression() );
 		// This node SHOULD only exist in templates
 		if ( isTemplate() ) {
@@ -615,7 +683,14 @@ public class Visitor extends VoidBoxVisitor {
 				// Strip leading and trailing newline+whitespace so we don't produce spurious
 				// blank lines, and dedent the content so internal lines are rebased to column 0.
 				if ( stripBufferLeadingWhitespace ) {
-					value	= value.replaceFirst( "^(?:\\r\\n|\\r|\\n)[\\t ]*", "" );
+					// the line break after a comment is text that stripping removes: keep it as a line break
+					if ( printedPreComments && LEADING_LINE_BREAK.matcher( value ).find() ) {
+						getCurrentDoc().append( Line.HARD );
+					}
+					value = LEADING_LINE_BREAK.matcher( value ).replaceFirst( "" );
+					if ( afterLineBreak || printedPreComments ) {
+						value = value.replaceFirst( "^[\\t ]+", "" );
+					}
 					value	= value.replaceFirst( "[\\t ]*(?:\\r\\n|\\r|\\n)[\\t ]*$", "" );
 					value	= dedentBuffer( value );
 					// Emit each line as a separate doc element separated by Line.HARD so that
@@ -631,6 +706,14 @@ public class Visitor extends VoidBoxVisitor {
 						printPostComments( node.getExpression() );
 						printPostComments( node );
 						return;
+					}
+				}
+				// Blanks at the end of a line are not content, except inside a pre or textarea
+				TemplateVerbatim verbatim = templateVerbatim( node );
+				if ( verbatim == null || !verbatim.isVerbatim( node ) ) {
+					value = TRAILING_BLANKS.matcher( value ).replaceAll( "" );
+					if ( LEADING_LINE_BREAK.matcher( value ).find() ) {
+						trimTrailingBlanksOfPreviousText();
 					}
 				}
 				print( value );
@@ -2363,6 +2446,7 @@ public class Visitor extends VoidBoxVisitor {
 			print( "<" + componentPrefix + "switch expression=\"" );
 			stringPrinter.printQuotedExpression( node.getCondition() );
 			print( "\">" );
+			helperPrinter.printOpeningTagComments( node, node.getCases(), node.getCondition() );
 			helperPrinter.printTemplateBody( node.getCases() );
 			print( "</" + componentPrefix + "switch>" );
 		} else {
@@ -2531,7 +2615,8 @@ public class Visitor extends VoidBoxVisitor {
 		}
 		if ( isTemplate() ) {
 			print( "<" + componentPrefix + "catch" );
-			if ( !node.getCatchTypes().isEmpty() ) {
+			// a catch without a type gets a synthetic "any" (no position) from the parser, which must not be printed
+			if ( !node.getCatchTypes().isEmpty() && node.getCatchTypes().get( 0 ).getPosition() != null ) {
 				print( " type=\"" );
 				// should only be one when in tags
 				stringPrinter.printQuotedExpression( node.getCatchTypes().get( 0 ) );
