@@ -1,0 +1,3 @@
+// KEEP260
+// KEEP261
+local.items = foo( 1 )

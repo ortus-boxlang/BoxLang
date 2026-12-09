@@ -1,0 +1,7 @@
+class {
+	function f() {
+		for ( var /* KEEP403 */ i = 0; i < 3; i++ ) {
+					x = i
+		}
+	}
+}

@@ -90,6 +90,8 @@ public class CommentPreservationTest extends PrettyPrintTest {
 		    .that( FormattedAst.normalize( reparsed.getRoot().toMap(), false ) )
 		    .isEqualTo( FormattedAst.normalize( parsed.getRoot().toMap(), false ) );
 
+		assertWithMessage( "the formatter's own check rejects the output" ).that( FormatVerifier.verify( parsed, once, type, true ) ).isEmpty();
+
 		String twice = PrettyPrint.prettyPrint( reparsed.getRoot(), config );
 		assertWithMessage( "formatting is not idempotent" ).that( normalizeLineEndings( twice ) ).isEqualTo( normalizeLineEndings( once ) );
 	}
@@ -108,8 +110,8 @@ public class CommentPreservationTest extends PrettyPrintTest {
 	public void fixturesExist() throws IOException {
 		try ( Stream<Path> files = Files.list( FIXTURES ) ) {
 			List<String> names = files.map( path -> path.getFileName().toString() ).toList();
-			assertThat( names.stream().filter( n -> n.endsWith( ".bx" ) || n.endsWith( ".bxs" ) ).count() ).isAtLeast( 60L );
-			assertThat( names.stream().filter( n -> n.endsWith( ".cfc" ) ).count() ).isAtLeast( 60L );
+			assertThat( names.stream().filter( n -> n.endsWith( ".bx" ) || n.endsWith( ".bxs" ) ).count() ).isAtLeast( 100L );
+			assertThat( names.stream().filter( n -> n.endsWith( ".cfc" ) ).count() ).isAtLeast( 100L );
 		}
 	}
 }

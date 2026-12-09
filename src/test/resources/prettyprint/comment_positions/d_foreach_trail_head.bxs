@@ -1,0 +1,3 @@
+for ( var gt in data ) { // KEEP440
+	x = gt
+}

@@ -949,13 +949,27 @@ public class Visitor extends VoidBoxVisitor {
 			var	right	= node.getRight();
 			var	first	= leftmostNode( right );
 			var	hoisted	= right.getComments().stream().filter( comment -> comment.isBefore( first ) ).toList();
-			for ( var comment : hoisted ) {
-				right.getComments().remove( comment );
-				comment.accept( this );
-				currentDoc.append( Line.HARD );
+			if ( !hoisted.isEmpty() ) {
+				// the AST is shared: a node can be printed again (measured for a no semicolon check, printed twice for a
+				// layout), so the comments only leave the value while it prints
+				var originalComments = new ArrayList<>( right.getComments() );
+				for ( var comment : hoisted ) {
+					right.getComments().remove( comment );
+					comment.accept( this );
+					currentDoc.append( Line.HARD );
+				}
+				try {
+					printAssignmentBody( node, currentDoc );
+				} finally {
+					right.setComments( originalComments );
+				}
+				return;
 			}
 		}
+		printAssignmentBody( node, currentDoc );
+	}
 
+	private void printAssignmentBody( BoxAssignment node, Doc currentDoc ) {
 		if ( node.getModifiers().contains( BoxAssignmentModifier.VAR ) ) {
 			currentDoc.append( "var " );
 		}

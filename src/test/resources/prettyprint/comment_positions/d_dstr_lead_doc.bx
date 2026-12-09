@@ -1,0 +1,6 @@
+class {
+	function f() {
+		/** KEEP319 */
+		var { a, b } = foo()
+	}
+}

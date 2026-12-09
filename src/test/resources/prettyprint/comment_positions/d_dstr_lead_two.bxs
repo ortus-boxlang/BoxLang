@@ -1,0 +1,3 @@
+// KEEP329
+// KEEP330
+var { a, b } = foo()

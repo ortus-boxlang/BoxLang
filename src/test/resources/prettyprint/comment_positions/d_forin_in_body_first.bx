@@ -1,0 +1,8 @@
+class {
+	function f() {
+		for ( var k in data ) {
+					// KEEP407
+					x = k
+		}
+	}
+}
