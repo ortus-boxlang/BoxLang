@@ -2220,7 +2220,7 @@ public final class LocalizationUtil {
 	 * Gets a cached DateTimeFormatter for the specified pattern using the default locale.
 	 * Uses memory-sensitive caching with SoftReference to allow garbage collection under memory pressure.
 	 * 
-	 * Supports flexible delimiter syntax: patterns like "yyyy<-/.>MM<-/.>dd" will match dates with
+	 * Supports flexible delimiter syntax: patterns like {@code yyyy<-/.>MM<-/.>dd} will match dates with
 	 * dash, slash, or dot separators.
 	 *
 	 * @param pattern the date/time pattern string
@@ -2243,7 +2243,7 @@ public final class LocalizationUtil {
 	 * Gets a cached DateTimeFormatter for the specified pattern and locale.
 	 * Uses memory-sensitive caching with SoftReference to allow garbage collection under memory pressure.
 	 * 
-	 * Supports flexible delimiter syntax: patterns like "yyyy<-/.>MM<-/.>dd" will match dates with
+	 * Supports flexible delimiter syntax: patterns like {@code yyyy<-/.>MM<-/.>dd} will match dates with
 	 * dash, slash, or dot separators.
 	 *
 	 * @param pattern the date/time pattern string

@@ -36,7 +36,6 @@ import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 
 import ortus.boxlang.runtime.scopes.Key;
-import ortus.boxlang.runtime.services.Blueprint;
 import ortus.boxlang.runtime.types.IStruct;
 import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
 
@@ -70,8 +69,8 @@ public final class CoverageSonarQubeExporter {
 
 	/**
 	 * Generate the SonarQube Generic Coverage XML for the per-line coverage data
-	 * in the given {@link Struct}, which is assumed to be the output of
-	 * {@link CoverageDataBuilder#buildLineCoverage(Blueprint.Kind...)}.
+	 * in the given {@link IStruct}, which is assumed to be the output of
+	 * {@link CoverageDataBuilder#buildLineCoverage}.
 	 *
 	 * @param lineCoverage the per-line coverage data
 	 *

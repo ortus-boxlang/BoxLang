@@ -43,8 +43,6 @@ public class Closure extends CompiledFunction {
 
 	/**
 	 * The original closure definition
-	 * 
-	 * @param closureDefinition The original closure definition
 	 */
 	public ClosureDefinition	closureDefinition;
 

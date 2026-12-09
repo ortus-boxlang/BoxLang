@@ -645,7 +645,6 @@ public class BoxHttpClient {
 		 *
 		 * @param url     The URL to send the request to
 		 * @param context The BoxLang context
-		 * @param debug   Whether debug mode is enabled
 		 */
 		public BoxHttpRequest(
 		    String url, ortus.boxlang.runtime.context.IBoxContext context ) {

@@ -50,7 +50,7 @@ public class IsThreadInterrupted extends BIF {
 	 *
 	 * @argument.name The name of the thread to check, or an empty string for the current thread.
 	 *
-	 * @throws BoxRuntimeException If a thread name is passed and no thread with that name exists.
+	 * @throws ortus.boxlang.runtime.types.exceptions.BoxRuntimeException If a thread name is passed and no thread with that name exists.
 	 *
 	 * @return True if interrupted, false otherwise.
 	 */

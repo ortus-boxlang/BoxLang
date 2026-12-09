@@ -40,7 +40,7 @@ public class IsRange extends BIF {
 	}
 
 	/**
-	 * Determines whether a value is a Range, as created with the range operator (`1..5`, `1..<5`) or the Range type.
+	 * Determines whether a value is a Range, as created with the range operator ({@code 1..5}, {@code 1..<5}) or the Range type.
 	 *
 	 * @argument.value The value to test for range-ness.
 	 *

@@ -35,19 +35,18 @@ public class ClosureDefinition extends CompiledFunction {
 	/**
 	 * Constructor
 	 *
-	 * @param declaringContext The context in which this closure was declared
-	 * @param name             The name of the function
-	 * @param arguments        The arguments of the function
-	 * @param returnType       The return type of the function
-	 * @param access           The access modifier of the function
-	 * @param annotations      The annotations of the function
-	 * @param documentation    The documentation of the function
-	 * @param modifiers        The modifiers of the function
-	 * @param defaultOutput    Whether the function should output by default
-	 * @param imports          The imports for this function
-	 * @param sourceType       The source type of the function
-	 * @param runnablePath     The path to the runnable
-	 * @param invoker          The functional interface to invoke the function logic
+	 * @param name          The name of the function
+	 * @param arguments     The arguments of the function
+	 * @param returnType    The return type of the function
+	 * @param access        The access modifier of the function
+	 * @param annotations   The annotations of the function
+	 * @param documentation The documentation of the function
+	 * @param modifiers     The modifiers of the function
+	 * @param defaultOutput Whether the function should output by default
+	 * @param imports       The imports for this function
+	 * @param sourceType    The source type of the function
+	 * @param runnablePath  The path to the runnable
+	 * @param invoker       The functional interface to invoke the function logic
 	 */
 	public ClosureDefinition(
 	    Key name,

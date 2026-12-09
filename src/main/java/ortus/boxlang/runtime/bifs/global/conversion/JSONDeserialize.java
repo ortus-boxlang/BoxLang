@@ -70,7 +70,7 @@ public class JSONDeserialize extends BIF {
 	 *
 	 * @argument.useCustomSerializer The name of a custom serializer to use. Not used.
 	 *
-	 * @throws BoxRuntimeException If the string is not valid JSON.
+	 * @throws ortus.boxlang.runtime.types.exceptions.BoxRuntimeException If the string is not valid JSON.
 	 *
 	 * @return The data representation of the JSON string.
 	 */

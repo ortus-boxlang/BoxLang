@@ -99,13 +99,14 @@ public class AsmHelper {
 
 	/**
 	 * Emit the bytecode for a code-coverage mark call:
-	 * {@code CodeProfilerService.mark( id, spanId )}.
+	 * {@code CodeProfilerService.mark( id, spanId, blueprint )}.
 	 *
-	 * @param id     the blueprint KEY (path string or source hash) — a String static
-	 *               field on the class
-	 * @param spanId the span id within that blueprint
+	 * @param internalClassName the internal name of the class containing the fields
+	 * @param idField           the static field containing the blueprint key
+	 * @param blueprintField    the static field containing the blueprint
+	 * @param spanId            the span id within that blueprint
 	 *
-	 * @return the instructions: GETSTATIC id, LDC spanId, INVOKESTATIC mark(Ljava/lang/String;I)V
+	 * @return the instructions to load the key, span id, and blueprint and invoke the mark method
 	 */
 	public static List<AbstractInsnNode> invokeStaticMark( String internalClassName, String idField, String blueprintField, int spanId ) {
 		List<AbstractInsnNode> nodes = new ArrayList<>();
@@ -2587,7 +2588,7 @@ public class AsmHelper {
 	 * Guard against methods exceeding JVM's 64KB bytecode limit.
 	 * Overload without tracker parameter - uses null (allows splitting).
 	 *
-	 * @see #methodLengthGuard(Type, List, ClassNode, String, Type, Type, Transpiler, MethodContextTracker)
+	 * @see #methodLengthGuard(Type, List, ClassNode, String, Type, Type, Transpiler, MethodContextTracker, boolean)
 	 */
 	public static List<AbstractInsnNode> methodLengthGuard(
 	    Type mainType,

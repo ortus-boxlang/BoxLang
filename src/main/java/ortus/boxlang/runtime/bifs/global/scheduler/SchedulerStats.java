@@ -60,7 +60,7 @@ public class SchedulerStats extends BIF {
 	 *
 	 * @argument.name The name of the scheduler to get stats on. If not passed, the stats for all schedulers are returned.
 	 *
-	 * @throws BoxRuntimeException if a name is given and no scheduler is registered with that name.
+	 * @throws ortus.boxlang.runtime.types.exceptions.BoxRuntimeException if a name is given and no scheduler is registered with that name.
 	 *
 	 * @return A struct of task stats for one scheduler, or a struct of those structs keyed by scheduler name.
 	 */

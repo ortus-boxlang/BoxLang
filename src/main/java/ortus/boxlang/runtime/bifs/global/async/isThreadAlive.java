@@ -49,7 +49,7 @@ public class isThreadAlive extends BIF {
 	 *
 	 * @argument.name The name of the thread to check.
 	 *
-	 * @throws BoxRuntimeException If no thread with that name exists.
+	 * @throws ortus.boxlang.runtime.types.exceptions.BoxRuntimeException If no thread with that name exists.
 	 *
 	 * @return True if the thread is alive, false otherwise.
 	 */

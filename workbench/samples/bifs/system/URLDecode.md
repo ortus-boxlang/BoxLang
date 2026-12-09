@@ -33,7 +33,7 @@ Display a URL encoded message passed on the request, safely encoded for HTML.
 
 ```java
 if ( len( rc.msg ) ) {
-    writeOutput( encodeForHTML( urlDecode( rc.msg ) ) )
+    writeOutput( encodeForHTML( rc.msg.urlDecode() ) )
 }
 ```
 

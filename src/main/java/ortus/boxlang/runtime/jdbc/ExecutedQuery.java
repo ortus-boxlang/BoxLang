@@ -91,14 +91,11 @@ public final class ExecutedQuery implements Serializable {
 	}
 
 	/**
-	 * Creates an ExecutedQuery instance from a PendingQuery instance and a JDBC
-	 * Statement.
+	 * Prints the rows of a JDBC result set for debugging.
 	 *
-	 * @param pendingQuery  The {@link PendingQuery} executed.
-	 * @param statement     The {@link Statement} instance executed.
-	 * @param executionTime The execution time the query took.
-	 * @param hasResults    Boolean flag from {@link PreparedStatement#execute()}
-	 *                      designating if the execution returned any results.
+	 * @param rs The result set to print, or null.
+	 *
+	 * @throws SQLException If the result set cannot be read.
 	 */
 	public static void dumpResultSet( ResultSet rs ) throws SQLException {
 		if ( rs == null ) {

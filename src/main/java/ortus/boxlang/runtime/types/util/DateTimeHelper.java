@@ -277,7 +277,8 @@ public class DateTimeHelper {
 	 * @return The number of days in the month
 	 */
 	public static int daysInMonth( LocalDateTime now ) {
-		return now.getMonth().maxLength();
+		// Use the real length for this date: Month.maxLength() is 29 for every February
+		return now.toLocalDate().lengthOfMonth();
 	}
 
 	/**
@@ -303,10 +304,15 @@ public class DateTimeHelper {
 		if ( addMonth ) {
 			now = now.plusMonths( 1 );
 		}
-		// Get the last day of the month
-		return now
-		    // First business day of the month
-		    .with( TemporalAdjusters.firstInMonth( DayOfWeek.MONDAY ) )
+		// First day of the month
+		LocalDateTime firstDay = now.with( TemporalAdjusters.firstDayOfMonth() );
+		// First business day of the month: Mon-Fri. Saturday => +2 (Monday), Sunday => +1 (Monday)
+		if ( firstDay.getDayOfWeek() == DayOfWeek.SATURDAY ) {
+			firstDay = firstDay.plusDays( 2 );
+		} else if ( firstDay.getDayOfWeek() == DayOfWeek.SUNDAY ) {
+			firstDay = firstDay.plusDays( 1 );
+		}
+		return firstDay
 		    // Specific Time
 		    .withHour( Integer.parseInt( time.split( ":" )[ 0 ] ) )
 		    .withMinute( Integer.parseInt( time.split( ":" )[ 1 ] ) )

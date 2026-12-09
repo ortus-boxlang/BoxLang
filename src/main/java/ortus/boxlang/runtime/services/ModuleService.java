@@ -1201,7 +1201,7 @@ public class ModuleService extends BaseService {
 	/**
 	 * Register and activate all the modules in a directory. Pass the directory that contains nested module directories.
 	 *
-	 * @param moduleDirectory The path to scan for modules
+	 * @param modulesDirectory The path to scan for modules
 	 */
 	public ModuleService loadModules( Path modulesDirectory ) {
 		buildRegistryFromPath( modulesDirectory );

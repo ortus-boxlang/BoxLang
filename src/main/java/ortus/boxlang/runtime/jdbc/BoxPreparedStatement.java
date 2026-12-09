@@ -48,8 +48,8 @@ public class BoxPreparedStatement extends BoxStatement implements java.sql.Prepa
 	/**
 	 * Constructor.
 	 * 
-	 * @param context    The BoxLang context.
-	 * @param connection The connection.
+	 * @param boxConnection The BoxLang connection.
+	 * @param delegate      The underlying prepared statement.
 	 */
 	public BoxPreparedStatement( BoxConnection boxConnection, PreparedStatement delegate ) {
 		super( boxConnection, delegate );

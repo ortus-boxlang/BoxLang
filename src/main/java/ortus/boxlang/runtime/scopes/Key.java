@@ -552,9 +552,11 @@ public class Key implements Comparable<Key>, Serializable {
 	public static final Key		error								= Key.of( "error" );
 	public static final Key		errorcode							= Key.of( "errorcode" );
 	public static final Key		errorDetail							= Key.of( "errorDetail" );
+	public static final Key		errorFile							= Key.of( "errorFile" );
 	public static final Key		errorHandler						= Key.of( "errorHandler" );
 	public static final Key		errorMessage						= Key.of( "errorMessage" );
 	public static final Key		errors								= Key.of( "errors" );
+	public static final Key		errorVariable						= Key.of( "errorVariable" );
 	public static final Key		escapeChars							= Key.of( "escapeChars" );
 	public static final Key		event								= Key.of( "event" );
 	public static final Key		eventCount							= Key.of( "eventCount" );
