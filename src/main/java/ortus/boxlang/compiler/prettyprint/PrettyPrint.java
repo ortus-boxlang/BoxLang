@@ -17,12 +17,18 @@
  */
 package ortus.boxlang.compiler.prettyprint;
 
+import java.io.IOException;
 import java.io.PrintStream;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import ortus.boxlang.compiler.ast.BoxClass;
@@ -31,6 +37,7 @@ import ortus.boxlang.compiler.ast.BoxNode;
 import ortus.boxlang.compiler.ast.BoxScript;
 import ortus.boxlang.compiler.parser.BoxSourceType;
 import ortus.boxlang.compiler.parser.Parser;
+import ortus.boxlang.compiler.parser.ParsingResult;
 import ortus.boxlang.compiler.prettyprint.config.CFFormatConfigLoader;
 import ortus.boxlang.compiler.prettyprint.config.Config;
 import ortus.boxlang.runtime.BoxRuntime;
@@ -181,7 +188,42 @@ public final class PrettyPrint {
 	}
 
 	/**
+	 * The parsed command line of the formatter CLI.
+	 */
+	private static final class CliOptions {
+
+		boolean			help			= false;
+		boolean			initConfig		= false;
+		boolean			convertConfig	= false;
+		boolean			check			= false;
+		boolean			verify			= true;
+		boolean			overwrite		= true;
+		String			configPath		= null;
+		String			targetPath		= null;
+		List<String>	sourcePaths		= new ArrayList<>( List.of( System.getProperty( "user.dir" ) ) );
+		List<String>	excludePaths	= new ArrayList<>();
+	}
+
+	/**
+	 * What happened to a single file.
+	 */
+	private enum FileOutcome {
+		/** The file was formatted and written (or printed) and its content changed */
+		FORMATTED,
+		/** The file is already formatted */
+		UNCHANGED,
+		/** Check mode only: the file is not formatted */
+		NEEDS_FORMATTING,
+		/** The file could not be formatted, it was not touched */
+		FAILED
+	}
+
+	/**
 	 * Runs the formatter CLI against the provided arguments and streams.
+	 * <p>
+	 * Options can be written {@code --name value} or {@code --name=value}. Unknown options and options without their value are
+	 * errors and are reported before any file is touched. Every file is processed on its own: a file that cannot be parsed, or whose
+	 * formatted output cannot be verified, is reported and left untouched while the remaining files are still processed.
 	 *
 	 * @param args command-line arguments; {@code --source} and {@code --excludes} both accept comma-delimited values
 	 * @param out  standard output stream for user-facing messages
@@ -193,65 +235,22 @@ public final class PrettyPrint {
 		// initialize BoxRuntime if not already done
 		BoxRuntime.getInstance();
 
-		// process cli args
-		// --check (make no changes, just check if the file is already formatted, return an error code if not)
-		// -c, --config <config file> (defaults to .bxformat.json in the current working directory, falls back to .cfformat.json)
-		// --source <source file/folder[,file/folder,...]> (defaults to current working directory)
-		// --excludes <file/folder[,file/folder,...]> (comma-delimited list of files or directories to skip)
-		// --target <target file/folder> (optional, if not provided, overwrite source files)
-		// --overwrite <true|false> (optional, default true. when false, print to stdout)
-		// --convertConfig (convert .cfformat.json to .bxformat.json)
+		CliOptions options = parseArguments( args, err );
+		if ( options == null ) {
+			return 1;
+		}
+		if ( options.help ) {
+			printHelp( out );
+			return 0;
+		}
+		if ( options.initConfig ) {
+			initConfig( out, err );
+			return 0;
+		}
+
 		try {
-			boolean			checkMode		= false;
-			String			configPath		= null; // null means use fallback logic
-			List<String>	sourcePaths		= new ArrayList<>( List.of( System.getProperty( "user.dir" ) ) );
-			List<String>	excludePaths	= new ArrayList<>();
-			String			targetPath		= null;
-			boolean			convertConfig	= false;
-			boolean			overwrite		= true;
-
-			for ( int i = 0; i < args.length; i++ ) {
-				if ( args[ i ].equalsIgnoreCase( "--help" ) || args[ i ].equalsIgnoreCase( "-h" ) ) {
-					printHelp( out );
-					return 0;
-				} else if ( args[ i ].equalsIgnoreCase( "--initConfig" ) ) {
-					initConfig( out, err );
-					return 0;
-				} else if ( args[ i ].equalsIgnoreCase( "--convertConfig" ) ) {
-					convertConfig = true;
-				} else if ( args[ i ].equalsIgnoreCase( "--check" ) ) {
-					checkMode = true;
-				} else if ( args[ i ].equalsIgnoreCase( "--overwrite" ) && i + 1 < args.length ) {
-					overwrite = Boolean.parseBoolean( args[ ++i ] );
-				} else if ( ( args[ i ].equalsIgnoreCase( "--config" ) || args[ i ].equalsIgnoreCase( "-c" ) ) && i + 1 < args.length ) {
-					configPath = args[ ++i ];
-				} else if ( args[ i ].equalsIgnoreCase( "--source" ) && i + 1 < args.length ) {
-					sourcePaths.clear();
-					for ( String sourcePart : args[ ++i ].split( "," ) ) {
-						String trimmedSource = sourcePart.trim();
-						if ( !trimmedSource.isEmpty() ) {
-							sourcePaths.add( trimmedSource );
-						}
-					}
-					if ( sourcePaths.isEmpty() ) {
-						err.println( "Error: --source requires at least one file or directory" );
-						return 1;
-					}
-				} else if ( args[ i ].equalsIgnoreCase( "--excludes" ) && i + 1 < args.length ) {
-					for ( String excludePart : args[ ++i ].split( "," ) ) {
-						String trimmedExclude = excludePart.trim();
-						if ( !trimmedExclude.isEmpty() ) {
-							excludePaths.add( trimmedExclude );
-						}
-					}
-				} else if ( args[ i ].equalsIgnoreCase( "--target" ) && i + 1 < args.length ) {
-					targetPath = args[ ++i ];
-				}
-			}
-
-			// Handle --convertConfig option
-			if ( convertConfig ) {
-				for ( String sourcePath : sourcePaths ) {
+			if ( options.convertConfig ) {
+				for ( String sourcePath : options.sourcePaths ) {
 					int result = convertCFFormatConfig( sourcePath, out, err );
 					if ( result != 0 ) {
 						return result;
@@ -260,22 +259,30 @@ public final class PrettyPrint {
 				return 0;
 			}
 
-			if ( !overwrite && targetPath != null ) {
+			if ( !options.overwrite && options.targetPath != null ) {
 				err.println( "Error: --target cannot be used when --overwrite=false" );
 				return 1;
 			}
 
 			// Load config with fallback logic if no explicit path provided
 			Config config;
-			if ( configPath != null ) {
+			if ( options.configPath != null ) {
 				// Explicit config path provided - auto-detect format
-				config = Config.loadConfigAutoDetect( configPath );
+				config = Config.loadConfigAutoDetect( options.configPath );
 			} else {
 				// Use fallback logic: .bxformat.json -> .cfformat.json -> default
 				config = Config.loadConfigWithFallback( System.getProperty( "user.dir" ) );
 			}
-			List<Path> pathsToProcess = new ArrayList<>();
-			for ( String sourcePath : sourcePaths ) {
+
+			for ( String sourcePath : options.sourcePaths ) {
+				if ( !Files.exists( Paths.get( sourcePath ) ) ) {
+					err.println( "Error: source path does not exist: " + sourcePath );
+					return 1;
+				}
+			}
+
+			Set<Path> pathsToProcess = new LinkedHashSet<>();
+			for ( String sourcePath : options.sourcePaths ) {
 				Stream<Path> filesToProcess;
 
 				if ( Files.isDirectory( Paths.get( sourcePath ) ) ) {
@@ -295,9 +302,9 @@ public final class PrettyPrint {
 				}
 			}
 
-			if ( !excludePaths.isEmpty() ) {
+			if ( !options.excludePaths.isEmpty() ) {
 				List<Path> resolvedExcludePaths = new ArrayList<>();
-				for ( String excludePath : excludePaths ) {
+				for ( String excludePath : options.excludePaths ) {
 					resolvedExcludePaths.add( Paths.get( excludePath ).toAbsolutePath().normalize() );
 				}
 				pathsToProcess.removeIf( candidatePath -> {
@@ -311,59 +318,258 @@ public final class PrettyPrint {
 				} );
 			}
 
-			if ( targetPath != null && pathsToProcess.size() > 1 && !Files.isDirectory( Paths.get( targetPath ) ) ) {
+			if ( options.targetPath != null && pathsToProcess.size() > 1 && !Files.isDirectory( Paths.get( options.targetPath ) ) ) {
 				err.println( "Error: --target must be a directory when multiple source files are being processed" );
 				return 1;
 			}
 
-			boolean needsFormatting = false;
+			if ( pathsToProcess.isEmpty() ) {
+				( options.overwrite ? out : err ).println( "No files to format." );
+				return 0;
+			}
+
+			int	formatted		= 0;
+			int	unchanged		= 0;
+			int	needsFormatting	= 0;
+			int	failed			= 0;
 
 			for ( Path path : pathsToProcess ) {
-				try {
-					var		parser			= new Parser();
-					var		parsingResult	= parser.parse( path.toFile(), false );
-					String	formattedCode	= PrettyPrint.prettyPrint( parsingResult.getRoot(), config );
-
-					if ( checkMode ) {
-						String originalCode = Files.readString( path );
-						if ( !originalCode.equals( formattedCode ) ) {
-							out.println( "File needs formatting: " + path.toString() );
-							needsFormatting = true;
-						}
-						continue;
-					}
-
-					if ( !overwrite ) {
-						out.println( "=== " + path.toString() + " ===" );
-						out.print( formattedCode );
-						if ( !formattedCode.endsWith( config.lineSeparator() ) ) {
-							out.println();
-						}
-						continue;
-					}
-
-					Path outputFilePath;
-					if ( targetPath != null ) {
-						outputFilePath = Paths.get( targetPath );
-						if ( Files.isDirectory( outputFilePath ) ) {
-							outputFilePath = outputFilePath.resolve( path.getFileName() );
-						}
-					} else {
-						outputFilePath = path;
-					}
-					Files.writeString( outputFilePath, formattedCode );
-					out.println( "Formatted file: " + outputFilePath.toString() );
-				} catch ( Exception e ) {
-					err.println( "Error processing file " + path.toString() + ": " + e.getMessage() );
-					return 1;
+				switch ( processFile( path, config, options, out, err ) ) {
+					case FORMATTED -> formatted++;
+					case UNCHANGED -> unchanged++;
+					case NEEDS_FORMATTING -> needsFormatting++;
+					case FAILED -> failed++;
 				}
 			}
 
-			return needsFormatting ? 1 : 0;
+			int total = pathsToProcess.size();
+			if ( options.check ) {
+				out.println( "Checked " + total + " file(s): " + needsFormatting + " need formatting, " + unchanged + " already formatted, " + failed
+				    + " failed" );
+			} else if ( options.overwrite ) {
+				out.println( "Processed " + total + " file(s): " + formatted + " formatted, " + unchanged + " unchanged, " + failed + " failed" );
+			} else if ( failed > 0 ) {
+				// stdout carries the formatted code in this mode, so only problems are summarized, on stderr
+				err.println( "Processed " + total + " file(s): " + failed + " failed" );
+			}
+
+			return failed > 0 || needsFormatting > 0 ? 1 : 0;
 
 		} catch ( Exception e ) {
 			err.println( "Error: " + e.getMessage() );
 			return 1;
+		}
+	}
+
+	/**
+	 * Parses the command line. Prints the problem and returns {@code null} when it is not valid.
+	 *
+	 * @param args the raw arguments
+	 * @param err  stream for error messages
+	 *
+	 * @return the parsed options, or {@code null} if the arguments are invalid
+	 */
+	private static CliOptions parseArguments( String[] args, PrintStream err ) {
+		CliOptions options = new CliOptions();
+		try {
+			for ( int i = 0; i < args.length; i++ ) {
+				String	raw			= args[ i ];
+				String	name		= raw;
+				String	inlineValue	= null;
+				if ( !raw.startsWith( "-" ) ) {
+					throw new IllegalArgumentException( "unexpected argument [" + raw + "], pass files and folders with --source" );
+				}
+				int equals = raw.indexOf( '=' );
+				if ( equals > 0 ) {
+					name		= raw.substring( 0, equals );
+					inlineValue	= raw.substring( equals + 1 );
+				}
+				switch ( name.toLowerCase() ) {
+					case "--help", "-h" -> options.help = booleanFlag( name, inlineValue );
+					case "--initconfig" -> options.initConfig = booleanFlag( name, inlineValue );
+					case "--convertconfig" -> options.convertConfig = booleanFlag( name, inlineValue );
+					case "--check" -> options.check = booleanFlag( name, inlineValue );
+					case "--no-verify" -> options.verify = !booleanFlag( name, inlineValue );
+					case "--overwrite" -> {
+						String value = inlineValue != null ? inlineValue : optionValue( args, ++i, name );
+						if ( !value.equalsIgnoreCase( "true" ) && !value.equalsIgnoreCase( "false" ) ) {
+							throw new IllegalArgumentException( "--overwrite must be true or false, not [" + value + "]" );
+						}
+						options.overwrite = Boolean.parseBoolean( value );
+					}
+					case "--config", "-c" -> options.configPath = inlineValue != null ? inlineValue : optionValue( args, ++i, name );
+					case "--target" -> options.targetPath = inlineValue != null ? inlineValue : optionValue( args, ++i, name );
+					case "--source" -> {
+						String value = inlineValue != null ? inlineValue : optionValue( args, ++i, name );
+						options.sourcePaths.clear();
+						for ( String sourcePart : value.split( "," ) ) {
+							String trimmedSource = sourcePart.trim();
+							if ( !trimmedSource.isEmpty() ) {
+								options.sourcePaths.add( trimmedSource );
+							}
+						}
+						if ( options.sourcePaths.isEmpty() ) {
+							throw new IllegalArgumentException( "--source requires at least one file or directory" );
+						}
+					}
+					case "--excludes" -> {
+						String value = inlineValue != null ? inlineValue : optionValue( args, ++i, name );
+						for ( String excludePart : value.split( "," ) ) {
+							String trimmedExclude = excludePart.trim();
+							if ( !trimmedExclude.isEmpty() ) {
+								options.excludePaths.add( trimmedExclude );
+							}
+						}
+					}
+					default -> throw new IllegalArgumentException( "unknown option [" + name + "]" );
+				}
+			}
+		} catch ( IllegalArgumentException e ) {
+			err.println( "Error: " + e.getMessage() );
+			err.println( "Run with --help to see the available options." );
+			return null;
+		}
+		return options;
+	}
+
+	/**
+	 * Reads the value of an option that was written as {@code --name value}.
+	 *
+	 * @param args  the raw arguments
+	 * @param index the index the value should be at
+	 * @param name  the option name, for the error message
+	 *
+	 * @return the value
+	 */
+	private static String optionValue( String[] args, int index, String name ) {
+		if ( index >= args.length || args[ index ].startsWith( "--" ) ) {
+			throw new IllegalArgumentException( "option " + name + " requires a value" );
+		}
+		return args[ index ];
+	}
+
+	/**
+	 * Reads a flag that takes no value, but also accepts {@code --flag=true} and {@code --flag=false}.
+	 *
+	 * @param name        the option name, for the error message
+	 * @param inlineValue the text after {@code =}, or {@code null} when the flag stands alone
+	 *
+	 * @return the value of the flag
+	 */
+	private static boolean booleanFlag( String name, String inlineValue ) {
+		if ( inlineValue == null || inlineValue.equalsIgnoreCase( "true" ) ) {
+			return true;
+		}
+		if ( inlineValue.equalsIgnoreCase( "false" ) ) {
+			return false;
+		}
+		throw new IllegalArgumentException( "option " + name + " accepts true or false, not [" + inlineValue + "]" );
+	}
+
+	/**
+	 * Formats a single file according to the options. Never throws: every problem is reported and returned as {@link FileOutcome#FAILED}.
+	 *
+	 * @param path    the file to format
+	 * @param config  the formatter configuration
+	 * @param options the command line options
+	 * @param out     stream for user-facing messages
+	 * @param err     stream for error messages
+	 *
+	 * @return what happened to the file
+	 */
+	private static FileOutcome processFile( Path path, Config config, CliOptions options, PrintStream out, PrintStream err ) {
+		try {
+			ParsingResult parsingResult = new Parser().parse( path.toFile(), false );
+			if ( !parsingResult.isCorrect() ) {
+				// Formatting a partial AST would silently rewrite the file into different code, so a file with errors is never touched
+				err.println( "Error processing file " + path + ": " + parsingResult.getIssues().size() + " syntax error(s), the file was not changed" );
+				parsingResult.getIssues().stream().limit( 10 ).forEach( issue -> err.println( "  " + issue ) );
+				if ( parsingResult.getIssues().size() > 10 ) {
+					err.println( "  ... and " + ( parsingResult.getIssues().size() - 10 ) + " more" );
+				}
+				return FileOutcome.FAILED;
+			}
+
+			String formattedCode = PrettyPrint.prettyPrint( parsingResult.getRoot(), config );
+
+			if ( options.verify ) {
+				Optional<String> problem = FormatVerifier.verify( parsingResult, formattedCode, Parser.detectFile( path.toFile() ), true );
+				if ( problem.isPresent() ) {
+					err.println( "Error processing file " + path + ": " + problem.get() + ", the file was not changed" );
+					return FileOutcome.FAILED;
+				}
+			}
+
+			String originalCode = Files.readString( path );
+			if ( options.check ) {
+				if ( !originalCode.equals( formattedCode ) ) {
+					out.println( "File needs formatting: " + path );
+					return FileOutcome.NEEDS_FORMATTING;
+				}
+				return FileOutcome.UNCHANGED;
+			}
+
+			if ( !options.overwrite ) {
+				out.println( "=== " + path + " ===" );
+				out.print( formattedCode );
+				if ( !formattedCode.endsWith( config.lineSeparator() ) ) {
+					out.println();
+				}
+				return originalCode.equals( formattedCode ) ? FileOutcome.UNCHANGED : FileOutcome.FORMATTED;
+			}
+
+			Path outputFilePath;
+			if ( options.targetPath != null ) {
+				outputFilePath = Paths.get( options.targetPath );
+				if ( Files.isDirectory( outputFilePath ) ) {
+					outputFilePath = outputFilePath.resolve( path.getFileName() );
+				}
+			} else {
+				outputFilePath = path;
+			}
+
+			boolean changed = !originalCode.equals( formattedCode );
+			if ( !changed && options.targetPath == null ) {
+				return FileOutcome.UNCHANGED;
+			}
+			writeAtomically( outputFilePath, formattedCode );
+			out.println( "Formatted file: " + outputFilePath );
+			return changed ? FileOutcome.FORMATTED : FileOutcome.UNCHANGED;
+		} catch ( Exception | StackOverflowError e ) {
+			err.println( "Error processing file " + path + ": " + e.getMessage() );
+			return FileOutcome.FAILED;
+		}
+	}
+
+	/**
+	 * Writes a file without ever leaving a half-written file behind: the content goes to a temporary file in the same directory, which then
+	 * replaces the target in one move. The permissions of an existing target are kept.
+	 *
+	 * @param target  the file to write
+	 * @param content the new content
+	 *
+	 * @throws IOException if the file cannot be written
+	 */
+	private static void writeAtomically( Path target, String content ) throws IOException {
+		Path real = Files.exists( target ) ? target.toRealPath() : target.toAbsolutePath();
+		Files.createDirectories( real.getParent() );
+		Path temp = Files.createTempFile( real.getParent(), "." + real.getFileName() + ".", ".bxfmt.tmp" );
+		try {
+			Files.writeString( temp, content );
+			if ( Files.exists( real ) ) {
+				try {
+					Files.setPosixFilePermissions( temp, Files.getPosixFilePermissions( real ) );
+				} catch ( UnsupportedOperationException e ) {
+					// not a POSIX file system, nothing to copy
+				}
+			}
+			try {
+				Files.move( temp, real, StandardCopyOption.ATOMIC_MOVE );
+			} catch ( AtomicMoveNotSupportedException e ) {
+				Files.move( temp, real, StandardCopyOption.REPLACE_EXISTING );
+			}
+		} finally {
+			Files.deleteIfExists( temp );
 		}
 	}
 
@@ -564,6 +770,7 @@ public final class PrettyPrint {
 		out.println( "      --target <PATH>         🎯 Path to target directory or file (default: overwrite source files)" );
 		out.println( "      --overwrite <true|false> 📝 Overwrite files (default: true). false prints formatted output to stdout" );
 		out.println( "      --check                 🔍 Only check if files need formatting (exit code 1 if changes are needed)" );
+		out.println( "      --no-verify             ⚠️  Skip the safety check that re-parses the formatted code and compares it with the original" );
 		out.println( "      --initConfig            ⚙️  Create a default .bxformat.json configuration file" );
 		out.println( "      --convertConfig         🔄 Convert .cfformat.json to .bxformat.json" );
 		out.println();
@@ -584,6 +791,12 @@ public final class PrettyPrint {
 		out.println( "  .bxm  - BoxLang module files" );
 		out.println();
 		out.println( "📂 BEHAVIOR:" );
+		out.println( "  • Options accept both '--name value' and '--name=value'; unknown options are an error" );
+		out.println( "  • A file with syntax errors is reported and never changed; the other files are still processed" );
+		out.println( "  • Formatted code is parsed again and compared with the original before it is written; a file whose" );
+		out.println( "    formatted code is invalid or means something different is reported and left unchanged" );
+		out.println( "  • Files are replaced atomically, so an interrupted run cannot leave a half-written file" );
+		out.println( "  • The exit code is 1 if any file failed (or, with --check, needs formatting)" );
 		out.println( "  • Directory formatting processes supported files recursively" );
 		out.println( "  • Multiple sources can be passed as a comma-delimited list" );
 		out.println( "  • Excluded files and directories are removed before formatting begins" );
