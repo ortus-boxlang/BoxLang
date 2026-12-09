@@ -31,6 +31,7 @@ import ortus.boxlang.compiler.ast.BoxClass;
 import ortus.boxlang.compiler.ast.BoxExpression;
 import ortus.boxlang.compiler.ast.BoxInterface;
 import ortus.boxlang.compiler.ast.BoxNode;
+import ortus.boxlang.compiler.ast.Point;
 import ortus.boxlang.compiler.ast.BoxStatement;
 import ortus.boxlang.compiler.ast.comment.BoxComment;
 import ortus.boxlang.compiler.ast.comment.BoxSingleLineComment;
@@ -648,6 +649,54 @@ public class HelperPrinter {
 			}
 		}
 		return printed;
+	}
+
+	/**
+	 * Prints the comments that sit between a tag's opening tag and its first child but are attached to the tag or to one
+	 * of its attribute expressions (a template comment right after <code>&lt;bx:switch expression="#x#"&gt;</code> hangs
+	 * off the expression), each on its own line, so they are not lost.
+	 *
+	 * @param node       the tag
+	 * @param children   the children the tag's body prints
+	 * @param attributes the tag's attribute expressions the printer already printed
+	 */
+	void printOpeningTagComments( BoxNode node, List<? extends BoxNode> children, BoxNode... attributes ) {
+		if ( visitor.measuring ) {
+			return;
+		}
+		Point				firstChild	= children.isEmpty() || children.get( 0 ).getPosition() == null ? null : children.get( 0 ).getPosition().getStart();
+		List<BoxComment>	found		= new ArrayList<>();
+		collectUnprinted( node, found, false );
+		for ( BoxNode attribute : attributes ) {
+			if ( attribute != null ) {
+				collectUnprinted( attribute, found, true );
+			}
+		}
+		for ( BoxComment comment : found ) {
+			if ( comment.getPosition() != null && ( firstChild == null || isBefore( comment.getPosition().getStart(), firstChild ) ) ) {
+				comment.accept( visitor );
+				visitor.getCurrentDoc().append( Line.HARD );
+			}
+		}
+	}
+
+	private void collectUnprinted( BoxNode node, List<BoxComment> found, boolean deep ) {
+		for ( BoxComment comment : node.getComments() ) {
+			if ( !visitor.printedComments.contains( comment ) && !found.contains( comment ) ) {
+				found.add( comment );
+			}
+		}
+		if ( deep ) {
+			for ( BoxNode child : node.getChildren() ) {
+				if ( ! ( child instanceof BoxComment ) ) {
+					collectUnprinted( child, found, true );
+				}
+			}
+		}
+	}
+
+	private static boolean isBefore( Point a, Point b ) {
+		return a.getLine() < b.getLine() || ( a.getLine() == b.getLine() && a.getColumn() < b.getColumn() );
 	}
 
 	/**

@@ -2446,6 +2446,7 @@ public class Visitor extends VoidBoxVisitor {
 			print( "<" + componentPrefix + "switch expression=\"" );
 			stringPrinter.printQuotedExpression( node.getCondition() );
 			print( "\">" );
+			helperPrinter.printOpeningTagComments( node, node.getCases(), node.getCondition() );
 			helperPrinter.printTemplateBody( node.getCases() );
 			print( "</" + componentPrefix + "switch>" );
 		} else {
