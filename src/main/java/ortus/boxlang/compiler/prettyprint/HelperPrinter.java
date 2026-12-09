@@ -462,6 +462,11 @@ public class HelperPrinter {
 		// restored (not cleared) afterwards: this body may itself sit inside another body, whose text still needs stripping
 		boolean				previousStrip			= visitor.stripBufferLeadingWhitespace;
 		visitor.stripBufferLeadingWhitespace = true;
+		// the previous statement was horizontal whitespace that the next statement must follow on the same line
+		boolean	joinNext	= false;
+		// the body ends with horizontal whitespace: the closing tag follows it on the same line
+		boolean	endsInline	= false;
+		int		lastIndex	= lastNonNullIndex( statements );
 		for ( int i = 0; i < statements.size(); i++ ) {
 			var statement = statements.get( i );
 			if ( statement == null )
@@ -469,6 +474,18 @@ public class HelperPrinter {
 
 			boolean	verbatimStatement	= verbatim != null && verbatim.isVerbatim( statement );
 			boolean	previousVerbatim	= verbatim != null && previous != null && verbatim.isVerbatim( previous );
+
+			// Horizontal whitespace between two statements ("#a# <cfdump>") or at the edge of the body ("<cfif x> <cfset>") is
+			// output, not formatting: print it as written and keep its neighbours on the same line
+			if ( !verbatimStatement && !hadNewlineSinceBuffer && isHorizontalSpace( statement ) ) {
+				visitor.print( ( ( BoxStringLiteral ) ( ( BoxBufferOutput ) statement ).getExpression() ).getValue() );
+				joinNext				= true;
+				endsInline				= i == lastIndex;
+				lastWasBuffer			= true;
+				previous				= statement;
+				hadNewlineSinceBuffer	= false;
+				continue;
+			}
 
 			// Skip whitespace-only buffers but remember that a newline separator was present. Whitespace inside a pre or
 			// textarea is content and is printed as written.
@@ -492,7 +509,8 @@ public class HelperPrinter {
 				// with a newline (the stripped newline represents a meaningful line break), or when the
 				// text before ended with a line break that printing strips.
 				boolean lineBreak = false;
-				if ( !isBuffer || !lastWasBuffer || hadNewlineSinceBuffer || bufferStartsWithNewline( statement ) || endsWithNewline( previous ) ) {
+				if ( !joinNext && ( !isBuffer || !lastWasBuffer || hadNewlineSinceBuffer || bufferStartsWithNewline( statement )
+				    || endsWithNewline( previous ) ) ) {
 					indentDoc.append( Line.HARD );
 					lineBreak = true;
 				}
@@ -507,13 +525,38 @@ public class HelperPrinter {
 			lastWasBuffer			= isBuffer;
 			hadNewlineSinceBuffer	= false;
 			previous				= statement;
+			joinNext				= false;
+			endsInline				= false;
 		}
 		visitor.stripBufferLeadingWhitespace = previousStrip;
 		printMissingComments( statements );
 		var contentsDoc = visitor.popDoc();
-		visitor.getCurrentDoc()
-		    .append( contentsDoc )
-		    .append( Line.HARD );
+		visitor.getCurrentDoc().append( contentsDoc );
+		if ( !endsInline ) {
+			visitor.getCurrentDoc().append( Line.HARD );
+		}
+	}
+
+	private static int lastNonNullIndex( List<? extends BoxStatement> statements ) {
+		for ( int i = statements.size() - 1; i >= 0; i-- ) {
+			if ( statements.get( i ) != null ) {
+				return i;
+			}
+		}
+		return -1;
+	}
+
+	/**
+	 * Whether a statement is template text made only of blanks and tabs (no line break), which is real output.
+	 */
+	private boolean isHorizontalSpace( BoxStatement statement ) {
+		return statement instanceof BoxBufferOutput buffer
+		    && buffer.getComments().isEmpty()
+		    && buffer.getExpression() instanceof BoxStringLiteral text
+		    && !text.getValue().isEmpty()
+		    && text.getValue().isBlank()
+		    && text.getValue().indexOf( '\n' ) < 0
+		    && text.getValue().indexOf( '\r' ) < 0;
 	}
 
 	/**
