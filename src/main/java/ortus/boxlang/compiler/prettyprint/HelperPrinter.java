@@ -821,7 +821,7 @@ public class HelperPrinter {
 			currentDoc.append( "{" );
 
 			var blockDoc = visitor.pushDoc( DocType.INDENT );
-			blockDoc.append( Line.HARD );
+			blockDoc.append( Line.BLOCK_START );
 
 			printStatements( statements );
 

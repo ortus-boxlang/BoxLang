@@ -1,0 +1,10 @@
+class {
+	function f() {
+		try {
+			foo()
+		} finally {
+			// KEEP231
+			bar()
+		}
+	}
+}

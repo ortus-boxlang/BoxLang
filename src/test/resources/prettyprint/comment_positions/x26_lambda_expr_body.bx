@@ -1,0 +1,6 @@
+class {
+	function f() {
+		x = items.map( ( i ) => // KEEP253
+			i )
+	}
+}

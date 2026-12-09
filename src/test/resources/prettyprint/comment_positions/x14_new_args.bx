@@ -1,0 +1,6 @@
+class {
+	function f() {
+		x = new Foo( 1, // KEEP229
+			2 )
+	}
+}

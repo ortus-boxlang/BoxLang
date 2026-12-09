@@ -1,0 +1,6 @@
+class {
+	function f() {
+		foo( bar( 1 ) // KEEP273
+		)
+	}
+}

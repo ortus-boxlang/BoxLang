@@ -1,0 +1,8 @@
+class {
+	function f() {
+		foo() /* KEEP35 */ + bar()
+		/* KEEP36
+		   multi */
+		baz()
+	}
+}

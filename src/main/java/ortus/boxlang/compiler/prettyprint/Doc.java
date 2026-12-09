@@ -194,7 +194,7 @@ public class Doc {
 				if ( childDoc.willBreak() ) {
 					willBreak = true;
 				}
-			} else if ( element instanceof Line line && ( line == Line.HARD || line == Line.BREAK_PARENT ) ) {
+			} else if ( element instanceof Line line && ( line == Line.HARD || line == Line.BLOCK_START || line == Line.BREAK_PARENT ) ) {
 				willBreak = true;
 			}
 		}

@@ -1,0 +1,6 @@
+class {
+	function f() {
+		while ( a && // KEEP291
+			b ) { foo() }
+	}
+}

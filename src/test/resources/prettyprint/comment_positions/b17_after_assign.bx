@@ -1,0 +1,7 @@
+class {
+	function f() {
+		x =
+			// KEEP17
+			foo( 1 )
+	}
+}

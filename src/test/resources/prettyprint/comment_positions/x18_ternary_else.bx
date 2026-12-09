@@ -1,0 +1,6 @@
+class {
+	function f() {
+		x = a ? b : // KEEP237
+			c
+	}
+}

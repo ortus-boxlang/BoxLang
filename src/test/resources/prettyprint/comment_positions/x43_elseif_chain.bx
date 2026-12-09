@@ -1,0 +1,13 @@
+class {
+	function f() {
+		if ( a ) {
+			foo()
+		} // KEEP287
+		else if ( b ) {
+			bar()
+		} // KEEP288
+		else {
+			baz()
+		}
+	}
+}

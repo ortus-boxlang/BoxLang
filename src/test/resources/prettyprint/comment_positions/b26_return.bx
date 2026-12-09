@@ -1,0 +1,6 @@
+class {
+	function f() {
+		return // KEEP27
+			x
+	}
+}

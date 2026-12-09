@@ -831,6 +831,12 @@ public class Visitor extends VoidBoxVisitor {
 	 */
 	@Override
 	public void visit( BoxArrayDestructuringBinding node ) {
+		printPreComments( node );
+		printArrayDestructuringBinding( node );
+		printPostComments( node );
+	}
+
+	private void printArrayDestructuringBinding( BoxArrayDestructuringBinding node ) {
 		if ( node.isRest() ) {
 			print( "..." );
 			node.getTarget().accept( this );
@@ -875,6 +881,12 @@ public class Visitor extends VoidBoxVisitor {
 	 */
 	@Override
 	public void visit( BoxObjectDestructuringBinding node ) {
+		printPreComments( node );
+		printObjectDestructuringBinding( node );
+		printPostComments( node );
+	}
+
+	private void printObjectDestructuringBinding( BoxObjectDestructuringBinding node ) {
 		if ( node.isRest() ) {
 			print( "..." );
 			node.getTarget().accept( this );
@@ -920,7 +932,29 @@ public class Visitor extends VoidBoxVisitor {
 
 	@Override
 	public void visit( BoxAssignment node ) {
+		printPreComments( node );
+		printAssignment( node );
+		printPostComments( node );
+	}
+
+	private void printAssignment( BoxAssignment node ) {
 		var currentDoc = getCurrentDoc();
+
+		// A comment between the operator and the value ("x =\n// note\nfoo()") cannot stay there: printed after the
+		// operator, the next pass reads it as a trailing comment of the statement and moves it to the end of the line,
+		// so the output would change on every pass. It goes above the assignment, where it is stable.
+		if ( node.getOp() != null && node.getRight() != null ) {
+			// "before the value" means before its first token: the node that carries the comments (the outermost one of a
+			// method chain) can start later than the comments in the middle of the chain
+			var	right	= node.getRight();
+			var	first	= leftmostNode( right );
+			var	hoisted	= right.getComments().stream().filter( comment -> comment.isBefore( first ) ).toList();
+			for ( var comment : hoisted ) {
+				right.getComments().remove( comment );
+				comment.accept( this );
+				currentDoc.append( Line.HARD );
+			}
+		}
 
 		if ( node.getModifiers().contains( BoxAssignmentModifier.VAR ) ) {
 			currentDoc.append( "var " );
@@ -948,8 +982,40 @@ public class Visitor extends VoidBoxVisitor {
 		}
 	}
 
+	/**
+	 * The node of a subtree that starts first in the source.
+	 *
+	 * @param root the subtree
+	 *
+	 * @return the node of the subtree (the root included) with the earliest start position
+	 */
+	private BoxNode leftmostNode( BoxNode root ) {
+		BoxNode leftmost = root;
+		for ( BoxNode candidate : root.getDescendantsOfType( BoxNode.class ) ) {
+			if ( candidate.getPosition() == null || candidate instanceof BoxComment ) {
+				continue;
+			}
+			if ( leftmost.getPosition() == null || startsBefore( candidate, leftmost ) ) {
+				leftmost = candidate;
+			}
+		}
+		return leftmost;
+	}
+
+	private boolean startsBefore( BoxNode a, BoxNode b ) {
+		var	x	= a.getPosition().getStart();
+		var	y	= b.getPosition().getStart();
+		return x.getLine() < y.getLine() || ( x.getLine() == y.getLine() && x.getColumn() < y.getColumn() );
+	}
+
 	@Override
 	public void visit( BoxBinaryOperation node ) {
+		printPreComments( node );
+		printBinaryOperation( node );
+		printPostComments( node );
+	}
+
+	private void printBinaryOperation( BoxBinaryOperation node ) {
 		var		currentDoc			= getCurrentDoc();
 
 		String	operatorText		= binaryOperatorText( node );
@@ -1044,6 +1110,12 @@ public class Visitor extends VoidBoxVisitor {
 
 	@Override
 	public void visit( BoxComparisonOperation node ) {
+		printPreComments( node );
+		printComparisonOperation( node );
+		printPostComments( node );
+	}
+
+	private void printComparisonOperation( BoxComparisonOperation node ) {
 		var		currentDoc			= getCurrentDoc();
 		String	operatorPosition	= config.getOperators().getPosition();
 		String	comparisonStyle		= config.getOperators().getComparisonStyle();
@@ -1088,6 +1160,12 @@ public class Visitor extends VoidBoxVisitor {
 
 	@Override
 	public void visit( BoxParenthesis node ) {
+		printPreComments( node );
+		printParenthesis( node );
+		printPostComments( node );
+	}
+
+	private void printParenthesis( BoxParenthesis node ) {
 		helperPrinter.printParensExpression( node.getExpression() );
 	}
 
@@ -1424,6 +1502,16 @@ public class Visitor extends VoidBoxVisitor {
 			access.getComments().stream().filter( comment -> comment.isBefore( access ) ).forEach( dotComments::add );
 		}
 		dotComments.sort( ( a, b ) -> comparePositions( a, b ) );
+
+		// A comment before the start of the whole expression ("// note" above "arguments.view") is not between the
+		// accesses: printed there it would split the dotted name, and the next pass would splice it into the name.
+		var	rootStart	= leftmostNode( currentNode );
+		var	leading		= dotComments.stream().filter( comment -> comment.isBefore( rootStart ) ).toList();
+		dotComments.removeAll( leading );
+		for ( var comment : leading ) {
+			comment.accept( this );
+			currentDoc.append( Line.HARD );
+		}
 
 		// Get the root of the chain
 		if ( currentNode instanceof BoxMethodInvocation && !dotComments.isEmpty() ) {
@@ -2470,6 +2558,8 @@ public class Visitor extends VoidBoxVisitor {
 					}
 				}
 			}
+			// a comment after the last case, before the closing brace, belongs to the switch itself
+			printInsideComments( node, false, cases == null || cases.isEmpty() ? node : cases.get( cases.size() - 1 ) );
 
 			currentDoc
 			    .append( popDoc() )

@@ -191,28 +191,37 @@ public abstract class BoxNode implements BoxVisitable {
 	}
 
 	/**
-	 * The child that starts first in the source, skipping annotations, imports and comments (which do not take comments).
+	 * The node, among this node's descendants, that starts first in the source, skipping annotations, imports and
+	 * comments (which do not take comments). A node can start after its descendants: a chained call is positioned at its
+	 * last segment, and so is its receiver, so the earliest start can be several levels down.
 	 *
-	 * @return the first child, or null if there is none with a position
+	 * @return the descendant that starts first, or null if there is none with a position
 	 */
-	private BoxNode getFirstPositionedChild() {
+	private BoxNode getFirstPositionedDescendant() {
 		BoxNode first = null;
 		for ( BoxNode child : children ) {
-			if ( child instanceof BoxAnnotation || child instanceof BoxImport || child instanceof BoxComment || child.getPosition() == null ) {
+			if ( child instanceof BoxAnnotation || child instanceof BoxImport || child instanceof BoxComment ) {
 				continue;
 			}
-			if ( first == null ) {
-				first = child;
+			BoxNode	candidate	= child;
+			BoxNode	deeper		= child.getFirstPositionedDescendant();
+			if ( deeper != null && ( candidate.getPosition() == null || startsBefore( deeper, candidate ) ) ) {
+				candidate = deeper;
+			}
+			if ( candidate.getPosition() == null ) {
 				continue;
 			}
-			var	childStart	= child.getPosition().getStart();
-			var	firstStart	= first.getPosition().getStart();
-			if ( childStart.getLine() < firstStart.getLine()
-			    || ( childStart.getLine() == firstStart.getLine() && childStart.getColumn() < firstStart.getColumn() ) ) {
-				first = child;
+			if ( first == null || startsBefore( candidate, first ) ) {
+				first = candidate;
 			}
 		}
 		return first;
+	}
+
+	private static boolean startsBefore( BoxNode a, BoxNode b ) {
+		var	aStart	= a.getPosition().getStart();
+		var	bStart	= b.getPosition().getStart();
+		return aStart.getLine() < bStart.getLine() || ( aStart.getLine() == bStart.getLine() && aStart.getColumn() < bStart.getColumn() );
 	}
 
 	/**
@@ -255,13 +264,23 @@ public abstract class BoxNode implements BoxVisitable {
 				}
 			}
 
-			// Grab any comments starting before me. A node can start after its first child: a chained call such as
-			// `a( ... ).run()` is positioned at `.run()`, while its receiver `a( ... )` starts earlier. Comments before
-			// that child belong to me, but a comment inside the receiver (between its arguments) is left for the child.
-			BoxNode firstChild = getFirstPositionedChild();
+			// Grab any comments starting before me. A node can start after its descendants: a chained call such as
+			// `a( ... ).run()` is positioned at `.run()`, while its receiver `a( ... )` starts earlier, and a longer chain
+			// does that at every level. Comments before the earliest of them belong to me, but a comment inside the
+			// receiver (between its arguments) is left for the node that holds it.
+			BoxNode	firstDescendant			= null;
+			boolean	firstDescendantKnown	= false;
 			while ( !incomingComments.isEmpty() ) {
-				BoxComment doc = incomingComments.get( 0 );
-				if ( doc.isBefore( this ) && ( firstChild == null || doc.isBefore( firstChild ) ) ) {
+				BoxComment	doc		= incomingComments.get( 0 );
+				boolean		grab	= false;
+				if ( doc.isBefore( this ) ) {
+					if ( !firstDescendantKnown ) {
+						firstDescendant			= getFirstPositionedDescendant();
+						firstDescendantKnown	= true;
+					}
+					grab = firstDescendant == null || doc.isBefore( firstDescendant );
+				}
+				if ( grab ) {
 					this.addComment( doc );
 					incomingComments.remove( doc );
 				} else {
