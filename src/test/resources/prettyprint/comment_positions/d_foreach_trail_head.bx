@@ -1,0 +1,7 @@
+class {
+	function f() {
+		for ( var gt in data ) { // KEEP417
+					x = gt
+		}
+	}
+}

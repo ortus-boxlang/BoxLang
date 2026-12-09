@@ -1,0 +1,3 @@
+items = foo( 1 )
+// KEEP376
+x = 1

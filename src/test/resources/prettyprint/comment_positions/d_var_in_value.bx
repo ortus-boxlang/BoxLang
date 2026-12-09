@@ -1,0 +1,5 @@
+class {
+	function f() {
+		var gt = find( /* KEEP114 */ ">", arguments.text, pos )
+	}
+}

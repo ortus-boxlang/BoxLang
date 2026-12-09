@@ -1,0 +1,7 @@
+class {
+	function f() {
+		for ( var /* KEEP420 */ gt in data ) {
+					x = gt
+		}
+	}
+}

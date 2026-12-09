@@ -1,0 +1,6 @@
+class {
+	function f() {
+		// KEEP287
+		var items
+	}
+}

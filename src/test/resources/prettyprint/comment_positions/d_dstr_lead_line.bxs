@@ -1,0 +1,2 @@
+// KEEP326
+var { a, b } = foo()
