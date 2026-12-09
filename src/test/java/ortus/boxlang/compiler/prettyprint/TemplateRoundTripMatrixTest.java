@@ -793,7 +793,39 @@ public class TemplateRoundTripMatrixTest {
 		    Arguments.of( "output with trailing newline text cf", CF, false, """
 		                                                                     <cfoutput>#a#
 		                                                                     </cfoutput>
-		                                                                     """ )
+		                                                                     """ ),
+		    Arguments.of( "multi-line self-closing tag in else cf", CF, false, """
+		                                                                       <table>
+		                                                                       	<tr>
+		                                                                       		<td>
+		                                                                       		<cfif isSimpleValue( x )>
+		                                                                       			<cfif not len(x)>[N/A]<cfelse>#encodeForHTML( x )#</cfif>
+		                                                                       		<cfelse>
+		                                                                       			<cfdump
+		                                                                       				var="#x#"
+		                                                                       				expand="false"
+		                                                                       			>
+		                                                                       		</cfif>
+		                                                                       		</td>
+		                                                                       	</tr>
+		                                                                       </table>
+		                                                                       """ ),
+		    Arguments.of( "catch without type cf", CF, false, """
+		                                                      <cftry>
+		                                                      	<cfset x = 1>
+		                                                      <cfcatch>
+		                                                      	<cfset x = 2>
+		                                                      </cfcatch>
+		                                                      </cftry>
+		                                                      """ ),
+		    Arguments.of( "catch without type bx", BX, false, """
+		                                                      <bx:try>
+		                                                      	<bx:set x = 1>
+		                                                      <bx:catch>
+		                                                      	<bx:set x = 2>
+		                                                      </bx:catch>
+		                                                      </bx:try>
+		                                                      """ )
 		);
 	}
 
@@ -807,5 +839,19 @@ public class TemplateRoundTripMatrixTest {
 	@MethodSource( "cases" )
 	void indentContent( String name, BoxSourceType type, boolean classOrInterface, String source ) throws IOException {
 		FormatterRoundTrip.check( type, classOrInterface, source, FormatterRoundTrip.indentContentConfig() );
+	}
+
+	@ParameterizedTest( name = "untyped catch stays untyped ({0})" )
+	@MethodSource( "untypedCatches" )
+	void untypedCatchStaysUntyped( String name, BoxSourceType type, String source ) throws IOException {
+		String output = FormatterRoundTrip.check( type, false, source, new Config() );
+		org.junit.jupiter.api.Assertions.assertFalse( output.contains( "type=" ), "the formatter added a catch type:\n" + output );
+	}
+
+	static Stream<Arguments> untypedCatches() {
+		return Stream.of(
+		    Arguments.of( "cf", CF, "<cftry>\n\t<cfset x = 1>\n<cfcatch>\n\t<cfset x = 2>\n</cfcatch>\n</cftry>\n" ),
+		    Arguments.of( "bx", BX, "<bx:try>\n\t<bx:set x = 1>\n<bx:catch>\n\t<bx:set x = 2>\n</bx:catch>\n</bx:try>\n" )
+		);
 	}
 }

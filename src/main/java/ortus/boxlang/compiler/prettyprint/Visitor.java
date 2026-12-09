@@ -2615,7 +2615,8 @@ public class Visitor extends VoidBoxVisitor {
 		}
 		if ( isTemplate() ) {
 			print( "<" + componentPrefix + "catch" );
-			if ( !node.getCatchTypes().isEmpty() ) {
+			// a catch without a type gets a synthetic "any" (no position) from the parser, which must not be printed
+			if ( !node.getCatchTypes().isEmpty() && node.getCatchTypes().get( 0 ).getPosition() != null ) {
 				print( " type=\"" );
 				// should only be one when in tags
 				stringPrinter.printQuotedExpression( node.getCatchTypes().get( 0 ) );
