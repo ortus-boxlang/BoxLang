@@ -49,6 +49,7 @@ public final class PrettyPrint {
 		"parensPadding" : true,
 		"binaryOperatorsPadding" : true,
 		"semicolons" : true,
+		"insertFinalNewline" : false,
 		"struct" : {
 			"padding" : true,
 			"empty_padding" : false,
@@ -466,11 +467,34 @@ public final class PrettyPrint {
 		var		doc		= generateDoc( node, config );
 		String	output	= printDoc( doc, config );
 
-		// cfformat always produces a trailing newline; match this behaviour in CF compat mode
-		if ( config.getCFFormatCompatibility() && !output.endsWith( "\n" ) ) {
+		if ( config.getInsertFinalNewline() ) {
+			output = withSingleFinalNewline( output, config );
+		} else if ( config.getCFFormatCompatibility() && !output.endsWith( "\n" ) ) {
+			// cfformat always produces a trailing newline; match this behaviour in CF compat mode
 			output = output + "\n";
 		}
 		return output;
+	}
+
+	/**
+	 * Makes the output end with exactly one line separator: trailing blank lines are removed and a missing final newline is added.
+	 * Output with nothing but whitespace becomes empty.
+	 *
+	 * @param output the printed source
+	 * @param config the formatter configuration, which says what a line separator is
+	 *
+	 * @return the output with a single final newline
+	 */
+	private static String withSingleFinalNewline( String output, Config config ) {
+		int end = output.length();
+		while ( end > 0 ) {
+			char c = output.charAt( end - 1 );
+			if ( c != ' ' && c != '\t' && c != '\r' && c != '\n' ) {
+				break;
+			}
+			end--;
+		}
+		return end == 0 ? "" : output.substring( 0, end ) + config.lineSeparator();
 	}
 
 	/**

@@ -238,6 +238,22 @@ public final class Config {
 	private boolean				semicolons					= true;
 
 	/**
+	 * Make the formatted output end with exactly one line separator (see {@code newLine}).
+	 * Any extra trailing blank lines are removed. Empty output stays empty.
+	 *
+	 * <pre>
+	 * // insertFinalNewline: false (default) - the output ends right after the last token
+	 * }&lt;EOF&gt;
+	 *
+	 * // insertFinalNewline: true - the output always ends with one line separator
+	 * }\n&lt;EOF&gt;
+	 * </pre>
+	 *
+	 * Template files whose formatting is disabled ({@code template.enabled: false}) are returned verbatim and are not changed by this setting.
+	 */
+	private boolean				insertFinalNewline			= false;
+
+	/**
 	 * Enable compatibility mode with the legacy {@code cfformat} tool. Adjusts various
 	 * formatting behaviors including annotation placement, property spacing, multiline
 	 * decisions, and ensures a trailing newline in output.
@@ -408,6 +424,27 @@ public final class Config {
 	 */
 	public Config setSemicolons( boolean semicolons ) {
 		this.semicolons = semicolons;
+		return this;
+	}
+
+	/**
+	 * Get whether the formatted output always ends with exactly one line separator.
+	 *
+	 * @return true if a single final newline is enforced
+	 */
+	public boolean getInsertFinalNewline() {
+		return insertFinalNewline;
+	}
+
+	/**
+	 * Set whether the formatted output always ends with exactly one line separator.
+	 *
+	 * @param insertFinalNewline true to enforce a single final newline
+	 *
+	 * @return this config for chaining
+	 */
+	public Config setInsertFinalNewline( boolean insertFinalNewline ) {
+		this.insertFinalNewline = insertFinalNewline;
 		return this;
 	}
 
@@ -1159,6 +1196,7 @@ public final class Config {
 		map.put( "parensPadding", parensPadding );
 		map.put( "binaryOperatorsPadding", binaryOperatorsPadding );
 		map.put( "semicolons", semicolons );
+		map.put( "insertFinalNewline", insertFinalNewline );
 		map.put( "cfFormatCompatibility", cfFormatCompatibility );
 		map.put( "sourceType", sourceType != null ? sourceType.name() : null );
 		map.put( "struct", struct.toMap() );
@@ -1212,6 +1250,7 @@ public final class Config {
 		clone.parensPadding					= this.parensPadding;
 		clone.binaryOperatorsPadding		= this.binaryOperatorsPadding;
 		clone.semicolons					= this.semicolons;
+		clone.insertFinalNewline			= this.insertFinalNewline;
 		clone.cfFormatCompatibility			= this.cfFormatCompatibility;
 		clone.sourceType					= this.sourceType;
 		clone.struct						= this.struct.clone();
@@ -1275,6 +1314,9 @@ public final class Config {
 		}
 		if ( config.containsKey( "semicolons" ) && config.get( "semicolons" ) instanceof Boolean semicolons ) {
 			this.semicolons = semicolons;
+		}
+		if ( config.containsKey( "insertFinalNewline" ) && config.get( "insertFinalNewline" ) instanceof Boolean insertFinalNewline ) {
+			this.insertFinalNewline = insertFinalNewline;
 		}
 		if ( config.containsKey( "cfFormatCompatibility" ) && config.get( "cfFormatCompatibility" ) instanceof Boolean cfFormatCompatibility ) {
 			this.cfFormatCompatibility = cfFormatCompatibility;
