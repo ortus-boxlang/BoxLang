@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- [BL-2780](https://ortussolutions.atlassian.net/browse/BL-2780) `boxlang format` no longer changes what code does. Brings the fixes from PR #690 (merged into a branch that never reached `development`) onto the current formatter, alongside the BL-2840 changes. **Code changes the formatter no longer makes:** `static`, `final` and `abstract` dropped from functions; `final class {}` printed as `class final {`; a `;` inside a single-expression lambda (`( item ) -> item.id;`); a boolean or number class or component attribute (`component output=true`) printed as `"#true#"`; spread lost (`[ ...a ]` became `[ a ]`) and a struct spread (`{ ...a }`) crashing the formatter; destructuring patterns lost; `<cfargument>`, `<cfimport>` and closing tags dropped from tag components and empty `<cffunction>`s self-closed; a body-less custom tag self-closed (which runs it twice); `thread ... {}` printed as `thread ...;`; `<cfwhile condition>` printed as an interpolation; text such as `param x = y` inside a multi-line string or comment rewritten. **Stable output:** argument, parameter, array, struct and statement widths are measured as printed rather than from the source, so a second pass no longer breaks them differently. New `RoundTripTest` checks that formatted code parses back to the same AST and that a second pass changes nothing
+- BoxLang template component attribute names can now start with `@` or `:` and contain `.`, so Alpine and Vue style attributes such as `@click="go"`, `:rows="items"` and `x-on:keydown.enter="submit"` parse in `<bx:...>` tags. Previously the lexer rejected `@` and a leading `:` with a token recognition error
+
 ## [1.20.1] - 2026-12-08
 
 ## [1.20.0] - 2026-12-04

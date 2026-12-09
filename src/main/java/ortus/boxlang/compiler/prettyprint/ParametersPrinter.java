@@ -37,17 +37,9 @@ public class ParametersPrinter {
 		int length = 2; // for "(" and ")"
 
 		for ( int i = 0; i < params.size(); i++ ) {
-			var		node		= params.get( i );
-
-			// Measure the parameter as written; a default value's own source text can be partial (`arguments.x` records `.x`)
-			String	paramSource	= node.getSourceText();
-			if ( paramSource != null && !paramSource.isBlank() && node.getAnnotations().isEmpty() ) {
-				length += paramSource.replaceAll( "\\s+", " " ).trim().length();
-				if ( i < params.size() - 1 ) {
-					length += 2; // ", "
-				}
-				continue;
-			}
+			// Measured as printed, not from the source: the source changes between passes (`quick=false` prints as
+			// `quick = false`), and measuring it made the next pass break the list differently
+			var node = params.get( i );
 
 			if ( node.getRequired() != null && node.getRequired() ) {
 				length += 9; // "required "
@@ -65,11 +57,10 @@ public class ParametersPrinter {
 
 			if ( node.getValue() != null ) {
 				length += 3; // " = "
-				// Estimate the default value length from source text
-				String valueSource = node.getValue().getSourceText();
-				if ( valueSource != null ) {
-					length += valueSource.length();
-				}
+				// The width the default value prints at, not its source length, which can change between passes. A value
+				// that always prints on several lines (a closure with a body) counts as long.
+				int valueWidth = visitor.flatWidth( node.getValue() );
+				length += valueWidth < 0 ? 1000 : valueWidth;
 			}
 
 			if ( i < params.size() - 1 ) {
