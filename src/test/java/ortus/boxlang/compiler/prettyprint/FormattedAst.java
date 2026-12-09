@@ -41,6 +41,10 @@ final class FormattedAst {
 	 */
 	@SuppressWarnings( "unchecked" )
 	static Object normalize( Object value, boolean strict ) {
+		if ( !strict ) {
+			// the lenient form is the one the CLI verifier uses
+			return FormatVerifier.normalize( value );
+		}
 		if ( value instanceof Map<?, ?> map ) {
 			Object type = map.get( "ASTType" );
 			if ( !strict && "BoxStatementBlock".equals( type ) && map.get( "body" ) instanceof List<?> body && body.size() == 1 ) {

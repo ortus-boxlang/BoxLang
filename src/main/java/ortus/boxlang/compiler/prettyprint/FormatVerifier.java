@@ -87,11 +87,14 @@ public final class FormatVerifier {
 	 * @return the normalized value
 	 */
 	@SuppressWarnings( "unchecked" )
-	private static Object normalize( Object value ) {
+	static Object normalize( Object value ) {
 		if ( value instanceof Map<?, ?> map ) {
 			Object type = map.get( "ASTType" );
-			if ( "BoxStatementBlock".equals( type ) && map.get( "body" ) instanceof List<?> body && body.size() == 1 ) {
-				return normalize( body.get( 0 ) );
+			if ( "BoxStatementBlock".equals( type ) && map.get( "body" ) instanceof List<?> body ) {
+				List<?> significant = body.stream().filter( item -> !isStructuralWhitespace( item ) ).toList();
+				if ( significant.size() == 1 ) {
+					return normalize( significant.get( 0 ) );
+				}
 			}
 			Map<String, Object> copy = new LinkedHashMap<>( ( Map<String, Object> ) map );
 			if ( "BoxComponent".equals( type ) && copy.get( "body" ) instanceof List<?> body && body.isEmpty() ) {

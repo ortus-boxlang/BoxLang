@@ -22,10 +22,7 @@ import static com.google.common.truth.Truth.assertWithMessage;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -136,81 +133,9 @@ final class FormatterRoundTrip {
 		return text.replace( "\r\n", "\n" ).replace( "\r", "\n" );
 	}
 
-	/**
-	 * An AST map without what formatting is allowed to change: positions, source text, comments, structural template
-	 * whitespace, a self-closed body-less component's empty body, and blocks around a single statement.
-	 */
-	@SuppressWarnings( "unchecked" )
+	/** The shared AST normalization, see {@link FormatVerifier}. */
 	static Object normalize( Object value ) {
-		if ( value instanceof Map<?, ?> map ) {
-			Object type = map.get( "ASTType" );
-			if ( "BoxStatementBlock".equals( type ) && map.get( "body" ) instanceof List<?> body ) {
-				List<?> significant = body.stream().filter( item -> !isStructuralWhitespace( item ) ).toList();
-				if ( significant.size() == 1 ) {
-					return normalize( significant.get( 0 ) );
-				}
-			}
-			Map<String, Object> copy = new LinkedHashMap<>( ( Map<String, Object> ) map );
-			if ( "BoxComponent".equals( type ) && copy.get( "body" ) instanceof List<?> body && body.isEmpty() ) {
-				copy.put( "body", null );
-			}
-			if ( "BoxTryCatch".equals( type ) && copy.get( "catchTypes" ) instanceof List<?> types ) {
-				copy.put( "catchTypes", types.stream().map( t -> t instanceof Map<?, ?> m ? String.valueOf( m.get( "value" ) ).toLowerCase() : t ).toList() );
-			}
-			boolean				node	= copy.containsKey( "position" ) || copy.containsKey( "comments" );
-			Map<String, Object>	result	= new TreeMap<>();
-			for ( var entry : copy.entrySet() ) {
-				String key = entry.getKey();
-				if ( key.equals( "position" ) || key.equals( "comments" ) || ( node && key.equals( "sourceText" ) ) ) {
-					continue;
-				}
-				if ( key.equals( "documentation" ) ) {
-					result.put( key, normalizeText( entry.getValue(), false ) );
-					continue;
-				}
-				if ( "BoxBufferOutput".equals( type ) && key.equals( "expression" ) ) {
-					result.put( key, normalizeText( entry.getValue(), true ) );
-					continue;
-				}
-				result.put( key, normalize( entry.getValue() ) );
-			}
-			return result;
-		}
-		if ( value instanceof List<?> list ) {
-			List<Object> result = new ArrayList<>();
-			for ( Object item : list ) {
-				if ( !isStructuralWhitespace( item ) ) {
-					result.add( normalize( item ) );
-				}
-			}
-			return result;
-		}
-		return value;
-	}
-
-	@SuppressWarnings( "unchecked" )
-	private static Object normalizeText( Object value, boolean indentation ) {
-		Object normalized = normalize( value );
-		if ( normalized instanceof Map<?, ?> map ) {
-			Map<String, Object> copy = new TreeMap<>( ( Map<String, Object> ) map );
-			copy.replaceAll( ( k, v ) -> v instanceof String s && k.equals( "value" )
-			    ? ( indentation ? s.replaceAll( "[ \\t]*(\\r\\n|\\r|\\n)[ \\t\\r\\n]*", "\n" ) : s.replaceAll( "\\s+", " " ) ).strip()
-			    : normalizeText( v, indentation ) );
-			return copy;
-		}
-		if ( normalized instanceof List<?> list ) {
-			return list.stream().map( item -> normalizeText( item, indentation ) ).toList();
-		}
-		return normalized;
-	}
-
-	private static boolean isStructuralWhitespace( Object item ) {
-		return item instanceof Map<?, ?> map
-		    && "BoxBufferOutput".equals( map.get( "ASTType" ) )
-		    && map.get( "expression" ) instanceof Map<?, ?> expression
-		    && "BoxStringLiteral".equals( expression.get( "ASTType" ) )
-		    && String.valueOf( expression.get( "value" ) ).isBlank()
-		    && ( String.valueOf( expression.get( "value" ) ).isEmpty() || String.valueOf( expression.get( "value" ) ).contains( "\n" ) );
+		return FormatVerifier.normalize( value );
 	}
 
 	/**
