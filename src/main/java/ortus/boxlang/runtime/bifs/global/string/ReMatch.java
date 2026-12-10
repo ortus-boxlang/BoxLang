@@ -51,7 +51,8 @@ public class ReMatch extends BIF {
 	/**
 	 * Uses a regular expression (RE) to find every match in a string. <code>ReMatch</code> is case-sensitive and its alias
 	 * <code>ReMatchNoCase</code> is case-insensitive.
-	 * Both are also available as string member functions. Matches that are empty or only whitespace are skipped.
+	 * Both are also available as string member functions. Zero-length matches are skipped, but matches
+	 * consisting only of whitespace are returned like any other match.
 	 *
 	 * @param context   The context in which the BIF is being invoked.
 	 * @param arguments Argument scope for the BIF.
@@ -60,7 +61,7 @@ public class ReMatch extends BIF {
 	 *
 	 * @argument.string The string to search in.
 	 *
-	 * @return An array with every non-blank match, in order. The array is empty if nothing matches.
+	 * @return An array with every non-empty match, in order. The array is empty if nothing matches.
 	 */
 	public Object _invoke( IBoxContext context, ArgumentsScope arguments ) {
 		String	reg_expression	= arguments.getAsString( Key.reg_expression );
@@ -81,7 +82,9 @@ public class ReMatch extends BIF {
 
 		while ( matcher.find() ) {
 			String match = matcher.group();
-			if ( !match.isBlank() ) {
+			// Only skip zero-length matches. Whitespace-only matches are legitimate results,
+			// for example the last line of a string that contains only indentation.
+			if ( !match.isEmpty() ) {
 				result.add( match );
 			}
 		}

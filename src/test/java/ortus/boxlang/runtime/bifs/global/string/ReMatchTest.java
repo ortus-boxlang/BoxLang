@@ -106,6 +106,50 @@ public class ReMatchTest {
 	}
 
 	@Test
+	public void testMatchWhitespaceOnlyMatch() {
+		instance.executeSource(
+		    """
+		    result = reMatch( '\\s+', "a  b" );
+		    """,
+		    context );
+		assertThat( variables.get( result ) ).isInstanceOf( Array.class );
+		assertThat( variables.getAsArray( result ) ).isEqualTo( Array.of( "  " ) );
+	}
+
+	@Test
+	public void testMatchLastLineWithWhitespaceOnlyContent() {
+		// The last line is only whitespace, but the match itself is not empty so it must be returned.
+		// @formatter:off
+		instance.executeSource(
+		    """
+				text   = "line one" & char( 10 ) & "        ";
+				result = reMatch( '\\n[^\\n]*$', text );
+		    """,
+		    context );
+		// @formatter:on
+		assertThat( variables.get( result ) ).isInstanceOf( Array.class );
+		assertThat( variables.getAsArray( result ) ).isEqualTo( Array.of( "\n        " ) );
+	}
+
+	@Test
+	public void testMatchWhitespaceOnlyLastLine() {
+		// BL-2861: reMatch('\n[^\n]*$') must return the whitespace-only last line
+		// @formatter:off
+		instance.executeSource(
+		    """
+				text   = ";\n        ";
+				result = reMatch( '\\n[^\\n]*$', text );
+		    """,
+		    context );
+		// @formatter:on
+		assertThat( variables.get( result ) ).isInstanceOf( Array.class );
+		Array arr = variables.getAsArray( result );
+		assertThat( arr ).hasSize( 1 );
+		// Match is whitespace-only ("\n" + spaces) and must not be filtered out
+		assertThat( arr.get( 0 ) ).isEqualTo( "\n        " );
+	}
+
+	@Test
 	public void testPerlStyleCurlyLooseness() {
 		// @formatter:off
 		instance.executeSource(
