@@ -1,0 +1,8 @@
+class {
+	function f() {
+		/* KEEP416 */
+		for ( var gt in data ) {
+					x = gt
+		}
+	}
+}

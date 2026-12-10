@@ -1,0 +1,6 @@
+class {
+	function f() {
+		x = foo()++ // KEEP267
+		
+	}
+}

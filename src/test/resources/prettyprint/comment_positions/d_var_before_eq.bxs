@@ -1,0 +1,1 @@
+var gt /* KEEP127 */ = find( ">", arguments.text, pos )

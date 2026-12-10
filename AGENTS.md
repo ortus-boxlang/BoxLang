@@ -95,6 +95,24 @@
   - Constants: UPPER_SNAKE_CASE
   - Packages: lowercase dot-separated
 
+- **Javadoc (REQUIRED on everything):** Every Java type (class, interface, enum, record, annotation), enum constant, constructor, method, field and constant MUST have a complete Javadoc comment. This applies to **private and package-private members as well as public ones**, and to test classes, test methods and test helpers. "Complete" means:
+  - a summary sentence that ends with a period and says what the member is or does (and why, when that is not obvious from the name);
+  - an `@param name description` for **every** parameter, and `@param <T> description` for every type parameter;
+  - an `@return description` for every non-void method;
+  - an `@throws Type description` for every checked exception a method declares and every unchecked exception it throws on purpose;
+  - on an override, either `{@inheritDoc}` (plus anything it adds) or a full comment of its own;
+  - on a field or constant, a `/** ... */` comment that says what it holds, and its units, null-ness or thread-safety when that matters;
+  - on a test method, what behavior it verifies and, for a regression test, the Jira ticket (for example `BL-2859`) and the failure it guards against.
+
+  Write comments that explain the member, not ones that repeat its name (`/** Gets the name. */` above `getName()` does not count). Keep a comment accurate when you change the code under it.
+
+  Exceptions: the `workbench/CodeHeader.txt` license header (a block comment above `package`), generated code, lambda parameters, local variables, and the implicit default constructor of a test class. Any other constructor, including a private constructor of a utility class, is documented.
+
+  Check before you commit (this reports `no comment`, `no @param`, `no @return` and `no @throws`; fix every one on the lines you added or changed):
+
+  ```bash
+  javac -proc:none -Xdoclint:all/private -d /tmp/doclint -sourcepath src/main/java:src/test/java -cp "<runtime classpath>" <the files you changed>
+  ```
 - **Instance Field Access:** ALWAYS use the `this` prefix when accessing instance fields/properties
   - Use `this.fieldName` instead of just `fieldName`
   - This clearly distinguishes instance fields from local variables and parameters
@@ -238,7 +256,7 @@ BoxLang has a collection of domain-specific agent skills located in `.agents/ski
 - **Configuration:** Runtime config is loaded via CLI flags or config files (see `BoxRunner` docs).
 - **Testing Modules:** Example: `modules/bx-derby` is used for DB testing in CI.
 - **New Files**: Must have the workbench header comment at the top of the file (see `workbench/CodeHeader.txt`).
-- **Documentation:** Use Javadoc for public APIs and inline comments for complex logic.
+- **Documentation:** Every member needs a complete Javadoc comment, private ones included (see the Javadoc rule under Code Standards & Formatting). Use inline comments for complex logic on top of that, not instead of it.
 - **Error Handling:** Use `BoxRuntimeException` for runtime errors, and `BoxParseException` for parsing errors.
 
 ## Integration Points

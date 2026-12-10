@@ -337,6 +337,8 @@ public class ClassPrinter {
 		boolean	methodGrouping	= visitor.config.getClassConfig().getMethodGrouping();
 
 		printImports( classNode.getImports() );
+		// comments before the tag (a license header) belong before it
+		visitor.printPreComments( classNode );
 		currentDoc.append( "<cfcomponent" );
 		visitor.helperPrinter.printKeyValueAnnotations( classNode.getAnnotations(), false );
 		currentDoc.append( ">" );
@@ -423,6 +425,7 @@ public class ClassPrinter {
 		boolean	methodGrouping	= visitor.config.getClassConfig().getMethodGrouping();
 
 		printImports( interfaceNode.getImports() );
+		visitor.printPreComments( interfaceNode );
 		currentDoc.append( "<cfinterface" );
 		visitor.helperPrinter.printKeyValueAnnotations( interfaceNode.getAnnotations(), false );
 		currentDoc.append( ">" );

@@ -1,0 +1,6 @@
+class {
+	function f() {
+		/* KEEP102 */
+		var gt = find( ">", arguments.text, pos )
+	}
+}

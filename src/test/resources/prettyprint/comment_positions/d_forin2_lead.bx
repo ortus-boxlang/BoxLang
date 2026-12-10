@@ -1,0 +1,8 @@
+class {
+	function f() {
+		// KEEP410
+		for ( k in data ) {
+					x = k
+		}
+	}
+}

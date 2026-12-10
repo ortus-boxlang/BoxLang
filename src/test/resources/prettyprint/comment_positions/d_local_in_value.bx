@@ -1,0 +1,5 @@
+class {
+	function f() {
+		local.items = foo( /* KEEP254 */ 1 )
+	}
+}

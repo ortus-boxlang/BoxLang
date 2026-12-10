@@ -1,0 +1,6 @@
+class {
+	function f() {
+		/** KEEP263 */
+		var x = 1
+	}
+}

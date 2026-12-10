@@ -140,6 +140,11 @@ import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
  */
 public class Visitor extends VoidBoxVisitor {
 
+	/** Spaces and tabs, a line break, and the indentation after it, at the start of template text */
+	private static final Pattern					LEADING_LINE_BREAK				= Pattern.compile( "^[\\t ]*(?:\\r\\n|\\r|\\n)[\\t ]*" );
+	/** Spaces and tabs before a line break */
+	private static final Pattern					TRAILING_BLANKS					= Pattern.compile( "[\\t ]+(?=\\r\\n|\\r|\\n)" );
+
 	/** A run of whitespace. */
 	private static final java.util.regex.Pattern	WHITESPACE_RUN					= java.util.regex.Pattern.compile( "\\s+" );
 
@@ -150,6 +155,12 @@ public class Visitor extends VoidBoxVisitor {
 	Config											config;
 	String											componentPrefix;
 	boolean											stripBufferLeadingWhitespace	= false;
+	/**
+	 * True while printing the template statement that comes right after a line break the template printer added: leading
+	 * blanks of its text are then redundant (the line break already separates it from what is before) and are dropped, so
+	 * a second pass prints the same thing.
+	 */
+	boolean											afterTemplateLineBreak			= false;
 	/** True for a printer used only to measure how wide a node prints on one line. */
 	boolean											measuring						= false;
 	/**
@@ -187,6 +198,16 @@ public class Visitor extends VoidBoxVisitor {
 	 * the {@link Source} itself.
 	 */
 	private final Map<Source, String[]>				sourceLinesCache				= new IdentityHashMap<>();
+
+	/**
+	 * Comments printed so far, by identity. A printer that skips a node (template whitespace, for example) skips the comments
+	 * attached to it too; the template printer prints whatever is still missing so no comment is ever dropped.
+	 */
+	final java.util.Set<BoxComment>					printedComments					= java.util.Collections.newSetFromMap( new IdentityHashMap<>() );
+	/** The parts of the template whose whitespace is content (pre, textarea), computed once per run */
+	private TemplateVerbatim						templateVerbatim;
+	/** Whether {@link #templateVerbatim} has been computed yet; it is looked up lazily because most formats never need it */
+	private boolean									templateVerbatimComputed		= false;
 
 	CommentsPrinter									commentsPrinter;
 	ClassPrinter									classPrinter;
@@ -513,18 +534,64 @@ public class Visitor extends VoidBoxVisitor {
 
 	@Override
 	public void visit( BoxSingleLineComment node ) {
+		markCommentPrinted( node );
 		commentsPrinter.printSingleLineComment( node );
 
 	}
 
 	@Override
 	public void visit( BoxMultiLineComment node ) {
+		markCommentPrinted( node );
 		commentsPrinter.printMultiLineComment( node );
 	}
 
 	@Override
 	public void visit( BoxDocComment node ) {
+		markCommentPrinted( node );
 		commentsPrinter.printDocComment( node );
+	}
+
+	/**
+	 * Removes the blanks at the end of the text printed just before, when the next text starts with a line break (the two
+	 * text nodes of "a{@code <TAB>}" and "{@code <NEWLINE>}b" are one line break apart, so the tab is trailing whitespace).
+	 */
+	private void trimTrailingBlanksOfPreviousText() {
+		var contents = getCurrentDoc().getContents();
+		if ( !contents.isEmpty() && contents.get( contents.size() - 1 ) instanceof String last ) {
+			int end = last.length();
+			while ( end > 0 && ( last.charAt( end - 1 ) == ' ' || last.charAt( end - 1 ) == '\t' ) ) {
+				end--;
+			}
+			if ( end != last.length() ) {
+				contents.set( contents.size() - 1, last.substring( 0, end ) );
+			}
+		}
+	}
+
+	/**
+	 * Records that a comment was printed. A measuring printer prints into a document that is thrown away, so it does not count.
+	 *
+	 * @param comment the comment
+	 */
+	private void markCommentPrinted( BoxComment comment ) {
+		if ( !this.measuring ) {
+			this.printedComments.add( comment );
+		}
+	}
+
+	/**
+	 * The parts of the template this node belongs to whose whitespace is content, or null when there are none.
+	 *
+	 * @param any any node of the template
+	 *
+	 * @return the analysis or null
+	 */
+	TemplateVerbatim templateVerbatim( BoxNode any ) {
+		if ( !this.templateVerbatimComputed ) {
+			this.templateVerbatim			= TemplateVerbatim.of( any );
+			this.templateVerbatimComputed	= true;
+		}
+		return this.templateVerbatim;
 	}
 
 	@Override
@@ -599,7 +666,9 @@ public class Visitor extends VoidBoxVisitor {
 
 	@Override
 	public void visit( BoxBufferOutput node ) {
-		printPreComments( node );
+		boolean afterLineBreak = this.afterTemplateLineBreak;
+		this.afterTemplateLineBreak = false;
+		boolean printedPreComments = printPreComments( node );
 		// printPreComments( node.getExpression() );
 		// This node SHOULD only exist in templates
 		if ( isTemplate() ) {
@@ -615,7 +684,14 @@ public class Visitor extends VoidBoxVisitor {
 				// Strip leading and trailing newline+whitespace so we don't produce spurious
 				// blank lines, and dedent the content so internal lines are rebased to column 0.
 				if ( stripBufferLeadingWhitespace ) {
-					value	= value.replaceFirst( "^(?:\\r\\n|\\r|\\n)[\\t ]*", "" );
+					// the line break after a comment is text that stripping removes: keep it as a line break
+					if ( printedPreComments && LEADING_LINE_BREAK.matcher( value ).find() ) {
+						getCurrentDoc().append( Line.HARD );
+					}
+					value = LEADING_LINE_BREAK.matcher( value ).replaceFirst( "" );
+					if ( afterLineBreak || printedPreComments ) {
+						value = value.replaceFirst( "^[\\t ]+", "" );
+					}
 					value	= value.replaceFirst( "[\\t ]*(?:\\r\\n|\\r|\\n)[\\t ]*$", "" );
 					value	= dedentBuffer( value );
 					// Emit each line as a separate doc element separated by Line.HARD so that
@@ -631,6 +707,14 @@ public class Visitor extends VoidBoxVisitor {
 						printPostComments( node.getExpression() );
 						printPostComments( node );
 						return;
+					}
+				}
+				// Blanks at the end of a line are not content, except inside a pre or textarea
+				TemplateVerbatim verbatim = templateVerbatim( node );
+				if ( verbatim == null || !verbatim.isVerbatim( node ) ) {
+					value = TRAILING_BLANKS.matcher( value ).replaceAll( "" );
+					if ( LEADING_LINE_BREAK.matcher( value ).find() ) {
+						trimTrailingBlanksOfPreviousText();
 					}
 				}
 				print( value );
@@ -748,6 +832,18 @@ public class Visitor extends VoidBoxVisitor {
 	 */
 	@Override
 	public void visit( BoxArrayDestructuringBinding node ) {
+		printPreComments( node );
+		printArrayDestructuringBinding( node );
+		printPostComments( node );
+	}
+
+	/**
+	 * Prints the body of an array destructuring binding: a rest binding as {@code ...target}, otherwise the nested pattern or the target,
+	 * followed by {@code = default} when a default value is present. Comments are handled by the caller.
+	 *
+	 * @param node the binding to print
+	 */
+	private void printArrayDestructuringBinding( BoxArrayDestructuringBinding node ) {
 		if ( node.isRest() ) {
 			print( "..." );
 			node.getTarget().accept( this );
@@ -792,6 +888,19 @@ public class Visitor extends VoidBoxVisitor {
 	 */
 	@Override
 	public void visit( BoxObjectDestructuringBinding node ) {
+		printPreComments( node );
+		printObjectDestructuringBinding( node );
+		printPostComments( node );
+	}
+
+	/**
+	 * Prints the body of an object destructuring binding: a rest binding as {@code ...target}; otherwise the key (bare when it is a
+	 * plain identifier), then {@code : pattern} or {@code : target} unless the target repeats the key (the shorthand form), then
+	 * {@code = default} when a default value is present. Comments are handled by the caller.
+	 *
+	 * @param node the binding to print
+	 */
+	private void printObjectDestructuringBinding( BoxObjectDestructuringBinding node ) {
 		if ( node.isRest() ) {
 			print( "..." );
 			node.getTarget().accept( this );
@@ -837,8 +946,57 @@ public class Visitor extends VoidBoxVisitor {
 
 	@Override
 	public void visit( BoxAssignment node ) {
+		printPreComments( node );
+		printAssignment( node );
+		printPostComments( node );
+	}
+
+	/**
+	 * Prints an assignment. Comments that sit between the operator and the value are moved above the assignment, because
+	 * printed in place they would be re-read as trailing comments and the output would change on every pass.
+	 *
+	 * @param node the assignment to print
+	 */
+	private void printAssignment( BoxAssignment node ) {
 		var currentDoc = getCurrentDoc();
 
+		// A comment between the operator and the value ("x =\n// note\nfoo()") cannot stay there: printed after the
+		// operator, the next pass reads it as a trailing comment of the statement and moves it to the end of the line,
+		// so the output would change on every pass. It goes above the assignment, where it is stable.
+		if ( node.getOp() != null && node.getRight() != null ) {
+			// "before the value" means before its first token: the node that carries the comments (the outermost one of a
+			// method chain) can start later than the comments in the middle of the chain
+			var	right	= node.getRight();
+			var	first	= leftmostNode( right );
+			var	hoisted	= right.getComments().stream().filter( comment -> comment.isBefore( first ) ).toList();
+			if ( !hoisted.isEmpty() ) {
+				// the AST is shared: a node can be printed again (measured for a no semicolon check, printed twice for a
+				// layout), so the comments only leave the value while it prints
+				var originalComments = new ArrayList<>( right.getComments() );
+				for ( var comment : hoisted ) {
+					right.getComments().remove( comment );
+					comment.accept( this );
+					currentDoc.append( Line.HARD );
+				}
+				try {
+					printAssignmentBody( node, currentDoc );
+				} finally {
+					right.setComments( originalComments );
+				}
+				return;
+			}
+		}
+		printAssignmentBody( node, currentDoc );
+	}
+
+	/**
+	 * Prints the assignment itself: its {@code var}, {@code final} and {@code static} modifiers, the target, then the aligned
+	 * operator and the value. A declaration without an initializer ({@code var x}) prints no operator or value.
+	 *
+	 * @param node       the assignment to print
+	 * @param currentDoc the document the output is appended to
+	 */
+	private void printAssignmentBody( BoxAssignment node, Doc currentDoc ) {
 		if ( node.getModifiers().contains( BoxAssignmentModifier.VAR ) ) {
 			currentDoc.append( "var " );
 		}
@@ -865,8 +1023,54 @@ public class Visitor extends VoidBoxVisitor {
 		}
 	}
 
+	/**
+	 * The node of a subtree that starts first in the source.
+	 *
+	 * @param root the subtree
+	 *
+	 * @return the node of the subtree (the root included) with the earliest start position
+	 */
+	private BoxNode leftmostNode( BoxNode root ) {
+		BoxNode leftmost = root;
+		for ( BoxNode candidate : root.getDescendantsOfType( BoxNode.class ) ) {
+			if ( candidate.getPosition() == null || candidate instanceof BoxComment ) {
+				continue;
+			}
+			if ( leftmost.getPosition() == null || startsBefore( candidate, leftmost ) ) {
+				leftmost = candidate;
+			}
+		}
+		return leftmost;
+	}
+
+	/**
+	 * Whether a node starts strictly before another in the source, comparing line first and then column.
+	 *
+	 * @param a the node expected to come first; both nodes must have a position
+	 * @param b the node to compare against
+	 *
+	 * @return true when {@code a} starts before {@code b}
+	 */
+	private boolean startsBefore( BoxNode a, BoxNode b ) {
+		var	x	= a.getPosition().getStart();
+		var	y	= b.getPosition().getStart();
+		return x.getLine() < y.getLine() || ( x.getLine() == y.getLine() && x.getColumn() < y.getColumn() );
+	}
+
 	@Override
 	public void visit( BoxBinaryOperation node ) {
+		printPreComments( node );
+		printBinaryOperation( node );
+		printPostComments( node );
+	}
+
+	/**
+	 * Prints a binary operation as a group that can break at the operator, using the configured operator position and padding.
+	 * Keyword operators such as {@code AND} are always padded with spaces. Comments are handled by the caller.
+	 *
+	 * @param node the operation to print
+	 */
+	private void printBinaryOperation( BoxBinaryOperation node ) {
 		var		currentDoc			= getCurrentDoc();
 
 		String	operatorText		= binaryOperatorText( node );
@@ -961,6 +1165,19 @@ public class Visitor extends VoidBoxVisitor {
 
 	@Override
 	public void visit( BoxComparisonOperation node ) {
+		printPreComments( node );
+		printComparisonOperation( node );
+		printPostComments( node );
+	}
+
+	/**
+	 * Prints a comparison as a group that can break at the operator. The operator spelling follows the {@code comparison_style}
+	 * option (symbols, keywords, or the spelling used in the source); in templates {@code >} and {@code >=} always print as
+	 * keywords so they cannot end the surrounding tag early. Comments are handled by the caller.
+	 *
+	 * @param node the comparison to print
+	 */
+	private void printComparisonOperation( BoxComparisonOperation node ) {
 		var		currentDoc			= getCurrentDoc();
 		String	operatorPosition	= config.getOperators().getPosition();
 		String	comparisonStyle		= config.getOperators().getComparisonStyle();
@@ -1005,6 +1222,17 @@ public class Visitor extends VoidBoxVisitor {
 
 	@Override
 	public void visit( BoxParenthesis node ) {
+		printPreComments( node );
+		printParenthesis( node );
+		printPostComments( node );
+	}
+
+	/**
+	 * Prints a parenthesized expression through the shared parentheses helper. Comments are handled by the caller.
+	 *
+	 * @param node the parenthesized expression to print
+	 */
+	private void printParenthesis( BoxParenthesis node ) {
 		helperPrinter.printParensExpression( node.getExpression() );
 	}
 
@@ -1341,6 +1569,16 @@ public class Visitor extends VoidBoxVisitor {
 			access.getComments().stream().filter( comment -> comment.isBefore( access ) ).forEach( dotComments::add );
 		}
 		dotComments.sort( ( a, b ) -> comparePositions( a, b ) );
+
+		// A comment before the start of the whole expression ("// note" above "arguments.view") is not between the
+		// accesses: printed there it would split the dotted name, and the next pass would splice it into the name.
+		var	rootStart	= leftmostNode( currentNode );
+		var	leading		= dotComments.stream().filter( comment -> comment.isBefore( rootStart ) ).toList();
+		dotComments.removeAll( leading );
+		for ( var comment : leading ) {
+			comment.accept( this );
+			currentDoc.append( Line.HARD );
+		}
 
 		// Get the root of the chain
 		if ( currentNode instanceof BoxMethodInvocation && !dotComments.isEmpty() ) {
@@ -2363,6 +2601,7 @@ public class Visitor extends VoidBoxVisitor {
 			print( "<" + componentPrefix + "switch expression=\"" );
 			stringPrinter.printQuotedExpression( node.getCondition() );
 			print( "\">" );
+			helperPrinter.printOpeningTagComments( node, node.getCases(), node.getCondition() );
 			helperPrinter.printTemplateBody( node.getCases() );
 			print( "</" + componentPrefix + "switch>" );
 		} else {
@@ -2386,6 +2625,8 @@ public class Visitor extends VoidBoxVisitor {
 					}
 				}
 			}
+			// a comment after the last case, before the closing brace, belongs to the switch itself
+			printInsideComments( node, false, cases == null || cases.isEmpty() ? node : cases.get( cases.size() - 1 ) );
 
 			currentDoc
 			    .append( popDoc() )
@@ -2531,7 +2772,8 @@ public class Visitor extends VoidBoxVisitor {
 		}
 		if ( isTemplate() ) {
 			print( "<" + componentPrefix + "catch" );
-			if ( !node.getCatchTypes().isEmpty() ) {
+			// a catch without a type gets a synthetic "any" (no position) from the parser, which must not be printed
+			if ( !node.getCatchTypes().isEmpty() && node.getCatchTypes().get( 0 ).getPosition() != null ) {
 				print( " type=\"" );
 				// should only be one when in tags
 				stringPrinter.printQuotedExpression( node.getCatchTypes().get( 0 ) );

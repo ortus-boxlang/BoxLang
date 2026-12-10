@@ -1,0 +1,10 @@
+class {
+	function f() {
+		try {
+			// KEEP18
+			foo()
+		} catch ( any e ) {
+			// KEEP19
+		}
+	}
+}

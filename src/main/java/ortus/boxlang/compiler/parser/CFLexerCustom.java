@@ -492,8 +492,8 @@ public class CFLexerCustom extends CFLexer {
 					} else if ( ( nextTokenType == VAR || nextTokenType == FINAL || nextTokenType == STATIC ) && !lastTokenWas( DOT )
 					    && ( nextNonWhiteSpaceIsAnyChar() || nextNonWhiteSpaceCharIs( '\'' ) || nextNonWhiteSpaceCharIs( '"'
 					    ) || nextNonWhiteSpaceCharIs( '{' ) )
-					    && !nextNonWhiteSpaceCharsAre( operatorStartingChars )
-					    && ( lastToken != null && !operatorEndingTokens.contains( lastToken.getType() ) ) ) {
+					    && ( !nextNonWhiteSpaceCharsAre( operatorStartingChars ) || nextWordIsDeclaredName() )
+					    && ( lastToken == null || !operatorEndingTokens.contains( lastToken.getType() ) ) ) {
 						// var foo = "bar"
 						// final foo = "bar"
 						// static foo = "bar"
@@ -1134,6 +1134,33 @@ public class CFLexerCustom extends CFLexer {
 	private boolean nextNonWhiteSpaceIsAnyDigit() {
 		int nextChar = getInputStream().LA( skipWhiteSpace( 1 ) );
 		return Character.isDigit( nextChar );
+	}
+
+	/**
+	 * Is the next word a name being declared? In <code>var gt = 1</code> the word operator <code>gt</code> is the name of the variable, not a
+	 * comparison of a variable called <code>var</code>: a comparison needs a right operand, so the word can not be followed by a single
+	 * <code>=</code>. In a <code>for</code> header the word can also be followed by <code>in</code>.
+	 *
+	 * @return true if the next token is a word followed by an assignment or, in a for header, by <code>in</code>
+	 */
+	private boolean nextWordIsDeclaredName() {
+		int	pos			= skipWhiteSpace( 1 );
+		int	nextChar	= getInputStream().LA( pos );
+		if ( !Character.isLetter( nextChar ) ) {
+			return false;
+		}
+		while ( Character.isLetterOrDigit( nextChar ) || nextChar == '_' || nextChar == '$' ) {
+			nextChar = getInputStream().LA( ++pos );
+		}
+		pos			= skipWhiteSpace( pos );
+		nextChar	= getInputStream().LA( pos );
+		int following = getInputStream().LA( pos + 1 );
+		// for ( var gt in data )
+		if ( this.inForParen && Character.toUpperCase( nextChar ) == 'I' && Character.toUpperCase( following ) == 'N'
+		    && Character.isWhitespace( getInputStream().LA( pos + 2 ) ) ) {
+			return true;
+		}
+		return nextChar == '=' && following != '=' && following != '>';
 	}
 
 	/**

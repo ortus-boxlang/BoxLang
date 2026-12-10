@@ -1,0 +1,1 @@
+var items = foo( /* KEEP178 */ 1 )

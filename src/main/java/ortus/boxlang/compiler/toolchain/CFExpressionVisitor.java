@@ -1052,7 +1052,8 @@ public class CFExpressionVisitor extends CFGrammarBaseVisitor<BoxExpression> {
 		var				src	= tools.getSourceText( ctx );
 		BoxExpression	name;
 		if ( ctx.identifier() != null ) {
-			name = new BoxStringLiteral( ctx.identifier().getText(), pos, src );
+			// the name's own position, not the whole argument's: a comment inside the value would otherwise be "inside" the name
+			name = new BoxStringLiteral( ctx.identifier().getText(), tools.getPosition( ctx.identifier() ), tools.getSourceText( ctx.identifier() ) );
 		} else {
 			name = ctx.stringLiteral().accept( this );
 		}

@@ -20,6 +20,8 @@ package ortus.boxlang.compiler.prettyprint;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
+import java.util.Arrays;
 
 import ortus.boxlang.compiler.ast.BoxClass;
 import ortus.boxlang.compiler.ast.BoxNode;
@@ -452,9 +454,16 @@ public class CommentsPrinter {
 			return false;
 		}
 
-		String[]	lines		= source.split( "\\r?\\n", -1 );
+		String[] lines = source.split( "\\r?\\n", -1 );
+		if ( visitor.isTemplate() ) {
+			// Template text is printed as written here, so the comment stays where it is: removing the indentation of the
+			// comment's start would move its lines left on every pass
+			var currentDoc = visitor.getCurrentDoc();
+			currentDoc.append( Arrays.stream( lines ).map( String::stripTrailing ).collect( Collectors.joining( "\n" ) ) );
+			return true;
+		}
 		// Remove at most the indentation the comment started at, so lines indented further keep their extra indentation
-		int			removable	= node.getPosition() != null ? node.getPosition().getStart().getColumn() : Integer.MAX_VALUE;
+		int removable = node.getPosition() != null ? node.getPosition().getStart().getColumn() : Integer.MAX_VALUE;
 		for ( int i = 1; i < lines.length; i++ ) {
 			if ( !lines[ i ].isBlank() ) {
 				removable = Math.min( removable, leadingWhitespace( lines[ i ] ) );

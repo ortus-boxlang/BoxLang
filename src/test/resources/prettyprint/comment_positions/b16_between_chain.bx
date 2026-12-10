@@ -1,0 +1,9 @@
+class {
+	function f() {
+		x = qb
+			.from( 'a' )
+			// KEEP16
+			.where( 1 )
+			.get()
+	}
+}

@@ -1,0 +1,2 @@
+// KEEP381
+items = foo( 1 ) // KEEP382

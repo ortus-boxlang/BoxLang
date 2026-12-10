@@ -1,0 +1,10 @@
+class {
+	function f() {
+		for ( i = 1; i < 3; i++ ) { // KEEP30
+			foo()
+		}
+		while ( x ) {
+			// KEEP31
+		}
+	}
+}

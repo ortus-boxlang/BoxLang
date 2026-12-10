@@ -1,0 +1,3 @@
+var gt =
+	// KEEP129
+	find( ">", arguments.text, pos )

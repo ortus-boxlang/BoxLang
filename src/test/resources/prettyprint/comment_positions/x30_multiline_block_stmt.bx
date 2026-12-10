@@ -1,0 +1,7 @@
+class {
+	function f() {
+		/* KEEP261
+		   second line */
+		foo()
+	}
+}

@@ -1,0 +1,10 @@
+class {
+	function f() {
+		if ( a ) {
+			if ( b ) {
+				foo()
+				// KEEP41
+			}
+		}
+	}
+}
