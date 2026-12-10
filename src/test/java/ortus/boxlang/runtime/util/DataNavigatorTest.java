@@ -268,9 +268,20 @@ public class DataNavigatorTest {
 	void testGetOrThrow() {
 		Navigator nav = DataNavigator.of( "src/modules/test/box.json" );
 		assertThat( nav.getOrThrow( "boxlang", "settings" ) ).isNotNull();
-		assertThrows( BoxRuntimeException.class, () -> {
+		BoxRuntimeException e = assertThrows( BoxRuntimeException.class, () -> {
 			nav.getOrThrow( "bogus" );
 		} );
+		assertThat( e.getMessage() ).contains( "The key [bogus] does not exist" );
+		assertThat( e.getMessage() ).doesNotContain( "[Ljava" );
+	}
+
+	@DisplayName( "getOrThrow() with multiple varargs keys reports them dot-joined" )
+	@Test
+	void testGetOrThrowMultiKeyMessage() {
+		Navigator			nav	= DataNavigator.of( "src/modules/test/box.json" );
+		BoxRuntimeException	e	= assertThrows( BoxRuntimeException.class, () -> nav.getOrThrow( "boxlang", "settings", "bogus" ) );
+		assertThat( e.getMessage() ).contains( "The key [boxlang.settings.bogus] does not exist" );
+		assertThat( e.getMessage() ).doesNotContain( "[Ljava" );
 	}
 
 	@DisplayName( "Can getOrDefault() from path and return fallback when missing" )
@@ -474,7 +485,8 @@ public class DataNavigatorTest {
 	void testGetOrThrowWithPath() {
 		Navigator nav = DataNavigator.of( "src/modules/test/box.json" );
 		assertThat( nav.getOrThrow( "boxlang.settings.hello" ) ).isEqualTo( "luis" );
-		assertThrows( BoxRuntimeException.class, () -> nav.getOrThrow( "bogus.missing" ) );
+		BoxRuntimeException e = assertThrows( BoxRuntimeException.class, () -> nav.getOrThrow( "bogus.missing" ) );
+		assertThat( e.getMessage() ).contains( "bogus.missing" );
 	}
 
 	// -------------------------------------------------------------------------
