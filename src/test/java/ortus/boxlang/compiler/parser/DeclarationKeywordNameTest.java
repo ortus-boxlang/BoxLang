@@ -41,10 +41,22 @@ import ortus.boxlang.compiler.ast.statement.BoxForIn;
 @DisplayName( "Declarations whose variable is named like an operator" )
 public class DeclarationKeywordNameTest {
 
+	/**
+	 * Operator words that are also valid variable names. The lexer used to read the declaration modifier and one of these words as a comparison.
+	 */
 	private static final List<String>	OPERATOR_WORDS	= List.of( "gt", "gte", "ge", "lt", "lte", "le", "eq", "neq", "equal", "is", "and", "or", "mod",
 	    "xor", "eqv", "imp", "contains", "does", "less", "greater", "instanceof" );
+	/**
+	 * Initializer expressions assigned in the declarations: a number, a call with a {@code >} inside a string, a dotted access and a string.
+	 */
 	private static final List<String>	INITIALIZERS	= List.of( "1", "find( \">\", arguments.text, pos )", "foo.bar", "\"x\"" );
 
+	/**
+	 * Builds every declaration case: each operator word with each initializer in a BoxLang class, a BoxLang script, a BoxLang {@code final}, a
+	 * CFScript component and a CFScript script.
+	 *
+	 * @return arguments of label, source type, whether the source is a class, the source text and the declared variable name
+	 */
 	static Stream<Arguments> declarations() {
 		return OPERATOR_WORDS.stream().flatMap( word -> INITIALIZERS.stream().flatMap( value -> Stream.of(
 		    Arguments.of( "BoxLang class", BoxSourceType.BOXSCRIPT, true, "class {\n\tfunction f() {\n\t\tvar " + word + " = " + value + "\n\t}\n}\n", word ),
@@ -55,6 +67,18 @@ public class DeclarationKeywordNameTest {
 		    Arguments.of( "CFScript script", BoxSourceType.CFSCRIPT, false, "var " + word + " = " + value + "\nx = 2\n", word ) ) ) );
 	}
 
+	/**
+	 * Checks that a declaration with an operator-named variable parses as one assignment that carries its {@code var} or {@code final} modifier, and
+	 * that no modifier is read as a variable of its own (BL-2859).
+	 *
+	 * @param label the description of the source kind, used in the test name
+	 * @param type  the source type to parse
+	 * @param isClass whether the source is a class
+	 * @param code the source text containing the declaration
+	 * @param word the operator word used as the variable name
+	 *
+	 * @throws IOException if the parser cannot read the source
+	 */
 	@ParameterizedTest( name = "{0}: {4} = {3}" )
 	@MethodSource( "declarations" )
 	@DisplayName( "a declaration keeps its modifier on the assignment and no statement is a bare modifier" )
@@ -72,12 +96,26 @@ public class DeclarationKeywordNameTest {
 		assertWithMessage( "a modifier read as a variable in:\n" + code ).that( modifierAsIdentifier ).isEmpty();
 	}
 
+	/**
+	 * Builds the {@code for ( var word in data )} cases: each operator word in BoxLang and in CFScript.
+	 *
+	 * @return arguments of source type, source text and loop variable name
+	 */
 	static Stream<Arguments> forInHeaders() {
 		return OPERATOR_WORDS.stream().flatMap( word -> Stream.of(
 		    Arguments.of( BoxSourceType.BOXSCRIPT, "for ( var " + word + " in data ) {\n\tx = 1\n}\n", word ),
 		    Arguments.of( BoxSourceType.CFSCRIPT, "for ( var " + word + " in data ) {\n\tx = 1\n}\n", word ) ) );
 	}
 
+	/**
+	 * Checks that a for-in loop can name its loop variable like an operator and that the parsed loop variable is exactly that name (BL-2859).
+	 *
+	 * @param type the source type to parse
+	 * @param code the source text containing the loop
+	 * @param word the operator word used as the loop variable name
+	 *
+	 * @throws IOException if the parser cannot read the source
+	 */
 	@ParameterizedTest( name = "{0}: for ( var {2} in data )" )
 	@MethodSource( "forInHeaders" )
 	@DisplayName( "a for in loop can name its variable like an operator" )

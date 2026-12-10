@@ -37,24 +37,54 @@ import ortus.boxlang.compiler.ast.expression.BoxStructLiteral;
 @DisplayName( "Comment association and argument name positions" )
 public class CommentAssociationTest {
 
+	/**
+	 * Parses source text and asserts that it parsed without issues.
+	 *
+	 * @param code the source text to parse
+	 * @param type the source type to parse it as
+	 *
+	 * @return the root node of the parsed tree
+	 *
+	 * @throws IOException if the parser cannot read the source
+	 */
 	private BoxNode parse( String code, BoxSourceType type ) throws IOException {
 		ParsingResult result = new Parser().parse( code, type, false, false );
 		assertThat( result.isCorrect() ).isTrue();
 		return result.getRoot();
 	}
 
+	/**
+	 * Checks the position of a named argument's name in BoxLang source: it spans only the name, so a comment inside the argument's value is not
+	 * attributed to the name (BL-2859).
+	 *
+	 * @throws IOException if the parser cannot read the source
+	 */
 	@Test
 	@DisplayName( "the name of a named argument covers only the name, not the whole argument (BoxLang)" )
 	public void testNamedArgumentNamePositionBoxLang() throws IOException {
 		assertNamedArgumentNamePosition( BoxSourceType.BOXSCRIPT );
 	}
 
+	/**
+	 * Checks the position of a named argument's name in CFScript source: it spans only the name, so a comment inside the argument's value is not
+	 * attributed to the name (BL-2859).
+	 *
+	 * @throws IOException if the parser cannot read the source
+	 */
 	@Test
 	@DisplayName( "the name of a named argument covers only the name, not the whole argument (CFML)" )
 	public void testNamedArgumentNamePositionCF() throws IOException {
 		assertNamedArgumentNamePosition( BoxSourceType.CFSCRIPT );
 	}
 
+	/**
+	 * Parses a call whose second argument is a multi-line arrow function and asserts that the name node of that argument is one line and four
+	 * columns wide, while the argument itself still ends on a later line.
+	 *
+	 * @param type the source type to parse the call as
+	 *
+	 * @throws IOException if the parser cannot read the source
+	 */
 	private void assertNamedArgumentNamePosition( BoxSourceType type ) throws IOException {
 		BoxNode				root		= parse( "foo(\n\ttitle: \"x\",\n\tbody: () => {\n\t\tbar()\n\t}\n)", type );
 		List<BoxArgument>	arguments	= root.getDescendantsOfType( BoxArgument.class );
@@ -71,6 +101,12 @@ public class CommentAssociationTest {
 		assertThat( body.getPosition().getEnd().getLine() ).isGreaterThan( range.getEnd().getLine() );
 	}
 
+	/**
+	 * Checks that a comment written inside the struct argument of the first call of a method chain stays with that struct and is not attached to any
+	 * call of the chain, in both BoxLang and CFScript (BL-2859). A comment attached to the chain would be printed after the whole chain.
+	 *
+	 * @throws IOException if the parser cannot read the source
+	 */
 	@Test
 	@DisplayName( "a comment inside the first call of a method chain belongs to that call, not to the chain" )
 	public void testCommentInsideChainReceiver() throws IOException {
@@ -97,6 +133,12 @@ public class CommentAssociationTest {
 		}
 	}
 
+	/**
+	 * Checks that a comment written before a method chain is attached to exactly one node of the tree, so no comment is dropped or duplicated when
+	 * the chain is parsed (BL-2859).
+	 *
+	 * @throws IOException if the parser cannot read the source
+	 */
 	@Test
 	@DisplayName( "a comment before a whole method chain is not lost" )
 	public void testCommentBeforeChain() throws IOException {

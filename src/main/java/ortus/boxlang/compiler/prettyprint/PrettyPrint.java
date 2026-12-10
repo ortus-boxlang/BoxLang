@@ -192,16 +192,32 @@ public final class PrettyPrint {
 	 */
 	private static final class CliOptions {
 
+		/** Whether {@code --help} / {@code -h} was given: print the usage and exit. */
 		boolean			help			= false;
+		/** Whether {@code --initconfig} was given: write a default {@code .bxformat.json} and exit. */
 		boolean			initConfig		= false;
+		/** Whether {@code --convertconfig} was given: convert a CFML formatter config instead of formatting. */
 		boolean			convertConfig	= false;
+		/** Whether {@code --check} was given: report files that need formatting without writing anything. */
 		boolean			check			= false;
+		/** Whether the formatted output is verified (re-parse, AST, comments, idempotency) before it is written; {@code --no-verify} turns it off. */
 		boolean			verify			= true;
+		/** Whether formatted files are written back ({@code --overwrite true}, the default) or printed to the output ({@code false}). */
 		boolean			overwrite		= true;
+		/** The {@code --config} path, or null to auto-detect the {@code .bxformat.json} file. */
 		String			configPath		= null;
+		/** The {@code --target} path that receives the output instead of the source files, or null to write in place. */
 		String			targetPath		= null;
+		/** The {@code --source} files and folders to format; defaults to the current working directory. */
 		List<String>	sourcePaths		= new ArrayList<>( List.of( System.getProperty( "user.dir" ) ) );
+		/** The {@code --excludes} paths and patterns to skip. */
 		List<String>	excludePaths	= new ArrayList<>();
+
+		/**
+		 * Creates the options with their defaults: format the current working directory in place, with verification on.
+		 */
+		private CliOptions() {
+		}
 	}
 
 	/**

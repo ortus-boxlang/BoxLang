@@ -218,6 +218,14 @@ public abstract class BoxNode implements BoxVisitable {
 		return first;
 	}
 
+	/**
+	 * Whether a node starts strictly before another in the source, comparing line first and then column.
+	 *
+	 * @param a the node expected to come first; it must have a position
+	 * @param b the node to compare against; it must have a position
+	 *
+	 * @return true when {@code a} starts before {@code b}
+	 */
 	private static boolean startsBefore( BoxNode a, BoxNode b ) {
 		var	aStart	= a.getPosition().getStart();
 		var	bStart	= b.getPosition().getStart();

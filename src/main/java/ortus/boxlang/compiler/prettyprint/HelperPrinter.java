@@ -537,6 +537,13 @@ public class HelperPrinter {
 		}
 	}
 
+	/**
+	 * Finds the last statement of a body that is not null (a body may contain null entries, which are ignored).
+	 *
+	 * @param statements the statements of the body
+	 *
+	 * @return the index of the last non-null statement, or -1 when there is none
+	 */
 	private static int lastNonNullIndex( List<? extends BoxStatement> statements ) {
 		for ( int i = statements.size() - 1; i >= 0; i-- ) {
 			if ( statements.get( i ) != null ) {
@@ -548,6 +555,10 @@ public class HelperPrinter {
 
 	/**
 	 * Whether a statement is template text made only of blanks and tabs (no line break), which is real output.
+	 *
+	 * @param statement the statement to test
+	 *
+	 * @return true when it is a non-empty, comment-free text node of horizontal whitespace only
 	 */
 	private boolean isHorizontalSpace( BoxStatement statement ) {
 		return statement instanceof BoxBufferOutput buffer
@@ -594,6 +605,12 @@ public class HelperPrinter {
 
 	/**
 	 * Whether the statement after position {@code index} is part of a pre/textarea as well.
+	 *
+	 * @param statements the statements of the body; null holes are skipped
+	 * @param index      the position of the current statement
+	 * @param verbatim   the analysis of which statements belong to a pre or textarea element
+	 *
+	 * @return true when the next non-null statement is verbatim, false when it is not or there is none
 	 */
 	private boolean nextIsVerbatim( List<? extends BoxStatement> statements, int index, TemplateVerbatim verbatim ) {
 		for ( int i = index + 1; i < statements.size(); i++ ) {
@@ -606,12 +623,7 @@ public class HelperPrinter {
 	}
 
 	/**
-	 * Prints a template statement that sits in or around a {@code 
-	 * 
-	 * 
-	
-	<pre>
-	 * }/{@code <textarea>} exactly as written: its
+	 * Prints a template statement that sits in or around a {@code <pre>}/{@code <textarea>} element exactly as written: its
 	 * whitespace is content. Only the line break before the first part and after the last one is left to the structure
 	 * around it (the printer adds one there), so those are stripped to keep the output stable on a second pass.
 	 *
@@ -660,6 +672,10 @@ public class HelperPrinter {
 	/**
 	 * Whether a statement is template text that ends with a line break (and indentation). Printing strips that line break,
 	 * so whatever follows needs its own line or it would be joined to the text.
+	 *
+	 * @param statement the statement to test
+	 *
+	 * @return true when it is a non-blank text node whose value ends in a line break followed by optional blanks
 	 */
 	private boolean endsWithNewline( BoxStatement statement ) {
 		return statement instanceof BoxBufferOutput buffer
@@ -723,6 +739,13 @@ public class HelperPrinter {
 		}
 	}
 
+	/**
+	 * Collects the comments of a node that no printer has printed yet.
+	 *
+	 * @param node  the node whose own comments are inspected
+	 * @param found the list the unprinted comments are added to; a comment already in it is not added twice
+	 * @param deep  true to also inspect the children (comments excluded) recursively, false to look at the node only
+	 */
 	private void collectUnprinted( BoxNode node, List<BoxComment> found, boolean deep ) {
 		for ( BoxComment comment : node.getComments() ) {
 			if ( !visitor.printedComments.contains( comment ) && !found.contains( comment ) ) {
@@ -738,6 +761,14 @@ public class HelperPrinter {
 		}
 	}
 
+	/**
+	 * Whether a source point comes strictly before another, comparing line first and then column.
+	 *
+	 * @param a the point expected to come first
+	 * @param b the point to compare against
+	 *
+	 * @return true when {@code a} is before {@code b}
+	 */
 	private static boolean isBefore( Point a, Point b ) {
 		return a.getLine() < b.getLine() || ( a.getLine() == b.getLine() && a.getColumn() < b.getColumn() );
 	}
@@ -764,6 +795,12 @@ public class HelperPrinter {
 		}
 	}
 
+	/**
+	 * Collects every comment of a node and all its descendants (comments excluded) that no printer has printed yet.
+	 *
+	 * @param node    the root of the subtree to inspect
+	 * @param missing the list the unprinted comments are added to; a comment already in it is not added twice
+	 */
 	private void collectUnprinted( BoxNode node, List<BoxComment> missing ) {
 		for ( BoxComment comment : node.getComments() ) {
 			if ( !visitor.printedComments.contains( comment ) && !missing.contains( comment ) ) {

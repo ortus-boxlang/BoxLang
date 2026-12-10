@@ -35,6 +35,15 @@ import ortus.boxlang.compiler.prettyprint.config.Config;
 @DisplayName( "Comment positions print exactly" )
 public class CommentPositionOutputTest extends PrettyPrintTest {
 
+	/**
+	 * Formats BoxLang class source with the default config and asserts that a second pass over the output produces the same text.
+	 *
+	 * @param source the BoxLang class source to format
+	 *
+	 * @return the formatted source with normalized line endings and without the final newline
+	 *
+	 * @throws IOException if the parser cannot read the source
+	 */
 	private String format( String source ) throws IOException {
 		Config			config	= new Config();
 		ParsingResult	parsed	= parser.parse( source, BoxSourceType.BOXSCRIPT, true, false );
@@ -46,15 +55,33 @@ public class CommentPositionOutputTest extends PrettyPrintTest {
 		return stripFinalNewline( normalizeLineEndings( once ) );
 	}
 
-	/** Whether the output ends with a newline is a separate option; the expected text here never does */
+	/**
+	 * Removes one trailing newline, because whether the output ends with a newline is a separate option and the expected text here never does.
+	 *
+	 * @param text the formatted text
+	 *
+	 * @return the text without a single trailing newline
+	 */
 	private static String stripFinalNewline( String text ) {
 		return text.endsWith( "\n" ) ? text.substring( 0, text.length() - 1 ) : text;
 	}
 
+	/**
+	 * Joins lines with a newline, so expected output can be written one line per argument.
+	 *
+	 * @param lines the lines to join
+	 *
+	 * @return the lines separated by newlines, with no trailing newline
+	 */
 	private static String lines( String... lines ) {
 		return String.join( "\n", lines );
 	}
 
+	/**
+	 * Checks that a comment after the last case of a switch is printed before the switch's closing brace instead of being dropped (BL-2859).
+	 *
+	 * @throws IOException if the parser cannot read the source
+	 */
 	@Test
 	@DisplayName( "a comment after the last case of a switch stays before the closing brace (the printer dropped it)" )
 	public void testSwitchEndComment() throws IOException {
@@ -83,6 +110,12 @@ public class CommentPositionOutputTest extends PrettyPrintTest {
 		    "}" ) );
 	}
 
+	/**
+	 * Checks that a comment inside an arrow function body passed as a named argument is kept in place. The argument's name literal used to span the
+	 * whole argument, which hid the comment from the body (BL-2859).
+	 *
+	 * @throws IOException if the parser cannot read the source
+	 */
 	@Test
 	@DisplayName( "a comment inside an arrow function body passed as a named argument is kept (the name literal spanned the whole argument)" )
 	public void testArrowBodyInNamedArgument() throws IOException {
@@ -115,6 +148,11 @@ public class CommentPositionOutputTest extends PrettyPrintTest {
 		    "}" ) );
 	}
 
+	/**
+	 * Checks that a comment before the first operand and a trailing comment after the last operand of a multi-line condition are both kept (BL-2859).
+	 *
+	 * @throws IOException if the parser cannot read the source
+	 */
 	@Test
 	@DisplayName( "comments before the first and after the last operand of a multi-line condition are kept" )
 	public void testComparisonOperandComments() throws IOException {
@@ -144,6 +182,12 @@ public class CommentPositionOutputTest extends PrettyPrintTest {
 		    "}" ) );
 	}
 
+	/**
+	 * Checks that a comment between the equals sign and the value of an assignment is printed above the assignment, a position where a second pass
+	 * keeps it instead of dropping it or moving it again (BL-2859).
+	 *
+	 * @throws IOException if the parser cannot read the source
+	 */
 	@Test
 	@DisplayName( "a comment between the equals sign and the value is printed above the assignment, where a second pass keeps it" )
 	public void testCommentBetweenAssignmentAndValue() throws IOException {
@@ -165,6 +209,12 @@ public class CommentPositionOutputTest extends PrettyPrintTest {
 		    "}" ) );
 	}
 
+	/**
+	 * Checks that a comment inside the struct argument of the first call of a method chain stays inside that struct and is not moved behind the
+	 * whole chain (BL-2859).
+	 *
+	 * @throws IOException if the parser cannot read the source
+	 */
 	@Test
 	@DisplayName( "a comment inside the arguments of the first call of a chain is not moved behind the chain" )
 	public void testCommentInArgumentOfChainHead() throws IOException {
@@ -193,6 +243,11 @@ public class CommentPositionOutputTest extends PrettyPrintTest {
 		    "}" ) );
 	}
 
+	/**
+	 * Checks that a comment above a dotted access in an array literal stays on its own line and is not printed inside the dotted name (BL-2859).
+	 *
+	 * @throws IOException if the parser cannot read the source
+	 */
 	@Test
 	@DisplayName( "a comment above a dotted access in an array is not printed inside the dotted name" )
 	public void testCommentBeforeDottedElement() throws IOException {
@@ -219,6 +274,12 @@ public class CommentPositionOutputTest extends PrettyPrintTest {
 		    "}" ) );
 	}
 
+	/**
+	 * Checks that a comment in a for loop header is moved into the loop block, a position where a second pass keeps it, and that the header is
+	 * printed on one line (BL-2859).
+	 *
+	 * @throws IOException if the parser cannot read the source
+	 */
 	@Test
 	@DisplayName( "a comment in a for loop header is printed inside the block, where a second pass keeps it" )
 	public void testCommentInLoopHeader() throws IOException {
@@ -243,6 +304,12 @@ public class CommentPositionOutputTest extends PrettyPrintTest {
 		    "}" ) );
 	}
 
+	/**
+	 * Checks that a comment after an operand inside parentheses and a comment after a binary operator are both kept and stay stable on a second
+	 * pass (BL-2859).
+	 *
+	 * @throws IOException if the parser cannot read the source
+	 */
 	@Test
 	@DisplayName( "comments after an operand in parentheses and after an operator are kept" )
 	public void testCommentsInOperationsAndParens() throws IOException {

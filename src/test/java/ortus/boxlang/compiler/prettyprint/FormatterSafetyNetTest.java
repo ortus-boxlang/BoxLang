@@ -46,16 +46,33 @@ import ortus.boxlang.runtime.BoxRuntime;
 @DisplayName( "Formatter safety net: no fixture fails the CLI's own verification" )
 public class FormatterSafetyNetTest {
 
+	/**
+	 * Directory holding the comment position fixtures that are copied into a temporary directory and checked.
+	 */
 	private static final Path	FIXTURES	= Paths.get( "src/test/resources/prettyprint/comment_positions" );
 
+	/**
+	 * Temporary directory that holds the copied fixtures and the config file for one run.
+	 */
 	@TempDir
 	Path						tempDir;
 
+	/**
+	 * Starts the BoxLang runtime, which the command line needs to load the formatter.
+	 */
 	@BeforeAll
 	public static void setUp() {
 		BoxRuntime.getInstance( true );
 	}
 
+	/**
+	 * Runs the command line {@code --check} over a copy of every comment fixture and asserts that no file fails the formatter's own verification:
+	 * the output of each file must parse and have the same AST as the source. The check runs with the default config and with semicolons off (BL-2859).
+	 *
+	 * @param configName {@code default config} or {@code semicolons off}, the config file written for the run
+	 *
+	 * @throws IOException if the fixtures or the config file cannot be read or written
+	 */
 	@ParameterizedTest( name = "{0}" )
 	@ValueSource( strings = { "default config", "semicolons off" } )
 	public void noFixtureFailsVerification( String configName ) throws IOException {

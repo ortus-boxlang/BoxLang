@@ -206,6 +206,7 @@ public class Visitor extends VoidBoxVisitor {
 	final java.util.Set<BoxComment>					printedComments					= java.util.Collections.newSetFromMap( new IdentityHashMap<>() );
 	/** The parts of the template whose whitespace is content (pre, textarea), computed once per run */
 	private TemplateVerbatim						templateVerbatim;
+	/** Whether {@link #templateVerbatim} has been computed yet; it is looked up lazily because most formats never need it */
 	private boolean									templateVerbatimComputed		= false;
 
 	CommentsPrinter									commentsPrinter;
@@ -552,7 +553,7 @@ public class Visitor extends VoidBoxVisitor {
 
 	/**
 	 * Removes the blanks at the end of the text printed just before, when the next text starts with a line break (the two
-	 * text nodes of "a<tab>" and "newline b" are one line break apart, so the tab is trailing whitespace).
+	 * text nodes of "a{@code <TAB>}" and "{@code <NEWLINE>}b" are one line break apart, so the tab is trailing whitespace).
 	 */
 	private void trimTrailingBlanksOfPreviousText() {
 		var contents = getCurrentDoc().getContents();
@@ -836,6 +837,12 @@ public class Visitor extends VoidBoxVisitor {
 		printPostComments( node );
 	}
 
+	/**
+	 * Prints the body of an array destructuring binding: a rest binding as {@code ...target}, otherwise the nested pattern or the target,
+	 * followed by {@code = default} when a default value is present. Comments are handled by the caller.
+	 *
+	 * @param node the binding to print
+	 */
 	private void printArrayDestructuringBinding( BoxArrayDestructuringBinding node ) {
 		if ( node.isRest() ) {
 			print( "..." );
@@ -886,6 +893,13 @@ public class Visitor extends VoidBoxVisitor {
 		printPostComments( node );
 	}
 
+	/**
+	 * Prints the body of an object destructuring binding: a rest binding as {@code ...target}; otherwise the key (bare when it is a
+	 * plain identifier), then {@code : pattern} or {@code : target} unless the target repeats the key (the shorthand form), then
+	 * {@code = default} when a default value is present. Comments are handled by the caller.
+	 *
+	 * @param node the binding to print
+	 */
 	private void printObjectDestructuringBinding( BoxObjectDestructuringBinding node ) {
 		if ( node.isRest() ) {
 			print( "..." );
@@ -937,6 +951,12 @@ public class Visitor extends VoidBoxVisitor {
 		printPostComments( node );
 	}
 
+	/**
+	 * Prints an assignment. Comments that sit between the operator and the value are moved above the assignment, because
+	 * printed in place they would be re-read as trailing comments and the output would change on every pass.
+	 *
+	 * @param node the assignment to print
+	 */
 	private void printAssignment( BoxAssignment node ) {
 		var currentDoc = getCurrentDoc();
 
@@ -969,6 +989,13 @@ public class Visitor extends VoidBoxVisitor {
 		printAssignmentBody( node, currentDoc );
 	}
 
+	/**
+	 * Prints the assignment itself: its {@code var}, {@code final} and {@code static} modifiers, the target, then the aligned
+	 * operator and the value. A declaration without an initializer ({@code var x}) prints no operator or value.
+	 *
+	 * @param node       the assignment to print
+	 * @param currentDoc the document the output is appended to
+	 */
 	private void printAssignmentBody( BoxAssignment node, Doc currentDoc ) {
 		if ( node.getModifiers().contains( BoxAssignmentModifier.VAR ) ) {
 			currentDoc.append( "var " );
@@ -1016,6 +1043,14 @@ public class Visitor extends VoidBoxVisitor {
 		return leftmost;
 	}
 
+	/**
+	 * Whether a node starts strictly before another in the source, comparing line first and then column.
+	 *
+	 * @param a the node expected to come first; both nodes must have a position
+	 * @param b the node to compare against
+	 *
+	 * @return true when {@code a} starts before {@code b}
+	 */
 	private boolean startsBefore( BoxNode a, BoxNode b ) {
 		var	x	= a.getPosition().getStart();
 		var	y	= b.getPosition().getStart();
@@ -1029,6 +1064,12 @@ public class Visitor extends VoidBoxVisitor {
 		printPostComments( node );
 	}
 
+	/**
+	 * Prints a binary operation as a group that can break at the operator, using the configured operator position and padding.
+	 * Keyword operators such as {@code AND} are always padded with spaces. Comments are handled by the caller.
+	 *
+	 * @param node the operation to print
+	 */
 	private void printBinaryOperation( BoxBinaryOperation node ) {
 		var		currentDoc			= getCurrentDoc();
 
@@ -1129,6 +1170,13 @@ public class Visitor extends VoidBoxVisitor {
 		printPostComments( node );
 	}
 
+	/**
+	 * Prints a comparison as a group that can break at the operator. The operator spelling follows the {@code comparison_style}
+	 * option (symbols, keywords, or the spelling used in the source); in templates {@code >} and {@code >=} always print as
+	 * keywords so they cannot end the surrounding tag early. Comments are handled by the caller.
+	 *
+	 * @param node the comparison to print
+	 */
 	private void printComparisonOperation( BoxComparisonOperation node ) {
 		var		currentDoc			= getCurrentDoc();
 		String	operatorPosition	= config.getOperators().getPosition();
@@ -1179,6 +1227,11 @@ public class Visitor extends VoidBoxVisitor {
 		printPostComments( node );
 	}
 
+	/**
+	 * Prints a parenthesized expression through the shared parentheses helper. Comments are handled by the caller.
+	 *
+	 * @param node the parenthesized expression to print
+	 */
 	private void printParenthesis( BoxParenthesis node ) {
 		helperPrinter.printParensExpression( node.getExpression() );
 	}

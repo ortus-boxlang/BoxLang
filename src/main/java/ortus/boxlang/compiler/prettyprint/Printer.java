@@ -32,8 +32,14 @@ public class Printer {
 	/** A marker command: the next lone space is not printed */
 	private static final Object	SUPPRESS_SPACE	= new Object();
 
+	/** The formatter configuration that controls line width, indentation and line separators. */
 	private final Config		config;
 
+	/**
+	 * Creates a printer that renders documents according to a configuration.
+	 *
+	 * @param config the formatter configuration
+	 */
 	public Printer( Config config ) {
 		this.config = config;
 	}

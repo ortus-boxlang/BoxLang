@@ -36,6 +36,10 @@ import ortus.boxlang.compiler.prettyprint.config.Config;
 @DisplayName( "Declarations with comments print exactly" )
 public class DeclarationCommentOutputTest extends PrettyPrintTest {
 
+	/**
+	 * Declarations with comments before, after and inside them, and variables named like operators ({@code gt}, {@code lt}, {@code eq}, {@code is},
+	 * {@code mod}, {@code and}), used by the BoxLang tests.
+	 */
 	private static final String SOURCE = String.join( "\n",
 	    "class {",
 	    "\tfunction f() {",
@@ -53,6 +57,17 @@ public class DeclarationCommentOutputTest extends PrettyPrintTest {
 	    "\t}",
 	    "}" );
 
+	/**
+	 * Formats class source and asserts that the output parses, passes the formatter's own verification and formats to itself.
+	 *
+	 * @param source the class source to format
+	 * @param semicolons whether the formatter prints semicolons
+	 * @param type the source type of the source
+	 *
+	 * @return the formatted source without a trailing newline
+	 *
+	 * @throws IOException if the parser cannot read the source
+	 */
 	private String format( String source, boolean semicolons, BoxSourceType type ) throws IOException {
 		Config			config	= new Config().setSemicolons( semicolons );
 		ParsingResult	parsed	= parser.parse( source, type, true, false );
@@ -65,6 +80,12 @@ public class DeclarationCommentOutputTest extends PrettyPrintTest {
 		return once.endsWith( "\n" ) ? once.substring( 0, once.length() - 1 ) : once;
 	}
 
+	/**
+	 * Checks the exact output for {@link #SOURCE} with semicolons: operator-named variables keep their {@code var} and {@code final} modifiers and
+	 * every comment stays where it was (BL-2859).
+	 *
+	 * @throws IOException if the parser cannot read the source
+	 */
 	@Test
 	@DisplayName( "a variable named gt keeps its var modifier, with a comment above it (default config)" )
 	public void testOperatorNamedVariableWithSemicolons() throws IOException {
@@ -92,6 +113,12 @@ public class DeclarationCommentOutputTest extends PrettyPrintTest {
 		    "}" ) );
 	}
 
+	/**
+	 * Checks the exact output for {@link #SOURCE} without semicolons. The comment after the equals sign used to vanish, because measuring the next
+	 * statement consumed it (BL-2859).
+	 *
+	 * @throws IOException if the parser cannot read the source
+	 */
 	@Test
 	@DisplayName( "the same declarations without semicolons (the comment after '=' used to vanish: measuring the next statement consumed it)" )
 	public void testOperatorNamedVariableWithoutSemicolons() throws IOException {
@@ -119,6 +146,12 @@ public class DeclarationCommentOutputTest extends PrettyPrintTest {
 		    "}" ) );
 	}
 
+	/**
+	 * Checks that in CFScript a declaration with a comment above it is printed as one declaration and is not split into {@code var;} followed by an
+	 * assignment (BL-2859).
+	 *
+	 * @throws IOException if the parser cannot read the source
+	 */
 	@Test
 	@DisplayName( "CFScript: the declaration with a comment above is not split into 'var;' and an assignment" )
 	public void testOperatorNamedVariableCFScript() throws IOException {

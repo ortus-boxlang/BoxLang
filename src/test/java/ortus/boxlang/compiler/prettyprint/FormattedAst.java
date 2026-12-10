@@ -30,10 +30,15 @@ import java.util.TreeMap;
  */
 final class FormattedAst {
 
+	/**
+	 * Not instantiable: this class only holds static helpers.
+	 */
 	private FormattedAst() {
 	}
 
 	/**
+	 * Normalizes an AST map so two parses of the same code compare equal even when formatting moved positions, comments or whitespace.
+	 *
 	 * @param value  an AST map ({@code toMap()})
 	 * @param strict true to keep the braces around a single statement, false to treat a block holding one statement as that statement
 	 *
@@ -89,6 +94,16 @@ final class FormattedAst {
 		return value;
 	}
 
+	/**
+	 * Normalizes the text inside a documentation or buffer output node so that whitespace differences the formatter may introduce are ignored.
+	 *
+	 * @param value       the AST value holding the text, normalized recursively
+	 * @param indentation true to collapse only the indentation around line breaks (buffer output), false to collapse every whitespace run to one
+	 *                     space (documentation)
+	 * @param strict      whether the strict comparison is in effect, passed through to {@link #normalize(Object, boolean)}
+	 *
+	 * @return the value with the text of every {@code value} entry normalized
+	 */
 	@SuppressWarnings( "unchecked" )
 	private static Object normalizeText( Object value, boolean indentation, boolean strict ) {
 		Object normalized = normalize( value, strict );
@@ -105,6 +120,14 @@ final class FormattedAst {
 		return normalized;
 	}
 
+	/**
+	 * Tells whether a template body item is only whitespace that separates statements: a buffer output of an empty or blank string literal that is
+	 * empty or contains a line break. Such items carry no meaning and the formatter may add or remove them.
+	 *
+	 * @param item an item of an AST list
+	 *
+	 * @return true if the item is structural whitespace
+	 */
 	private static boolean isStructuralWhitespace( Object item ) {
 		return item instanceof Map<?, ?> map
 		    && "BoxBufferOutput".equals( map.get( "ASTType" ) )

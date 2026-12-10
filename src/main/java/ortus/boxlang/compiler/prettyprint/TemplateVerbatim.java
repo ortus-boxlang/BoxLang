@@ -49,7 +49,19 @@ final class TemplateVerbatim {
 	/** Text nodes that open, close or sit inside a verbatim element */
 	private final Set<BoxNode>		verbatimTexts	= Collections.newSetFromMap( new IdentityHashMap<>() );
 
+	/**
+	 * One template text node in source order.
+	 *
+	 * @param node      the text node
+	 * @param openAfter whether a {@code pre} or {@code textarea} element is still open after this node
+	 */
 	private record Text( BoxNode node, boolean openAfter ) {
+	}
+
+	/**
+	 * Creates an empty analysis; {@link #of(BoxNode)} is the only caller and fills it in.
+	 */
+	private TemplateVerbatim() {
 	}
 
 	/**

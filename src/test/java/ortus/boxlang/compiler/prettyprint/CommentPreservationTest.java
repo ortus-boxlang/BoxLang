@@ -53,9 +53,22 @@ import ortus.boxlang.compiler.prettyprint.config.Config;
 @DisplayName( "Comments are kept wherever they are written" )
 public class CommentPreservationTest extends PrettyPrintTest {
 
+	/**
+	 * Directory holding the comment position fixtures, one source file per comment position.
+	 */
 	private static final Path		FIXTURES	= Paths.get( TEST_RESOURCES_PATH, "comment_positions" );
+	/**
+	 * Matches the {@code KEEPnn} marker that every comment in a fixture carries.
+	 */
 	private static final Pattern	MARKER		= Pattern.compile( "KEEP\\d+" );
 
+	/**
+	 * Lists every fixture file twice, once for the default config and once for the config without semicolons.
+	 *
+	 * @return arguments of fixture file name and config name
+	 *
+	 * @throws IOException if the fixture directory cannot be listed
+	 */
 	static Stream<Arguments> fixtures() throws IOException {
 		List<Arguments> arguments = new ArrayList<>();
 		try ( Stream<Path> files = Files.list( FIXTURES ) ) {
@@ -67,6 +80,15 @@ public class CommentPreservationTest extends PrettyPrintTest {
 		return arguments.stream();
 	}
 
+	/**
+	 * Formats one fixture and checks that every comment marker survives exactly once, that the output parses to the same AST, passes the
+	 * formatter's own verification and formats to itself (BL-2859).
+	 *
+	 * @param fixture the fixture file name; its extension selects the language and whether it is a class
+	 * @param configName {@code default} or {@code no semicolons}, the config to format with
+	 *
+	 * @throws IOException if the fixture cannot be read
+	 */
 	@ParameterizedTest( name = "{0} ({1})" )
 	@MethodSource( "fixtures" )
 	public void commentsSurviveFormatting( String fixture, String configName ) throws IOException {
@@ -96,6 +118,13 @@ public class CommentPreservationTest extends PrettyPrintTest {
 		assertWithMessage( "formatting is not idempotent" ).that( normalizeLineEndings( twice ) ).isEqualTo( normalizeLineEndings( once ) );
 	}
 
+	/**
+	 * Finds the comment markers in a text.
+	 *
+	 * @param text the source or formatted text to scan
+	 *
+	 * @return every {@code KEEPnn} marker in order of appearance, repeated ones included
+	 */
 	private static List<String> markers( String text ) {
 		List<String>	found	= new ArrayList<>();
 		Matcher			matcher	= MARKER.matcher( text );
@@ -105,6 +134,12 @@ public class CommentPreservationTest extends PrettyPrintTest {
 		return found;
 	}
 
+	/**
+	 * Guards the fixture set itself: there must be at least 100 BoxLang and 100 CFScript fixtures, so the parameterized test cannot pass by finding
+	 * nothing to format.
+	 *
+	 * @throws IOException if the fixture directory cannot be listed
+	 */
 	@org.junit.jupiter.api.Test
 	@DisplayName( "there are comment position fixtures for both languages" )
 	public void fixturesExist() throws IOException {
