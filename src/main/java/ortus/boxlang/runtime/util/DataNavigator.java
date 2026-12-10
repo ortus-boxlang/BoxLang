@@ -443,7 +443,8 @@ public class DataNavigator {
 		public Object getOrThrow( String... key ) {
 			Object result = this.get( key );
 			if ( result == null ) {
-				throw new BoxRuntimeException( "The key [" + key + "] does not exist in the json contents. Top level keys are: " + this.config.keySet() );
+				throw new BoxRuntimeException(
+				    "The key [" + String.join( ".", key ) + "] does not exist in the json contents. Top level keys are: " + this.config.keySet() );
 			}
 			return result;
 		}
