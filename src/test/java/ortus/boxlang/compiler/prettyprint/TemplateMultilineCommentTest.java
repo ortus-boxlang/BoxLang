@@ -35,9 +35,17 @@ import ortus.boxlang.compiler.prettyprint.config.Config;
  */
 public class TemplateMultilineCommentTest {
 
+	/** Source type of the BoxLang template cases. */
 	private static final BoxSourceType	BX	= BoxSourceType.BOXTEMPLATE;
+	/** Source type of the CFML template cases. */
 	private static final BoxSourceType	CF	= BoxSourceType.CFTEMPLATE;
 
+	/**
+	 * Synthetic multi-line comments: deeper or shallower continuation lines than the comment start, column zero, between tags, in {@code if}
+	 * and {@code loop} bodies, banners, blank lines, trailing blanks, commented-out markup, consecutive comments, after text and in a component.
+	 *
+	 * @return the cases as {@code name, source type, classOrInterface, source}
+	 */
 	static Stream<Arguments> cases() {
 		return Stream.of(
 		    Arguments.of( "indented comment with deeper lines bx", BX, false, """
@@ -227,6 +235,17 @@ public class TemplateMultilineCommentTest {
 		);
 	}
 
+	/**
+	 * Verifies every {@code KEEP} line of a multi-line comment is printed exactly as written by the default config, so continuation line
+	 * indentation neither shrinks nor grows, and the shared round-trip checks (including idempotency) hold (BL-2859).
+	 *
+	 * @param name             the case name, shown in the test report
+	 * @param type             the source type
+	 * @param classOrInterface whether the source is a class or an interface
+	 * @param source           the template source
+	 *
+	 * @throws IOException if the formatter fails
+	 */
 	@ParameterizedTest( name = "{0} (default config)" )
 	@MethodSource( "cases" )
 	void defaultConfig( String name, BoxSourceType type, boolean classOrInterface, String source ) throws IOException {
@@ -239,6 +258,16 @@ public class TemplateMultilineCommentTest {
 		}
 	}
 
+	/**
+	 * Verifies a multi-line comment survives the shared round-trip checks, idempotency included, with {@code indent_content} (BL-2859).
+	 *
+	 * @param name             the case name, shown in the test report
+	 * @param type             the source type
+	 * @param classOrInterface whether the source is a class or an interface
+	 * @param source           the template source
+	 *
+	 * @throws IOException if the formatter fails
+	 */
 	@ParameterizedTest( name = "{0} (indent_content)" )
 	@MethodSource( "cases" )
 	void indentContent( String name, BoxSourceType type, boolean classOrInterface, String source ) throws IOException {

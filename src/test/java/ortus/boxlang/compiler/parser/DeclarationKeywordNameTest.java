@@ -71,11 +71,11 @@ public class DeclarationKeywordNameTest {
 	 * Checks that a declaration with an operator-named variable parses as one assignment that carries its {@code var} or {@code final} modifier, and
 	 * that no modifier is read as a variable of its own (BL-2859).
 	 *
-	 * @param label the description of the source kind, used in the test name
-	 * @param type  the source type to parse
+	 * @param label   the description of the source kind, used in the test name
+	 * @param type    the source type to parse
 	 * @param isClass whether the source is a class
-	 * @param code the source text containing the declaration
-	 * @param word the operator word used as the variable name
+	 * @param code    the source text containing the declaration
+	 * @param word    the operator word used as the variable name
 	 *
 	 * @throws IOException if the parser cannot read the source
 	 */

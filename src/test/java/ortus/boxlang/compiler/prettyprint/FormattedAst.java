@@ -99,7 +99,7 @@ final class FormattedAst {
 	 *
 	 * @param value       the AST value holding the text, normalized recursively
 	 * @param indentation true to collapse only the indentation around line breaks (buffer output), false to collapse every whitespace run to one
-	 *                     space (documentation)
+	 *                    space (documentation)
 	 * @param strict      whether the strict comparison is in effect, passed through to {@link #normalize(Object, boolean)}
 	 *
 	 * @return the value with the text of every {@code value} entry normalized

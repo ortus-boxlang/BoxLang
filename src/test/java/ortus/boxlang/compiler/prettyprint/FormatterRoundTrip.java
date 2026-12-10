@@ -34,23 +34,21 @@ import ortus.boxlang.compiler.prettyprint.config.Config;
 /**
  * The checks every formatted file must pass, shared by the formatter regression tests: the output parses, means the
  * same as the input (the AST is equal once positions, comments and structural template whitespace are ignored), no
- * comment is lost, formatting the output changes nothing, and no line ends in blanks outside {@code 
- * 
- * 
-
-<pre>
- * } and
- * {@code <textarea>}.
+ * comment is lost, formatting the output changes nothing, and no line ends in blanks outside the {@code pre} and
+ * {@code textarea} elements.
  */
 final class FormatterRoundTrip {
 
-	/** A comment marker the tests put in their sources: it must survive formatting */
+	/** A comment marker the tests put in their sources, which must survive formatting. */
 	private static final Pattern	MARKER				= Pattern.compile( "KEEP\\w*" );
-	/** Blanks before a line break */
+	/** Blanks before a line break. */
 	private static final Pattern	TRAILING_BLANKS		= Pattern.compile( "[ \\t]+(?:\\r\\n|\\r|\\n)" );
-	/** Elements whose whitespace is content */
+	/** Elements whose whitespace is content, so trailing blanks inside them are allowed. */
 	private static final Pattern	VERBATIM_ELEMENT	= Pattern.compile( "<(pre|textarea)\\b.*?</\\1\\s*>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL );
 
+	/**
+	 * Utility class, never instantiated.
+	 */
 	private FormatterRoundTrip() {
 	}
 
@@ -66,14 +64,18 @@ final class FormatterRoundTrip {
 	}
 
 	/**
-	 * Formats a source and runs every check on the result.
+	 * Formats a source and runs every check on the result: both passes parse, the AST is unchanged, no {@code KEEP} marker
+	 * comment is lost, a second pass is idempotent and the output has no trailing blanks outside verbatim elements. This
+	 * guards the BL-2859 formatter findings (https://ortussolutions.atlassian.net/browse/BL-2859).
 	 *
 	 * @param type             the source type
 	 * @param classOrInterface whether the source is a class or an interface
 	 * @param source           the source
 	 * @param config           the formatter config
 	 *
-	 * @return the formatted source
+	 * @return the formatted source, with normalized line endings
+	 *
+	 * @throws IOException if the formatter fails to read or write its content
 	 */
 	static String check( BoxSourceType type, boolean classOrInterface, String source, Config config ) throws IOException {
 		Parser			parser		= new Parser();
@@ -102,12 +104,7 @@ final class FormatterRoundTrip {
 	}
 
 	/**
-	 * The text of a {@code 
-	 * 
-	 * 
-	
-	<pre>
-	 * } or {@code <textarea>} element, from its opening tag to its closing tag, as printed.
+	 * The text of a {@code pre} or {@code textarea} element, from its opening tag to its closing tag, as printed.
 	 *
 	 * @param output the formatted source
 	 * @param tag    "pre" or "textarea"
@@ -120,6 +117,13 @@ final class FormatterRoundTrip {
 		return matcher.group();
 	}
 
+	/**
+	 * Collects the comment markers a source carries.
+	 *
+	 * @param source the source text
+	 *
+	 * @return every {@code KEEP} marker in the source, in order of appearance
+	 */
 	private static List<String> markers( String source ) {
 		List<String>	markers	= new ArrayList<>();
 		Matcher			matcher	= MARKER.matcher( source );
@@ -129,11 +133,24 @@ final class FormatterRoundTrip {
 		return markers;
 	}
 
+	/**
+	 * Normalizes every line ending to {@code \n} so output compares independent of the platform.
+	 *
+	 * @param text the text to normalize
+	 *
+	 * @return the text with {@code \n} line endings only
+	 */
 	private static String lineEndings( String text ) {
 		return text.replace( "\r\n", "\n" ).replace( "\r", "\n" );
 	}
 
-	/** The shared AST normalization, see {@link FormatVerifier}. */
+	/**
+	 * Normalizes an AST map for comparison by delegating to the shared {@link FormatVerifier#normalize(Object)}.
+	 *
+	 * @param value the AST map, or a nested value of it
+	 *
+	 * @return the normalized value, with positions, comments and structural whitespace removed
+	 */
 	static Object normalize( Object value ) {
 		return FormatVerifier.normalize( value );
 	}

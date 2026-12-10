@@ -32,9 +32,18 @@ import ortus.boxlang.compiler.parser.BoxSourceType;
  */
 public class TemplateCommentPreservationTest {
 
+	/** Source type of the BoxLang template cases. */
 	private static final BoxSourceType	BX	= BoxSourceType.BOXTEMPLATE;
+	/** Source type of the CFML template cases. */
 	private static final BoxSourceType	CF	= BoxSourceType.CFTEMPLATE;
 
+	/**
+	 * Synthetic cases with a {@code KEEPnn} comment in each position: around {@code set}, in {@code if}/{@code else}/{@code elseif}, loops,
+	 * output, text, {@code try}, {@code switch}, {@code savecontent}, {@code silent}, functions, queries, nested and multi-line comments, and
+	 * before, inside and between the members of a CF tag component or interface.
+	 *
+	 * @return the cases as {@code name, source type, classOrInterface, source}
+	 */
 	static Stream<Arguments> cases() {
 		return Stream.of(
 		    Arguments.of( "comment before set bx", BX, false, """
@@ -429,12 +438,32 @@ public class TemplateCommentPreservationTest {
 		);
 	}
 
+	/**
+	 * Verifies no template comment is lost, moved out of its code or made unstable by the default config (BL-2859).
+	 *
+	 * @param name             the case name, shown in the test report
+	 * @param type             the source type
+	 * @param classOrInterface whether the source is a class or an interface
+	 * @param source           the template source
+	 *
+	 * @throws IOException if the formatter fails
+	 */
 	@ParameterizedTest( name = "{0} (default config)" )
 	@MethodSource( "cases" )
 	void defaultConfig( String name, BoxSourceType type, boolean classOrInterface, String source ) throws IOException {
 		FormatterRoundTrip.check( type, classOrInterface, source, new ortus.boxlang.compiler.prettyprint.config.Config() );
 	}
 
+	/**
+	 * Verifies the same comment guarantees when {@code indent_content} re-indents template text (BL-2859).
+	 *
+	 * @param name             the case name, shown in the test report
+	 * @param type             the source type
+	 * @param classOrInterface whether the source is a class or an interface
+	 * @param source           the template source
+	 *
+	 * @throws IOException if the formatter fails
+	 */
 	@ParameterizedTest( name = "{0} (indent_content)" )
 	@MethodSource( "cases" )
 	void indentContent( String name, BoxSourceType type, boolean classOrInterface, String source ) throws IOException {

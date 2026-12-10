@@ -60,9 +60,9 @@ public class DeclarationCommentOutputTest extends PrettyPrintTest {
 	/**
 	 * Formats class source and asserts that the output parses, passes the formatter's own verification and formats to itself.
 	 *
-	 * @param source the class source to format
+	 * @param source     the class source to format
 	 * @param semicolons whether the formatter prints semicolons
-	 * @param type the source type of the source
+	 * @param type       the source type of the source
 	 *
 	 * @return the formatted source without a trailing newline
 	 *

@@ -84,7 +84,7 @@ public class CommentPreservationTest extends PrettyPrintTest {
 	 * Formats one fixture and checks that every comment marker survives exactly once, that the output parses to the same AST, passes the
 	 * formatter's own verification and formats to itself (BL-2859).
 	 *
-	 * @param fixture the fixture file name; its extension selects the language and whether it is a class
+	 * @param fixture    the fixture file name; its extension selects the language and whether it is a class
 	 * @param configName {@code default} or {@code no semicolons}, the config to format with
 	 *
 	 * @throws IOException if the fixture cannot be read

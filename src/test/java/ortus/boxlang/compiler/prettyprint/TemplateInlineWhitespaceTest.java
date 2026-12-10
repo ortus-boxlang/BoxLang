@@ -41,7 +41,7 @@ import ortus.boxlang.compiler.prettyprint.config.Config;
  */
 public class TemplateInlineWhitespaceTest {
 
-	/** a wrapper per body kind; %s is the body content, the second body is only used by the else-like wrappers */
+	/** Wrappers per body kind, as a name and a template where {@code %s} is the body content. */
 	private static final List<String[]>	WRAPPERS	= List.of(
 	    new String[] { "then body", "<IF x>\n\t%s\n</IF>\n" },
 	    new String[] { "else body", "<IF x>\n\tfirst\n<ELSE>\n\t\t%s\n</IF>\n" },
@@ -57,7 +57,7 @@ public class TemplateInlineWhitespaceTest {
 	    new String[] { "nested body",
 	        "<IF x>\n\t<LOOP array=\"#a#\" item=\"i\">\n\t\t<IF y>\n\t\t\tfirst\n\t\t<ELSE>\n\t\t\t%s\n\t\t</IF>\n\t</LOOP>\n</IF>\n" } );
 
-	/** the body content: a name, the source, and a regex the formatted output must match */
+	/** Body contents, each as a name, the source and a regex the formatted output must match (null when only the shared checks apply). */
 	private static final List<String[]>	CONTENTS	= List.of(
 	    new String[] { "expression then tag", "#a# <DUMP var=\"#b#\">", "#a# <(?:cf|bx:)dump" },
 	    new String[] { "tag then expression", "<DUMP var=\"#b#\"> #a#", "dump[^>]*> #a#" },
@@ -71,6 +71,11 @@ public class TemplateInlineWhitespaceTest {
 	    new String[] { "leading space", " <DUMP var=\"#b#\">", null },
 	    new String[] { "trailing space", "<DUMP var=\"#b#\"> ", null } );
 
+	/**
+	 * Crosses every body wrapper with every body content in a BoxLang and a CFML variant.
+	 *
+	 * @return the cases as {@code name, source type, source, expected output regex}
+	 */
 	static Stream<Arguments> cases() {
 		Stream.Builder<Arguments> cases = Stream.builder();
 		for ( String[] wrapper : WRAPPERS ) {
@@ -85,6 +90,16 @@ public class TemplateInlineWhitespaceTest {
 		return cases.build();
 	}
 
+	/**
+	 * Builds a template source from a wrapper and a body: the neutral upper case tags (such as {@code <IF>}) are renamed to the
+	 * {@code bx:} or {@code cf} form of the dialect.
+	 *
+	 * @param dialect {@code bx} or {@code cf}
+	 * @param wrapper the wrapper template, with {@code %s} where the body goes
+	 * @param content the body content
+	 *
+	 * @return the template source
+	 */
 	private static String source( String dialect, String wrapper, String content ) {
 		String	text	= "<OUTPUT>\n" + wrapper.replace( "%s", content ) + "</OUTPUT>\n";
 		boolean	bx		= dialect.equals( "bx" );
@@ -97,18 +112,48 @@ public class TemplateInlineWhitespaceTest {
 		return text;
 	}
 
+	/**
+	 * Verifies the whitespace between inline content in a body survives the default config (BL-2859).
+	 *
+	 * @param name     the case name, shown in the test report
+	 * @param type     the source type
+	 * @param source   the template source
+	 * @param expected a regex the output must match, or null when only the shared checks apply
+	 *
+	 * @throws IOException if the formatter fails
+	 */
 	@ParameterizedTest( name = "{0} (default config)" )
 	@MethodSource( "cases" )
 	void defaultConfig( String name, BoxSourceType type, String source, String expected ) throws IOException {
 		assertKept( type, source, expected, new Config() );
 	}
 
+	/**
+	 * Verifies the whitespace between inline content in a body survives {@code indent_content} (BL-2859).
+	 *
+	 * @param name     the case name, shown in the test report
+	 * @param type     the source type
+	 * @param source   the template source
+	 * @param expected a regex the output must match, or null when only the shared checks apply
+	 *
+	 * @throws IOException if the formatter fails
+	 */
 	@ParameterizedTest( name = "{0} (indent_content)" )
 	@MethodSource( "cases" )
 	void indentContent( String name, BoxSourceType type, String source, String expected ) throws IOException {
 		assertKept( type, source, expected, FormatterRoundTrip.indentContentConfig() );
 	}
 
+	/**
+	 * Formats the source with the shared checks and asserts the output matches the expected pattern, when there is one.
+	 *
+	 * @param type     the source type
+	 * @param source   the template source
+	 * @param expected a regex the output must match, or null when only the shared checks apply
+	 * @param config   the formatter config
+	 *
+	 * @throws IOException if the formatter fails
+	 */
 	private static void assertKept( BoxSourceType type, String source, String expected, Config config ) throws IOException {
 		String output = FormatterRoundTrip.check( type, false, source, config );
 		if ( expected != null ) {

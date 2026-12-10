@@ -44,14 +44,24 @@ import ortus.boxlang.runtime.BoxRuntime;
 @DisplayName( "Formatter CLI tests" )
 public class PrettyPrintCliTest {
 
-	/** Not formatted: no spaces, one line */
+	/**
+	 * A class on one line without spaces, so the formatter always changes it.
+	 */
 	private static final String	UNFORMATTED_CLASS	= "class{function foo(){return 1}}";
-	/** A syntax error in the middle of a class: formatting its partial AST would produce different code */
+	/**
+	 * A class with a syntax error in the middle: formatting its partial AST would produce different code, so the CLI must never write it.
+	 */
 	private static final String	BROKEN_CLASS		= "class {\n\tfunction f() {\n\t\tvar x = 1\n\t\tif ( x == ) {\n\t\t\tfoo(\n\t}\n\n\tfunction g() {\n\t\treturn 2\n\t}\n}\n";
 
+	/**
+	 * Scratch folder JUnit creates per test and deletes afterwards; holds every source, target and config file of the test.
+	 */
 	@TempDir
 	Path						tempDir;
 
+	/**
+	 * Boots the BoxLang runtime once, which the parser and formatter need before they can run.
+	 */
 	@BeforeAll
 	public static void setUp() {
 		BoxRuntime.getInstance( true );
@@ -59,10 +69,21 @@ public class PrettyPrintCliTest {
 
 	/**
 	 * The result of one CLI run.
+	 *
+	 * @param exitCode the exit code {@code PrettyPrint.run} returned
+	 * @param out      everything the run printed to its standard output
+	 * @param err      everything the run printed to its standard error
 	 */
 	private record CliResult( int exitCode, String out, String err ) {
 	}
 
+	/**
+	 * Runs the formatter CLI in process and captures its exit code and both output streams.
+	 *
+	 * @param args the command line arguments, as they would follow {@code boxlang format}
+	 *
+	 * @return the exit code and the captured output
+	 */
 	private CliResult cli( String... args ) {
 		ByteArrayOutputStream	stdout	= new ByteArrayOutputStream();
 		ByteArrayOutputStream	stderr	= new ByteArrayOutputStream();
@@ -70,7 +91,13 @@ public class PrettyPrintCliTest {
 		return new CliResult( code, stdout.toString( StandardCharsets.UTF_8 ), stderr.toString( StandardCharsets.UTF_8 ) );
 	}
 
-	/** A config file that does not depend on the machine: unix newlines, no semicolons, templates on */
+	/**
+	 * Writes, once per test, a config file that does not depend on the machine: unix newlines, no semicolons, templates on.
+	 *
+	 * @return the path of the config file
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	private Path config() throws IOException {
 		Path configFile = this.tempDir.resolve( "test-config.json" );
 		if ( !Files.exists( configFile ) ) {
@@ -79,6 +106,16 @@ public class PrettyPrintCliTest {
 		return configFile;
 	}
 
+	/**
+	 * Writes a UTF-8 file below the temp folder, creating missing parent folders.
+	 *
+	 * @param relativePath the path of the file relative to the temp folder
+	 * @param content      the text to write
+	 *
+	 * @return the path of the written file
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	private Path write( String relativePath, String content ) throws IOException {
 		Path file = this.tempDir.resolve( relativePath );
 		Files.createDirectories( file.getParent() );
@@ -86,11 +123,28 @@ public class PrettyPrintCliTest {
 		return file;
 	}
 
+	/**
+	 * Reads a file as UTF-8 text.
+	 *
+	 * @param file the file to read
+	 *
+	 * @return the content of the file
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	private String read( Path file ) throws IOException {
 		return Files.readString( file, StandardCharsets.UTF_8 );
 	}
 
-	/** The source as the formatter prints it, so a file with that content is already formatted */
+	/**
+	 * Formats the source with the CLI, so a file with the returned content is already formatted for the test config.
+	 *
+	 * @param source the code to format, written to a scratch {@code .bx} file
+	 *
+	 * @return the text the formatter prints for the source
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	private String formatted( String source ) throws IOException {
 		Path	scratch	= this.tempDir.resolve( "scratch-" + System.nanoTime() );
 		Path	file	= scratch.resolve( "scratch.bx" );
@@ -102,6 +156,12 @@ public class PrettyPrintCliTest {
 
 	// ---- syntax errors are never written -------------------------------------------------------------------------------------------
 
+	/**
+	 * Verifies that a file with syntax errors is left byte for byte unchanged, reported on stderr, counted as failed and that the other files are still formatted.
+	 * Guards against writing the output of a partial AST (BL-2859).
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "a file with syntax errors is left byte for byte unchanged and the other files are still formatted" )
 	public void testBrokenFileIsNeverWritten() throws IOException {
@@ -120,6 +180,11 @@ public class PrettyPrintCliTest {
 		assertThat( result.out() ).contains( "1 failed" );
 	}
 
+	/**
+	 * Verifies that the syntax error report names the line of the problem, so the user can find it.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "the syntax error report names the line of the problem" )
 	public void testSyntaxErrorReportHasLineNumber() throws IOException {
@@ -130,6 +195,11 @@ public class PrettyPrintCliTest {
 		assertThat( result.err() ).containsMatch( "Line: \\d+" );
 	}
 
+	/**
+	 * Verifies that {@code --check} reports a file with syntax errors as a failure and not as a file that merely needs formatting, and does not touch it.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "check mode reports a file with syntax errors as a failure, not as a file that needs formatting" )
 	public void testBrokenFileInCheckMode() throws IOException {
@@ -144,6 +214,11 @@ public class PrettyPrintCliTest {
 		assertThat( read( broken ) ).isEqualTo( BROKEN_CLASS );
 	}
 
+	/**
+	 * Verifies that printing to stdout with {@code --overwrite false} prints no code for a file with syntax errors.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "printing to stdout never prints code for a file with syntax errors" )
 	public void testBrokenFileInStdoutMode() throws IOException {
@@ -157,6 +232,11 @@ public class PrettyPrintCliTest {
 		assertThat( result.err() ).contains( "syntax error" );
 	}
 
+	/**
+	 * Verifies that a broken file given with {@code --target} creates no output file.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "a broken file given with --target does not create an output file" )
 	public void testBrokenFileWithTarget() throws IOException {
@@ -172,6 +252,12 @@ public class PrettyPrintCliTest {
 
 	// ---- one failing file does not stop the run ------------------------------------------------------------------------------------
 
+	/**
+	 * Verifies that every file is processed when several of them fail, including files in sub folders, and that the summary counts them.
+	 * Guards against one bad file stopping the run (BL-2859).
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "every file is processed even when several of them fail" )
 	public void testFailuresDoNotAbortTheRun() throws IOException {
@@ -188,6 +274,11 @@ public class PrettyPrintCliTest {
 		assertThat( result.out() ).contains( "Processed 4 file(s): 2 formatted, 0 unchanged, 2 failed" );
 	}
 
+	/**
+	 * Verifies that the summary line counts formatted, unchanged and failed files separately.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "the summary counts formatted, unchanged and failed files" )
 	public void testSummaryCounts() throws IOException {
@@ -201,6 +292,11 @@ public class PrettyPrintCliTest {
 		assertThat( result.exitCode() ).isEqualTo( 1 );
 	}
 
+	/**
+	 * Verifies that an already formatted file is reported as unchanged and is not rewritten: its modification time stays the same.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "only files that changed are reported as formatted, and an already formatted file is not rewritten" )
 	public void testUnchangedFileIsNotRewritten() throws IOException {
@@ -217,6 +313,11 @@ public class PrettyPrintCliTest {
 		assertThat( read( file ) ).isEqualTo( content );
 	}
 
+	/**
+	 * Verifies that a successful run exits 0, announces the formatted file on stdout and writes nothing to stderr.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "a successful run exits 0 and writes nothing to stderr" )
 	public void testSuccessfulRunIsQuiet() throws IOException {
@@ -231,6 +332,11 @@ public class PrettyPrintCliTest {
 
 	// ---- option handling -----------------------------------------------------------------------------------------------------------
 
+	/**
+	 * Verifies that the {@code --overwrite=false} form prints the formatted code to stdout and leaves the file unchanged.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "--overwrite=false (equals form) prints and does not modify the file" )
 	public void testOverwriteEqualsFalse() throws IOException {
@@ -244,6 +350,11 @@ public class PrettyPrintCliTest {
 		assertThat( result.out() ).contains( "function foo()" );
 	}
 
+	/**
+	 * Verifies that {@code --overwrite} accepts only {@code true} or {@code false}, and that a bad value touches no file.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "--overwrite only accepts true or false" )
 	public void testOverwriteRejectsOtherValues() throws IOException {
@@ -256,6 +367,12 @@ public class PrettyPrintCliTest {
 		assertThat( read( file ) ).isEqualTo( UNFORMATTED_CLASS );
 	}
 
+	/**
+	 * Verifies that an unknown option is an error that points to {@code --help} and that no file is touched.
+	 * Guards against typos being silently ignored (BL-2859).
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "an unknown option is an error and no file is touched" )
 	public void testUnknownOptionIsRejected() throws IOException {
@@ -269,6 +386,11 @@ public class PrettyPrintCliTest {
 		assertThat( read( file ) ).isEqualTo( UNFORMATTED_CLASS );
 	}
 
+	/**
+	 * Verifies that a misspelled option is rejected even when it is the last argument, so {@code --overwite=false} cannot cause an overwrite.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "a misspelled option is not silently ignored, even when it comes last" )
 	public void testMisspelledOptionIsRejected() throws IOException {
@@ -281,6 +403,11 @@ public class PrettyPrintCliTest {
 		assertThat( read( file ) ).isEqualTo( UNFORMATTED_CLASS );
 	}
 
+	/**
+	 * Verifies that every value option reports {@code requires a value} when its value is missing, including when the next argument is another option.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "an option without its value is an error" )
 	public void testOptionWithoutValueIsRejected() throws IOException {
@@ -300,6 +427,11 @@ public class PrettyPrintCliTest {
 		assertThat( read( file ) ).isEqualTo( UNFORMATTED_CLASS );
 	}
 
+	/**
+	 * Verifies that a bare path argument is an error that points to {@code --source}.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "a positional argument is an error that points to --source" )
 	public void testPositionalArgumentIsRejected() throws IOException {
@@ -312,6 +444,11 @@ public class PrettyPrintCliTest {
 		assertThat( read( file ) ).isEqualTo( UNFORMATTED_CLASS );
 	}
 
+	/**
+	 * Verifies that {@code --source}, {@code --excludes}, {@code --config} and {@code --target} all accept the {@code --name=value} form.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "every value option accepts the --name=value form" )
 	public void testEqualsFormForEveryValueOption() throws IOException {
@@ -332,6 +469,11 @@ public class PrettyPrintCliTest {
 		assertThat( read( this.tempDir.resolve( "src/keep.bx" ) ) ).isEqualTo( UNFORMATTED_CLASS );
 	}
 
+	/**
+	 * Verifies that {@code -c} accepts both {@code -c value} and {@code -c=value} and that the config is applied.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "-c accepts both '-c value' and '-c=value'" )
 	public void testShortConfigOption() throws IOException {
@@ -348,6 +490,11 @@ public class PrettyPrintCliTest {
 		assertThat( result.out() ).contains( "\n  function foo()" );
 	}
 
+	/**
+	 * Verifies that option names are case insensitive, that boolean flags accept {@code true} or {@code false} and that other values are rejected.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "option names are case insensitive and boolean flags accept true or false" )
 	public void testCaseInsensitiveOptionsAndBooleanFlagValues() throws IOException {
@@ -367,6 +514,11 @@ public class PrettyPrintCliTest {
 		assertThat( result.err() ).contains( "accepts true or false" );
 	}
 
+	/**
+	 * Verifies that {@code --no-verify} is accepted and files are still formatted.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "--no-verify is accepted and files are still formatted" )
 	public void testNoVerifyIsAccepted() throws IOException {
@@ -378,6 +530,9 @@ public class PrettyPrintCliTest {
 		assertThat( read( file ) ).isNotEqualTo( UNFORMATTED_CLASS );
 	}
 
+	/**
+	 * Verifies that {@code --help} and {@code -h} exit 0 and that the help text documents {@code --no-verify} and the {@code --name=value} form.
+	 */
 	@Test
 	@DisplayName( "--help still works and exits 0" )
 	public void testHelp() {
@@ -389,6 +544,11 @@ public class PrettyPrintCliTest {
 		assertThat( cli( "-h" ).exitCode() ).isEqualTo( 0 );
 	}
 
+	/**
+	 * Verifies that a source path that does not exist is an error and that nothing is formatted, not even the existing file next to it.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "a source path that does not exist is an error and nothing is formatted" )
 	public void testMissingSourceIsRejected() throws IOException {
@@ -401,6 +561,11 @@ public class PrettyPrintCliTest {
 		assertThat( read( file ) ).isEqualTo( UNFORMATTED_CLASS );
 	}
 
+	/**
+	 * Verifies that a folder without source files prints {@code No files to format} and exits 0.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "a folder without source files says so and exits 0" )
 	public void testNoFilesMessage() throws IOException {
@@ -412,6 +577,11 @@ public class PrettyPrintCliTest {
 		assertThat( result.out() ).contains( "No files to format" );
 	}
 
+	/**
+	 * Verifies that a file listed twice in {@code --source} is formatted only once.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "a file listed twice is formatted once" )
 	public void testDuplicateSourcesAreProcessedOnce() throws IOException {
@@ -422,6 +592,12 @@ public class PrettyPrintCliTest {
 		assertThat( result.out() ).contains( "Processed 1 file(s): 1 formatted" );
 	}
 
+	/**
+	 * Verifies that a file that is not valid UTF-8 is reported as a failure, left byte for byte unchanged, and does not stop the run.
+	 * Guards against the CLI crashing or corrupting such a file (BL-2859).
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "a file that cannot be read reports an error, is left unchanged and the run continues" )
 	public void testUnreadableFileIsAFailureNotACrash() throws IOException {
@@ -441,6 +617,11 @@ public class PrettyPrintCliTest {
 
 	// ---- check mode ----------------------------------------------------------------------------------------------------------------
 
+	/**
+	 * Verifies that {@code --check} exits 0 when every file is formatted and reports the counts.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "check mode exits 0 when every file is formatted and does not modify anything" )
 	public void testCheckModePassing() throws IOException {
@@ -452,6 +633,11 @@ public class PrettyPrintCliTest {
 		assertThat( result.out() ).contains( "Checked 1 file(s): 0 need formatting, 1 already formatted, 0 failed" );
 	}
 
+	/**
+	 * Verifies that {@code --check} exits 1, names each file that needs formatting and modifies none of them.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "check mode exits 1 and names each file that needs formatting, without modifying them" )
 	public void testCheckModeFailing() throws IOException {
@@ -469,6 +655,11 @@ public class PrettyPrintCliTest {
 		assertThat( read( done ) ).isEqualTo( doneContent );
 	}
 
+	/**
+	 * Verifies that check mode agrees with format mode: a file fails the check, passes it after the format run, and still passes on the next check.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "check mode agrees with format mode: a file the formatter just wrote passes the check" )
 	public void testCheckPassesAfterFormat() throws IOException {
@@ -481,6 +672,12 @@ public class PrettyPrintCliTest {
 
 	// ---- writing -------------------------------------------------------------------------------------------------------------------
 
+	/**
+	 * Verifies that writing files leaves no temporary files behind, also when another file in the run failed.
+	 * Guards against the atomic write leaking its temp file (BL-2859).
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "writing a file leaves no temporary files behind" )
 	public void testNoTemporaryFilesRemain() throws IOException {
@@ -496,6 +693,11 @@ public class PrettyPrintCliTest {
 		}
 	}
 
+	/**
+	 * Verifies that rewriting a file keeps its POSIX permissions. Skipped on file systems without POSIX attributes.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "writing a file keeps its permissions" )
 	public void testPermissionsAreKept() throws IOException {
@@ -509,6 +711,11 @@ public class PrettyPrintCliTest {
 		assertThat( read( file ) ).isNotEqualTo( UNFORMATTED_CLASS );
 	}
 
+	/**
+	 * Verifies that writing through a symbolic link updates the real file and keeps the link. Skipped where links cannot be created.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "writing through a symbolic link updates the real file and keeps the link" )
 	public void testSymlinkIsKept() throws IOException {
@@ -527,6 +734,11 @@ public class PrettyPrintCliTest {
 		assertThat( read( link ) ).isEqualTo( read( real ) );
 	}
 
+	/**
+	 * Verifies that {@code --target} receives the formatted file and the source stays as it was.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "--target gets the formatted file and the source stays as it was" )
 	public void testTargetDirectory() throws IOException {
@@ -541,6 +753,11 @@ public class PrettyPrintCliTest {
 		assertThat( read( target.resolve( "ok.bx" ) ) ).contains( "function foo()" );
 	}
 
+	/**
+	 * Verifies that {@code .bx}, {@code .bxs}, {@code .bxm} and {@code .cfc} files are formatted in one run without errors.
+	 *
+	 * @throws IOException if a temporary file cannot be written or read.
+	 */
 	@Test
 	@DisplayName( "formatting a mix of file types works in one run" )
 	public void testMixedFileTypes() throws IOException {

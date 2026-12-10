@@ -30,19 +30,23 @@ import ortus.boxlang.compiler.parser.BoxSourceType;
 import ortus.boxlang.compiler.prettyprint.config.Config;
 
 /**
- * The content of {@code 
- * 
- * 
-
-<pre>
- * } and {@code <textarea>} is whitespace sensitive: formatting must print it exactly as written,
+ * The content of {@code pre} and {@code textarea} elements is whitespace sensitive: formatting must print it exactly as written,
  * in BoxLang and CFML templates, with and without {@code indent_content}. Every case is synthetic.
  */
 public class PreformattedContentTest {
 
+	/** Source type of the BoxLang template cases. */
 	private static final BoxSourceType	BX	= BoxSourceType.BOXTEMPLATE;
+	/** Source type of the CFML template cases. */
 	private static final BoxSourceType	CF	= BoxSourceType.CFTEMPLATE;
 
+	/**
+	 * Synthetic {@code pre} and {@code textarea} sources, each in a BoxLang and a CFML variant: indentation, trailing blanks, blank
+	 * lines, attributes, nesting in {@code div}, {@code if}, {@code loop} and {@code form}, inner tags, expressions, {@code set} inside,
+	 * comments before and inside, script-looking text, an empty {@code textarea}, an upper case tag and text after the element.
+	 *
+	 * @return the cases as {@code name, source type, element name, source}
+	 */
 	static Stream<Arguments> cases() {
 		return Stream.of(
 		    Arguments.of( "pre with indentation bx", BX, "pre", """
@@ -374,18 +378,50 @@ public class PreformattedContentTest {
 		);
 	}
 
+	/**
+	 * Verifies the content of a {@code pre} or {@code textarea} element is printed exactly as written by the default config, and the
+	 * shared round-trip checks hold (BL-2859: template whitespace must not change what the page renders).
+	 *
+	 * @param name   the case name, shown in the test report
+	 * @param type   the source type
+	 * @param tag    the verbatim element, {@code pre} or {@code textarea}
+	 * @param source the template source
+	 *
+	 * @throws IOException if the formatter fails
+	 */
 	@ParameterizedTest( name = "{0} (default config)" )
 	@MethodSource( "cases" )
 	void verbatimWithDefaultConfig( String name, BoxSourceType type, String tag, String source ) throws IOException {
 		assertVerbatim( type, tag, source, new Config() );
 	}
 
+	/**
+	 * Verifies the same verbatim guarantee when {@code indent_content} re-indents template text, the mode where a re-indenting printer
+	 * is most tempted to touch whitespace inside the element (BL-2859).
+	 *
+	 * @param name   the case name, shown in the test report
+	 * @param type   the source type
+	 * @param tag    the verbatim element, {@code pre} or {@code textarea}
+	 * @param source the template source
+	 *
+	 * @throws IOException if the formatter fails
+	 */
 	@ParameterizedTest( name = "{0} (indent_content)" )
 	@MethodSource( "cases" )
 	void verbatimWithIndentContent( String name, BoxSourceType type, String tag, String source ) throws IOException {
 		assertVerbatim( type, tag, source, FormatterRoundTrip.indentContentConfig() );
 	}
 
+	/**
+	 * Formats the source with the shared checks and asserts the verbatim element is identical to the one in the input.
+	 *
+	 * @param type   the source type
+	 * @param tag    the verbatim element, {@code pre} or {@code textarea}
+	 * @param source the template source
+	 * @param config the formatter config
+	 *
+	 * @throws IOException if the formatter fails
+	 */
 	private static void assertVerbatim( BoxSourceType type, String tag, String source, Config config ) throws IOException {
 		String output = FormatterRoundTrip.check( type, false, source, config );
 		assertThat( FormatterRoundTrip.element( output, tag ) ).isEqualTo( FormatterRoundTrip.element( source, tag ) );

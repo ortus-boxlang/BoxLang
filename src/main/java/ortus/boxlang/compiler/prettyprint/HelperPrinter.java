@@ -623,7 +623,12 @@ public class HelperPrinter {
 	}
 
 	/**
-	 * Prints a template statement that sits in or around a {@code <pre>}/{@code <textarea>} element exactly as written: its
+	 * Prints a template statement that sits in or around a {@code 
+	 * 
+	 * 
+	
+	<pre>
+	 * }/{@code <textarea>} element exactly as written: its
 	 * whitespace is content. Only the line break before the first part and after the last one is left to the structure
 	 * around it (the printer adds one there), so those are stripped to keep the output stable on a second pass.
 	 *

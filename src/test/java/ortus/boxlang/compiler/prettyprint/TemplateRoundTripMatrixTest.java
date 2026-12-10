@@ -34,9 +34,19 @@ import ortus.boxlang.compiler.prettyprint.config.Config;
  */
 public class TemplateRoundTripMatrixTest {
 
+	/** Source type of the BoxLang template cases. */
 	private static final BoxSourceType	BX	= BoxSourceType.BOXTEMPLATE;
+	/** Source type of the CFML template cases. */
 	private static final BoxSourceType	CF	= BoxSourceType.CFTEMPLATE;
 
+	/**
+	 * Synthetic template shapes: plain HTML, inline elements, outputs, {@code set}, {@code if}/{@code elseif}/{@code else}, loops, {@code output},
+	 * script, style and HTML comments, doctype, attributes, {@code try}/{@code catch}/{@code finally}, {@code savecontent}, queries, {@code switch}, functions,
+	 * includes, whitespace oddities (trailing blanks, tab-only lines, Windows line endings, no final newline), hash escapes, stray angle brackets
+	 * and CF tag components and an interface.
+	 *
+	 * @return the cases as {@code name, source type, classOrInterface, source}
+	 */
 	static Stream<Arguments> cases() {
 		return Stream.of(
 		    Arguments.of( "plain html bx", BX, false, """
@@ -829,18 +839,48 @@ public class TemplateRoundTripMatrixTest {
 		);
 	}
 
+	/**
+	 * Runs the shared round-trip checks (parse, same AST, no comment lost, idempotent, no trailing whitespace) with the default config.
+	 *
+	 * @param name             the case name, shown in the test report
+	 * @param type             the source type
+	 * @param classOrInterface whether the source is a class or an interface
+	 * @param source           the template source
+	 *
+	 * @throws IOException if the formatter fails
+	 */
 	@ParameterizedTest( name = "{0} (default config)" )
 	@MethodSource( "cases" )
 	void defaultConfig( String name, BoxSourceType type, boolean classOrInterface, String source ) throws IOException {
 		FormatterRoundTrip.check( type, classOrInterface, source, new Config() );
 	}
 
+	/**
+	 * Runs the shared round-trip checks with {@code indent_content}, the mode that re-indents template text.
+	 *
+	 * @param name             the case name, shown in the test report
+	 * @param type             the source type
+	 * @param classOrInterface whether the source is a class or an interface
+	 * @param source           the template source
+	 *
+	 * @throws IOException if the formatter fails
+	 */
 	@ParameterizedTest( name = "{0} (indent_content)" )
 	@MethodSource( "cases" )
 	void indentContent( String name, BoxSourceType type, boolean classOrInterface, String source ) throws IOException {
 		FormatterRoundTrip.check( type, classOrInterface, source, FormatterRoundTrip.indentContentConfig() );
 	}
 
+	/**
+	 * Verifies the formatter does not add a {@code type} attribute to a {@code catch} that had none, which would change which exceptions it
+	 * catches (BL-2859).
+	 *
+	 * @param name   the case name, shown in the test report
+	 * @param type   the source type
+	 * @param source the template source
+	 *
+	 * @throws IOException if the formatter fails
+	 */
 	@ParameterizedTest( name = "untyped catch stays untyped ({0})" )
 	@MethodSource( "untypedCatches" )
 	void untypedCatchStaysUntyped( String name, BoxSourceType type, String source ) throws IOException {
@@ -848,6 +888,11 @@ public class TemplateRoundTripMatrixTest {
 		org.junit.jupiter.api.Assertions.assertFalse( output.contains( "type=" ), "the formatter added a catch type:\n" + output );
 	}
 
+	/**
+	 * Untyped {@code catch} blocks in a CFML and a BoxLang template.
+	 *
+	 * @return the cases as {@code name, source type, source}
+	 */
 	static Stream<Arguments> untypedCatches() {
 		return Stream.of(
 		    Arguments.of( "cf", CF, "<cftry>\n\t<cfset x = 1>\n<cfcatch>\n\t<cfset x = 2>\n</cfcatch>\n</cftry>\n" ),
