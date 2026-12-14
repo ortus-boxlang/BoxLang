@@ -227,7 +227,7 @@ public class BoxSoapClient implements IReferenceable {
 	 * @throws BoxRuntimeException If WSDL parsing fails
 	 */
 	public static BoxSoapClient fromWsdl( String wsdlUrl, HttpService httpService, IBoxContext context ) {
-		WsdlDefinition definition = WsdlParser.parse( wsdlUrl );
+		WsdlDefinition definition = WsdlParser.parse( wsdlUrl, httpService, context );
 		return new BoxSoapClient( definition, httpService, context );
 	}
 

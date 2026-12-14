@@ -18,9 +18,8 @@
 package ortus.boxlang.runtime.net.soap;
 
 import java.io.InputStream;
-import java.net.HttpURLConnection;
+import java.io.StringReader;
 import java.net.URI;
-import java.net.URL;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -31,8 +30,14 @@ import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
+import org.xml.sax.InputSource;
 
+import ortus.boxlang.runtime.context.IBoxContext;
+import ortus.boxlang.runtime.dynamic.casters.IntegerCaster;
 import ortus.boxlang.runtime.net.BoxHttpClient;
+import ortus.boxlang.runtime.scopes.Key;
+import ortus.boxlang.runtime.services.HttpService;
+import ortus.boxlang.runtime.types.IStruct;
 import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
 
 /**
@@ -63,14 +68,21 @@ public class WsdlParser {
 
 	/**
 	 * Parse a WSDL document from a URL or file path
+	 * <p>
+	 * A remote document is fetched through the shared HTTP stack, not a raw connection of our own. That is
+	 * what makes the BoxLang trust store, the proxy settings and the timeouts apply to it: a raw
+	 * {@code HttpURLConnection} would consult only the JVM-wide default, so a certificate installed with
+	 * {@code sslCertificateInstall} would not be trusted for this fetch.
 	 *
-	 * @param wsdlUrl The WSDL URL or file path to parse
+	 * @param wsdlUrl     The WSDL URL or file path to parse
+	 * @param httpService The HTTP service to fetch a remote document with
+	 * @param context     The context to run the fetch in
 	 *
 	 * @return The parsed WSDL definition
 	 *
 	 * @throws BoxRuntimeException If parsing fails
 	 */
-	public static WsdlDefinition parse( String wsdlUrl ) {
+	public static WsdlDefinition parse( String wsdlUrl, HttpService httpService, IBoxContext context ) {
 		try {
 			DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
 			factory.setNamespaceAware( true );
@@ -97,24 +109,56 @@ public class WsdlParser {
 					document = builder.parse( input );
 				}
 			} else {
-				// HTTP/HTTPS URL - use HttpURLConnection with proper User-Agent header
-				URL					url			= uri.toURL();
-				HttpURLConnection	connection	= ( HttpURLConnection ) url.openConnection();
-				connection.setRequestProperty( "User-Agent", BoxHttpClient.DEFAULT_USER_AGENT );
-				connection.setConnectTimeout( BoxHttpClient.DEFAULT_CONNECTION_TIMEOUT * 1000 );
-				connection.setReadTimeout( BoxHttpClient.DEFAULT_READ_TIMEOUT * 1000 );
-
-				try ( InputStream input = connection.getInputStream() ) {
-					document = builder.parse( input );
-				} finally {
-					connection.disconnect();
-				}
+				document = parseRemote( wsdlUrl, builder, httpService, context );
 			}
 
 			return parseDocument( wsdlUrl, document );
 		} catch ( Exception e ) {
 			throw new BoxRuntimeException( "Failed to parse WSDL from: " + wsdlUrl + ". Error: " + e.getMessage(), e );
 		}
+	}
+
+	/**
+	 * Fetches a WSDL document over HTTP(S) and parses it.
+	 *
+	 * @param wsdlUrl     The WSDL URL to fetch
+	 * @param builder     The document builder to parse with
+	 * @param httpService The HTTP service to fetch with
+	 * @param context     The context to run the fetch in
+	 *
+	 * @return The parsed document
+	 *
+	 * @throws Exception If the fetch fails, the response is an error, or the document cannot be parsed
+	 */
+	private static Document parseRemote( String wsdlUrl, DocumentBuilder builder, HttpService httpService, IBoxContext context ) throws Exception {
+		BoxHttpClient	httpClient	= httpService.getOrBuildClient(
+		    "HTTP/1.1",
+		    true,
+		    BoxHttpClient.DEFAULT_CONNECTION_TIMEOUT,
+		    null, null, null, null,
+		    null, null
+		);
+
+		IStruct			result		= ( IStruct ) httpClient
+		    .newRequest( wsdlUrl, context )
+		    .get()
+		    .timeout( BoxHttpClient.DEFAULT_READ_TIMEOUT )
+		    .send();
+
+		Object			rawStatus	= result.get( Key.statusCode );
+		int				statusCode	= ( rawStatus == null ) ? 0 : IntegerCaster.cast( rawStatus );
+
+		if ( statusCode >= 400 ) {
+			throw new BoxRuntimeException( "The WSDL request returned HTTP [" + statusCode + "]" );
+		}
+
+		String body = result.getAsString( Key.fileContent );
+		if ( body == null || body.isEmpty() ) {
+			throw new BoxRuntimeException( "The WSDL request returned an empty document" );
+		}
+
+		// Parsed from the decoded body, so the encoding the response declared has already been applied.
+		return builder.parse( new InputSource( new StringReader( body ) ) );
 	}
 
 	/**
