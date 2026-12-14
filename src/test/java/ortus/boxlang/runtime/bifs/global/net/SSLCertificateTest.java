@@ -1,0 +1,1501 @@
+/**
+ * [BoxLang]
+ *
+ * Copyright [2023] [Ortus Solutions, Corp]
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package ortus.boxlang.runtime.bifs.global.net;
+
+import static com.google.common.truth.Truth.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyStore;
+import java.security.cert.X509Certificate;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
+
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLServerSocket;
+import javax.net.ssl.SSLSocket;
+
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+
+import ortus.boxlang.runtime.BoxRuntime;
+import ortus.boxlang.runtime.config.segments.SecurityConfig;
+import ortus.boxlang.runtime.context.IBoxContext;
+import ortus.boxlang.runtime.context.ScriptingRequestBoxContext;
+import ortus.boxlang.runtime.net.ssl.ExternalTrustStore;
+import ortus.boxlang.runtime.net.ssl.CertificateUtil;
+import ortus.boxlang.runtime.net.ssl.CompositeX509TrustManager;
+import ortus.boxlang.runtime.net.ssl.TrustStoreManager;
+import ortus.boxlang.runtime.scopes.IScope;
+import ortus.boxlang.runtime.scopes.Key;
+import ortus.boxlang.runtime.scopes.VariablesScope;
+import ortus.boxlang.runtime.types.DateTime;
+import ortus.boxlang.runtime.types.Query;
+import ortus.boxlang.runtime.types.exceptions.BoxIOException;
+import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
+import ortus.boxlang.runtime.util.FileSystemUtil;
+
+/**
+ * Exercises the certificate BIFs end to end: a real TLS server on localhost, driven through
+ * {@code sslCertificateInstall()} and {@code sslCertificateList()} as BoxLang source.
+ * <p>
+ * The server certificate is generated with the JDK's own {@code keytool}, so the tests need no
+ * certificate fixtures and no network access beyond the loopback interface.
+ */
+public class SSLCertificateTest {
+
+	/**
+	 * The alias of the certificate this test generates. Deliberately loud, so that if it ever shows
+	 * up in a platform dialog there is no doubt it is a temporary test certificate.
+	 */
+	private static final String											TEST_CERT_ALIAS			= "boxlang-temporary-test-cert-do-not-trust-safe-to-delete";
+
+	/**
+	 * How long keytool is given before it is killed. Without this a process waiting on a platform
+	 * prompt would hang the suite indefinitely.
+	 */
+	private static final int											KEYTOOL_TIMEOUT_SECONDS	= 60;
+
+	/**
+	 * The shared runtime.
+	 */
+	static BoxRuntime													instance;
+
+	/**
+	 * The context the BIF source is executed in.
+	 */
+	private IBoxContext													context;
+
+	/**
+	 * The variables scope the results are read from.
+	 */
+	private IScope														variables;
+
+	/**
+	 * The server keystore built once for the class, or null when keytool could not be run.
+	 */
+	private static Path													serverKeyStore;
+
+	/**
+	 * The temporary directory holding the generated keystore, deleted when the class finishes so a
+	 * run leaves nothing behind in the system temp directory.
+	 */
+	private static Path													serverKeyStoreDirectory;
+
+	/**
+	 * The trust store settings captured before a test, restored afterwards because the runtime
+	 * configuration is shared across the suite.
+	 */
+	private String														originalPath;
+
+	/**
+	 * The trust store password captured before a test.
+	 */
+	private String														originalPassword;
+
+	/**
+	 * The password of the store BoxLang manages, captured before a test.
+	 */
+	private String														originalManagedPassword;
+
+	/**
+	 * The OS layer flag captured before a test.
+	 */
+	private boolean														originalOsLayer;
+
+	/**
+	 * The JVM default flag captured before a test.
+	 */
+	private boolean														originalJvmDefault;
+
+	/**
+	 * The import list captured before a test.
+	 */
+	private List<String>												originalDomains;
+
+	/**
+	 * The store BoxLang manages, which is where every install and import lands and therefore the file
+	 * these tests inspect. It lives in the runtime home, so each test clears it.
+	 */
+	private Path														managedStorePath;
+
+	/**
+	 * A TLS server listening on a loopback port, started per test and closed afterwards.
+	 */
+	private SSLServerSocket												tlsServer;
+
+	/**
+	 * An HTTPS server serving real HTTP responses over the test certificate, started per test and stopped
+	 * afterwards. Used to prove the trust store reaches code paths that speak HTTP rather than only
+	 * performing a handshake.
+	 */
+	private com.sun.net.httpserver.HttpsServer							httpsServer;
+
+	/**
+	 * The port the per-test HTTPS server is listening on.
+	 */
+	private int															httpsPort;
+
+	/**
+	 * Counts the TLS connections the per-test server accepted, so a test can prove an import did or did
+	 * not touch the network.
+	 */
+	private final java.util.concurrent.atomic.AtomicInteger				tlsConnections			= new java.util.concurrent.atomic.AtomicInteger();
+
+	/**
+	 * The server name the client sent in the last handshake, or null when it sent none. This is how a
+	 * test proves SNI was present.
+	 */
+	private final java.util.concurrent.atomic.AtomicReference<String>	observedServerName		= new java.util.concurrent.atomic.AtomicReference<>();
+
+	/**
+	 * The port the per-test TLS server is listening on.
+	 */
+	private int															tlsPort;
+
+	/**
+	 * Builds a runtime and a self-signed server certificate.
+	 */
+	@BeforeAll
+	public static void setUpAll() {
+		instance		= BoxRuntime.getInstance( true );
+		serverKeyStore	= generateSelfSignedKeyStore();
+	}
+
+	/**
+	 * Points BoxLang at a clean managed store and captures the settings to restore.
+	 */
+	@BeforeEach
+	public void setUp() {
+		this.context	= new ScriptingRequestBoxContext( instance.getRuntimeContext() );
+		this.variables	= this.context.getScopeNearby( VariablesScope.name );
+
+		SecurityConfig security = instance.getConfiguration().security;
+		this.originalPath				= security.externalStorePath;
+		this.originalPassword			= security.externalStorePassword;
+		this.originalManagedPassword	= security.storePassword;
+		this.originalOsLayer			= security.includeOSStore;
+		this.originalJvmDefault			= security.setJVMDefaultSSLContext;
+		this.originalDomains			= security.importCertsFromHosts;
+	}
+
+	/**
+	 * Restores the security settings, removes the managed store, and stops the TLS server.
+	 */
+	@AfterEach
+	public void tearDown() throws Exception {
+		if ( this.tlsServer != null ) {
+			this.tlsServer.close();
+			this.tlsServer = null;
+		}
+
+		if ( this.httpsServer != null ) {
+			this.httpsServer.stop( 0 );
+			this.httpsServer = null;
+		}
+
+		SecurityConfig security = instance.getConfiguration().security;
+		security.externalStorePath			= this.originalPath;
+		security.externalStorePassword		= this.originalPassword;
+		security.storePassword				= this.originalManagedPassword;
+		security.includeOSStore				= this.originalOsLayer;
+		security.setJVMDefaultSSLContext	= this.originalJvmDefault;
+		security.importCertsFromHosts		= this.originalDomains;
+
+		deleteManagedStore();
+		instance.getHttpService().getTrustStoreManager().invalidate();
+	}
+
+	/**
+	 * Verifies the documented column set of the listing BIF, and that an empty store lists nothing
+	 * rather than failing.
+	 */
+	@Test
+	@DisplayName( "sslCertificateList on an empty store returns an empty query with every column" )
+	public void testListEmptyStore( @TempDir Path tempDir ) {
+		pointAtManagedStore();
+
+		instance.executeSource( "result = sslCertificateList();", this.context );
+
+		Object raw = this.variables.get( Key.of( "result" ) );
+		assertThat( raw ).isInstanceOf( Query.class );
+
+		Query query = ( Query ) raw;
+		assertThat( query.size() ).isEqualTo( 0 );
+		assertThat( query.getColumnList() ).isEqualTo(
+		    "alias,subject,issuer,serialNumber,notBefore,notAfter,sigAlgName,version,isCA,"
+		        + "keyUsage,extendedKeyUsage,subjectAltNames,publicKeyAlgorithm,fingerprintSHA256,fingerprintSHA1,certificate"
+		);
+	}
+
+	/**
+	 * Verifies the whole install flow against a real TLS endpoint: the chain is read over a
+	 * handshake, written to the store, and the listing BIF then reports it with a populated
+	 * fingerprint.
+	 */
+	@Test
+	@DisplayName( "sslCertificateInstall stores the chain a host presents" )
+	public void testInstallFromHost( @TempDir Path tempDir ) throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		instance.executeSource( "sslCertificateInstall( \"localhost\", " + this.tlsPort + " );", this.context );
+
+		List<ExternalTrustStore.Entry> stored = ExternalTrustStore.list( this.managedStorePath, "changeit" );
+		assertThat( stored ).hasSize( 1 );
+		assertThat( stored.get( 0 ).certificate().getSubjectX500Principal().getName() ).contains( "CN=localhost" );
+
+		// The listing BIF describes what was just installed.
+		instance.executeSource( "result = sslCertificateList();", this.context );
+		Query query = ( Query ) this.variables.get( Key.of( "result" ) );
+		assertThat( query.size() ).isEqualTo( 1 );
+		// getCell uses a 0-based row index.
+		assertThat( query.getCell( Key.subject, 0 ).toString() ).contains( "CN=localhost" );
+		assertThat( query.getCell( Key.fingerprintSHA256, 0 ).toString() ).matches( "(?:[0-9A-F]{2} )+[0-9A-F]{2}" );
+		assertThat( query.getCell( Key.fingerprintSHA1, 0 ).toString() ).isNotEmpty();
+		assertThat( query.getCell( Key.certificate, 0 ) ).isInstanceOf( X509Certificate.class );
+		assertThat( query.getCell( Key.alias, 0 ).toString() ).hasLength( 64 );
+	}
+
+	/**
+	 * Verifies that every column of the listing carries a real value, not just the few the other tests
+	 * look at. A column wired to the wrong field, or left empty, shows up here.
+	 */
+	@Test
+	@DisplayName( "Every listing column is populated from the certificate" )
+	public void testAllListingColumnsPopulated( @TempDir Path tempDir ) throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		instance.executeSource( "result = sslCertificateList( \"localhost\", " + this.tlsPort + " );", this.context );
+
+		Query query = ( Query ) this.variables.get( Key.of( "result" ) );
+		assertThat( query.size() ).isEqualTo( 1 );
+		X509Certificate certificate = ( X509Certificate ) query.getCell( Key.certificate, 0 );
+
+		assertThat( query.getCell( Key.subject, 0 ) ).isEqualTo( certificate.getSubjectX500Principal().getName() );
+		assertThat( query.getCell( Key.issuer, 0 ) ).isEqualTo( certificate.getIssuerX500Principal().getName() );
+		assertThat( query.getCell( Key.sigAlgName, 0 ) ).isEqualTo( certificate.getSigAlgName() );
+		assertThat( query.getCell( Key.version, 0 ) ).isEqualTo( certificate.getVersion() );
+		assertThat( query.getCell( Key.isCA, 0 ) ).isEqualTo( certificate.getBasicConstraints() >= 0 );
+		assertThat( query.getCell( Key.publicKeyAlgorithm, 0 ) ).isEqualTo( certificate.getPublicKey().getAlgorithm() );
+
+		// Serial number: space separated uppercase hex, matching the Windows certificate dialog.
+		assertThat( query.getCell( Key.serialNumber, 0 ).toString() ).matches( "[0-9A-F]{2}( [0-9A-F]{2})*" );
+		assertThat( query.getCell( Key.serialNumber, 0 ).toString() )
+		    .isEqualTo( CertificateUtil.serialNumber( certificate ) );
+
+		// Fingerprints are the real digests, not placeholders.
+		assertThat( query.getCell( Key.fingerprintSHA256, 0 ).toString() ).isEqualTo( CertificateUtil.fingerprintSha256( certificate ) );
+		assertThat( query.getCell( Key.fingerprintSHA1, 0 ).toString() ).isEqualTo( CertificateUtil.fingerprintSha1( certificate ) );
+
+		// The date columns are dates, not strings.
+		assertThat( query.getCell( Key.notBefore, 0 ) ).isInstanceOf( DateTime.class );
+		assertThat( query.getCell( Key.notAfter, 0 ) ).isInstanceOf( DateTime.class );
+
+		// Key usage names come from the certificate's own bit set.
+		String		expectedKeyUsage	= "";
+		boolean[]	usage				= certificate.getKeyUsage();
+		if ( usage != null ) {
+			java.util.List<String>	names	= new java.util.ArrayList<>();
+			String[]				all		= { "digitalSignature", "nonRepudiation", "keyEncipherment", "dataEncipherment", "keyAgreement", "keyCertSign",
+			    "cRLSign", "encipherOnly", "decipherOnly" };
+			for ( int i = 0; i < usage.length && i < all.length; i++ ) {
+				if ( usage[ i ] ) {
+					names.add( all[ i ] );
+				}
+			}
+			expectedKeyUsage = String.join( ", ", names );
+		}
+		assertThat( query.getCell( Key.keyUsage, 0 ).toString() ).isEqualTo( expectedKeyUsage );
+
+		// The remaining three are strings; what matters is that they are present rather than null.
+		assertThat( query.getCell( Key.extendedKeyUsage, 0 ) ).isNotNull();
+		assertThat( query.getCell( Key.subjectAltNames, 0 ) ).isNotNull();
+	}
+
+	/**
+	 * Verifies that the install BIF returns a query describing what it stored, with the same columns as
+	 * the listing BIF. Lucee returns nothing here; this is a deliberate improvement.
+	 */
+	@Test
+	@DisplayName( "sslCertificateInstall returns the stored certificates as a query" )
+	public void testInstallReturnsQuery( @TempDir Path tempDir ) throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		instance.executeSource( "result = sslCertificateInstall( \"localhost\", " + this.tlsPort + " );", this.context );
+
+		Object raw = this.variables.get( Key.of( "result" ) );
+		assertThat( raw ).isInstanceOf( Query.class );
+
+		Query query = ( Query ) raw;
+		assertThat( query.size() ).isEqualTo( 1 );
+		// Same columns as the listing BIF.
+		assertThat( query.getColumnList() ).isEqualTo(
+		    "alias,subject,issuer,serialNumber,notBefore,notAfter,sigAlgName,version,isCA,"
+		        + "keyUsage,extendedKeyUsage,subjectAltNames,publicKeyAlgorithm,fingerprintSHA256,fingerprintSHA1,certificate"
+		);
+		assertThat( query.getCell( Key.subject, 0 ).toString() ).contains( "CN=localhost" );
+		assertThat( query.getCell( Key.certificate, 0 ) ).isInstanceOf( X509Certificate.class );
+		assertThat( query.getCell( Key.alias, 0 ).toString() ).hasLength( 64 );
+	}
+
+	/**
+	 * Verifies that the listing BIF can read a chain straight off a host without installing it.
+	 */
+	@Test
+	@DisplayName( "sslCertificateList with a host reports the presented chain" )
+	public void testListFromHost( @TempDir Path tempDir ) throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		instance.executeSource( "result = sslCertificateList( \"localhost\", " + this.tlsPort + " );", this.context );
+
+		Query query = ( Query ) this.variables.get( Key.of( "result" ) );
+		assertThat( query.size() ).isEqualTo( 1 );
+		assertThat( query.getCell( Key.of( "issuer" ), 0 ).toString() ).contains( "CN=localhost" );
+		// Rows describing a live chain carry no store alias.
+		assertThat( query.getCell( Key.of( "alias" ), 0 ).toString() ).isEmpty();
+
+		// The host argument takes the same forms the configuration accepts.
+		instance.executeSource(
+		    "fromUrl = sslCertificateList( \"https://localhost:" + this.tlsPort + "/some/path\" );",
+		    this.context );
+		assertThat( ( ( Query ) this.variables.get( Key.of( "fromUrl" ) ) ).size() ).isEqualTo( 1 );
+
+		// Reading a chain must not have installed anything.
+		assertThat( ExternalTrustStore.list( this.managedStorePath, "changeit" ) ).isEmpty();
+	}
+
+	/**
+	 * Verifies that the host argument accepts the same forms as the configuration, so a URL can be
+	 * pasted straight into the install BIF.
+	 */
+	@Test
+	@DisplayName( "sslCertificateInstall accepts a pasted URL" )
+	public void testInstallFromUrl( @TempDir Path tempDir ) throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		instance.executeSource(
+		    "sslCertificateInstall( \"https://localhost:" + this.tlsPort + "/some/path\" );",
+		    this.context );
+
+		List<ExternalTrustStore.Entry> stored = ExternalTrustStore.list( this.managedStorePath, "changeit" );
+		assertThat( stored ).hasSize( 1 );
+		assertThat( stored.get( 0 ).certificate().getSubjectX500Principal().getName() ).contains( "CN=localhost" );
+	}
+
+	/**
+	 * Verifies that an install reaches a trust manager that was already built, which is what makes
+	 * the change take effect without a restart.
+	 */
+	@Test
+	@DisplayName( "An install is visible to an already-built trust manager" )
+	public void testInstallReachesLiveTrustManager( @TempDir Path tempDir ) throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		// Build the trust manager first, then install into it.
+		var trustManager = instance.getHttpService().getTrustStoreManager().getTrustManager();
+		assertThat( holdsTestCertificate( trustManager.getAcceptedIssuers() ) ).isFalse();
+
+		instance.executeSource( "sslCertificateInstall( \"localhost\", " + this.tlsPort + " );", this.context );
+
+		// The composite swapped in a rebuilt managed store, so the live manager now carries it.
+		assertThat( holdsTestCertificate( trustManager.getAcceptedIssuers() ) ).isTrue();
+	}
+
+	/**
+	 * Verifies that the per-call path and password override writes to the given store and leaves the
+	 * managed store alone.
+	 */
+	@Test
+	@DisplayName( "A path override redirects the install away from the managed store" )
+	public void testInstallToOverridePath( @TempDir Path tempDir ) throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		Path override = tempDir.resolve( "override.p12" );
+		instance.executeSource(
+		    "sslCertificateInstall( \"localhost\", " + this.tlsPort + ", \"" + slash( override ) + "\", \"changeit\" );",
+		    this.context );
+
+		assertThat( ExternalTrustStore.list( override, "changeit" ) ).hasSize( 1 );
+		assertThat( ExternalTrustStore.list( this.managedStorePath, "changeit" ) ).isEmpty();
+	}
+
+	/**
+	 * Verifies that naming the managed store explicitly is the same as omitting the path, so the install
+	 * still reaches the live trust manager. The alternative would be a write that is trusted only after a
+	 * restart, which is the trap this guards against.
+	 */
+	@Test
+	@DisplayName( "Naming the managed store as the path still applies without a restart" )
+	public void testExplicitManagedPathRefreshesLiveTrustManager() throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		CompositeX509TrustManager before = instance.getHttpService().getTrustStoreManager().getTrustManager();
+		assertThat( holdsTestCertificate( before.getAcceptedIssuers() ) ).isFalse();
+
+		instance.executeSource(
+		    "sslCertificateInstall( \"localhost\", " + this.tlsPort + ", \"" + slash( this.managedStorePath ) + "\" );",
+		    this.context );
+
+		assertThat( holdsTestCertificate( before.getAcceptedIssuers() ) ).isTrue();
+	}
+
+	/**
+	 * Verifies that an install writes to the store BoxLang manages and never to the file the operator
+	 * supplied. The supplied store is read-only as far as BoxLang is concerned, so an install cannot
+	 * change a file the operator owns.
+	 */
+	@Test
+	@DisplayName( "An install leaves a supplied store untouched" )
+	public void testInstallLeavesSuppliedStoreUntouched( @TempDir Path tempDir ) throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		// A supplied store the operator owns, holding one unrelated certificate of its own.
+		Path			supplied	= tempDir.resolve( "supplied.p12" );
+		X509Certificate	original	= jvmDefaultCertificate();
+		ExternalTrustStore.add( supplied, "changeit", java.util.Map.of( CertificateUtil.alias( original ), original ) );
+
+		SecurityConfig security = instance.getConfiguration().security;
+		security.externalStorePath		= supplied.toString();
+		security.externalStorePassword	= "changeit";
+		instance.getHttpService().getTrustStoreManager().invalidate();
+
+		instance.executeSource( "sslCertificateInstall( \"localhost\", " + this.tlsPort + " );", this.context );
+
+		// The install landed in the managed store...
+		assertThat( ExternalTrustStore.list( this.managedStorePath, "changeit" ) ).hasSize( 1 );
+		// ...and the supplied store still holds exactly what the operator put there.
+		List<ExternalTrustStore.Entry> suppliedEntries = ExternalTrustStore.list( supplied, "changeit" );
+		assertThat( suppliedEntries ).hasSize( 1 );
+		assertThat( suppliedEntries.get( 0 ).certificate() ).isEqualTo( original );
+	}
+
+	/**
+	 * Verifies that an automatic import writes to the store BoxLang manages and never to the file the
+	 * operator supplied, which is the same rule an explicit install follows.
+	 */
+	@Test
+	@DisplayName( "An automatic import leaves a supplied store untouched" )
+	public void testImportLeavesSuppliedStoreUntouched( @TempDir Path tempDir ) throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		Path			supplied	= tempDir.resolve( "supplied.p12" );
+		X509Certificate	original	= jvmDefaultCertificate();
+		ExternalTrustStore.add( supplied, "changeit", java.util.Map.of( CertificateUtil.alias( original ), original ) );
+
+		Path marker = importRecordPath();
+		Files.deleteIfExists( marker );
+
+		SecurityConfig security = instance.getConfiguration().security;
+		security.externalStorePath		= supplied.toString();
+		security.externalStorePassword	= "changeit";
+		security.importCertsFromHosts	= List.of( "localhost:" + this.tlsPort );
+
+		try {
+			instance.getHttpService().getTrustStoreManager().invalidate();
+			instance.getHttpService().getTrustStoreManager().getTrustManager();
+
+			// The import landed in the managed store...
+			assertThat( ExternalTrustStore.list( this.managedStorePath, "changeit" ) ).hasSize( 1 );
+			// ...and the supplied store is exactly as the operator left it.
+			List<ExternalTrustStore.Entry> suppliedEntries = ExternalTrustStore.list( supplied, "changeit" );
+			assertThat( suppliedEntries ).hasSize( 1 );
+			assertThat( suppliedEntries.get( 0 ).certificate() ).isEqualTo( original );
+		} finally {
+			Files.deleteIfExists( marker );
+		}
+	}
+
+	/**
+	 * Verifies that the trust store covers the WSDL document fetch. That fetch used a raw connection once,
+	 * which consults only the JVM-wide default, so an installed certificate was ignored for it: SOAP
+	 * against an internal host failed while every other outbound call worked.
+	 */
+	@Test
+	@DisplayName( "An installed certificate is trusted by the WSDL fetch" )
+	public void testInstallCoversWsdlFetch() throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+
+		String wsdl = Files.readString( Path.of( "src/test/resources/wsdl/calculator.wsdl" ) );
+		startHttpsServer( "text/xml", wsdl );
+
+		String url = "https://localhost:" + this.httpsPort + "/calculator.wsdl";
+
+		// setJVMDefaultSSLContext is off in these tests, so only the trust store can make this work. Before
+		// the install the WSDL cannot be read at all.
+		assertThrows( BoxRuntimeException.class, () -> instance.executeSource( "soap( \"" + url + "\" );", this.context ) );
+
+		instance.executeSource( "sslCertificateInstall( \"localhost\", " + this.httpsPort + " );", this.context );
+
+		// The failed attempt must not be cached, or the assertion below could pass without a second fetch.
+		instance.getHttpService().clearAllSoapClients();
+		instance.executeSource( "client = soap( \"" + url + "\" );", this.context );
+
+		assertThat( this.variables.get( Key.of( "client" ) ) ).isNotNull();
+	}
+
+	/**
+	 * Verifies that the trust store covers the remote content type request, which likewise used a raw
+	 * connection once and so ignored an installed certificate.
+	 */
+	@Test
+	@DisplayName( "An installed certificate is trusted by the remote content type request" )
+	public void testInstallCoversRemoteContentType() throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+
+		startHttpsServer( "text/plain", "hello" );
+
+		String url = "https://localhost:" + this.httpsPort + "/values.txt";
+
+		// The fetch fails on the handshake before the install, because only the trust store can accept this
+		// certificate with setJVMDefaultSSLContext off.
+		assertThrows( BoxIOException.class, () -> FileSystemUtil.getRemoteFileContentType( url ) );
+
+		instance.executeSource( "sslCertificateInstall( \"localhost\", " + this.httpsPort + " );", this.context );
+
+		assertThat( FileSystemUtil.getRemoteFileContentType( url ) ).isEqualTo( "text/plain" );
+	}
+
+	/**
+	 * Verifies that the managed store is created on demand: it does not exist while nothing has been
+	 * added, so a runtime that never installs anything never has a store file, and therefore never has
+	 * one taking part in the lookup chain.
+	 */
+	@Test
+	@DisplayName( "The managed store does not exist until something is written to it" )
+	public void testManagedStoreIsCreatedOnDemand() throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		// Building the trust manager and listing both read the managed store without creating it.
+		instance.getHttpService().getTrustStoreManager().getTrustManager();
+		instance.executeSource( "result = sslCertificateList();", this.context );
+
+		assertThat( Files.notExists( this.managedStorePath ) ).isTrue();
+
+		instance.executeSource( "sslCertificateInstall( \"localhost\", " + this.tlsPort + " );", this.context );
+
+		assertThat( Files.exists( this.managedStorePath ) ).isTrue();
+	}
+
+	/**
+	 * Verifies that a write creates the directories the store path needs, since a store can be pointed
+	 * at a directory that does not exist yet. The managed store relies on the same behaviour for the
+	 * security directory under the runtime home.
+	 */
+	@Test
+	@DisplayName( "A write creates the directories the store path needs" )
+	public void testWriteCreatesMissingDirectories( @TempDir Path tempDir ) throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		// Neither directory exists yet.
+		Path nested = tempDir.resolve( "nested" ).resolve( "deeper" ).resolve( "store.p12" );
+		assertThat( Files.notExists( nested.getParent() ) ).isTrue();
+
+		instance.executeSource(
+		    "sslCertificateInstall( \"localhost\", " + this.tlsPort + ", \"" + slash( nested ) + "\", \"changeit\" );",
+		    this.context );
+
+		assertThat( Files.exists( nested ) ).isTrue();
+		assertThat( ExternalTrustStore.list( nested, "changeit" ) ).hasSize( 1 );
+	}
+
+	/**
+	 * Verifies that an unreachable host fails with a message naming the endpoint, rather than
+	 * silently doing nothing.
+	 */
+	@Test
+	@DisplayName( "An unreachable host is reported" )
+	public void testInstallUnreachableHost( @TempDir Path tempDir ) {
+		pointAtManagedStore();
+
+		// Port 1 on the loopback interface has nothing listening.
+		BoxRuntimeException thrown = assertThrows(
+		    BoxRuntimeException.class,
+		    () -> instance.executeSource( "sslCertificateInstall( \"127.0.0.1\", 1 );", this.context ) );
+
+		assertThat( thrown.getMessage() ).contains( "127.0.0.1:1" );
+	}
+
+	/**
+	 * Verifies that the installed certificate is usable as a trust anchor in the ordinary way, not
+	 * merely present in the file.
+	 */
+	@Test
+	@DisplayName( "An installed certificate validates its own chain" )
+	public void testInstalledCertificateValidates( @TempDir Path tempDir ) throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		instance.executeSource( "sslCertificateInstall( \"localhost\", " + this.tlsPort + " );", this.context );
+
+		List<ExternalTrustStore.Entry>	entries	= ExternalTrustStore.list( this.managedStorePath, "changeit" );
+		X509Certificate[]				chain	= new X509Certificate[ entries.size() ];
+		for ( int i = 0; i < entries.size(); i++ ) {
+			chain[ i ] = entries.get( i ).certificate();
+		}
+
+		javax.net.ssl.X509TrustManager manager = instance.getHttpService().getTrustStoreManager().getTrustManager();
+
+		// The composite accepts the chain because the managed store now holds it.
+		manager.checkServerTrusted( chain, "RSA" );
+	}
+
+	/**
+	 * Deletes the generated certificate and the directory it was written to, so nothing from this class
+	 * is left lying around after a run.
+	 */
+	@AfterAll
+	public static void tearDownAll() {
+		if ( serverKeyStoreDirectory == null ) {
+			return;
+		}
+		try ( Stream<Path> entries = Files.walk( serverKeyStoreDirectory ) ) {
+			// Reverse order, so directories are removed after the files they contain.
+			for ( Path entry : entries.sorted( Comparator.reverseOrder() ).toList() ) {
+				Files.deleteIfExists( entry );
+			}
+		} catch ( IOException e ) {
+			// Cleanup is best effort. A leftover temp file must not fail the suite, but it is worth
+			// knowing about, so it is reported rather than swallowed.
+			System.err.println(
+			    "Could not remove the temporary test certificate directory [" + serverKeyStoreDirectory + "]: " + e.getMessage() );
+		}
+	}
+
+	/**
+	 * Verifies that {@code importCertsFromHosts} is a one-time action. The first trust-manager build
+	 * imports the configured host and records it; every later rebuild, including after the client cache
+	 * is cleared, skips it without touching the network.
+	 * <p>
+	 * The connection count is the proof: the server accepts exactly once across two builds.
+	 */
+	@Test
+	@DisplayName( "importCertsFromHosts imports once and never again" )
+	public void testConfiguredImportHappensOnce( @TempDir Path tempDir ) throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		// The record lives in the runtime security directory, so clear it before and after to keep the
+		// test independent of an earlier run.
+		Path marker = importRecordPath();
+		Files.deleteIfExists( marker );
+
+		SecurityConfig security = instance.getConfiguration().security;
+		security.importCertsFromHosts = List.of( "localhost:" + this.tlsPort );
+
+		try {
+			// The configuration changed, so it is applied. Applying it is what runs the imports.
+			instance.getHttpService().getTrustStoreManager().invalidate();
+			assertThat( this.tlsConnections.get() ).isEqualTo( 1 );
+
+			// The host is recorded, so it is known to have been imported.
+			assertThat( Files.readAllLines( marker ) ).contains( "localhost:" + this.tlsPort );
+
+			// Applying it again must not fetch a second time, because the host is recorded.
+			instance.getHttpService().getTrustStoreManager().invalidate();
+
+			// No second connection, because the import was already done.
+			assertThat( this.tlsConnections.get() ).isEqualTo( 1 );
+
+			// And the certificate is still trusted from the store, not from a re-fetch.
+			assertThat( ExternalTrustStore.list( this.managedStorePath, "changeit" ) ).hasSize( 1 );
+		} finally {
+			Files.deleteIfExists( marker );
+		}
+	}
+
+	/**
+	 * Verifies that a host whose import fails is not recorded, so it is retried on the next run instead
+	 * of being skipped forever.
+	 */
+	@Test
+	@DisplayName( "A failed import is not recorded, so it is retried" )
+	public void testFailedImportIsRetried( @TempDir Path tempDir ) throws Exception {
+		pointAtManagedStore();
+
+		Path marker = importRecordPath();
+		Files.deleteIfExists( marker );
+
+		SecurityConfig security = instance.getConfiguration().security;
+		// Port 1 on loopback has nothing listening, so the import fails.
+		security.importCertsFromHosts = List.of( "127.0.0.1:1" );
+
+		try {
+			// The failure is contained: applying the configuration still leaves a working trust manager.
+			instance.getHttpService().getTrustStoreManager().invalidate();
+
+			// Nothing was recorded, so the host will be attempted again next time.
+			assertThat( Files.notExists( marker ) || !Files.readAllLines( marker ).contains( "127.0.0.1:1" ) ).isTrue();
+		} finally {
+			Files.deleteIfExists( marker );
+		}
+	}
+
+	/**
+	 * Verifies that a host already in the record is skipped without a connection, which is what makes a
+	 * restart cheap. The connection count is the proof: the server must never be dialled.
+	 */
+	@Test
+	@DisplayName( "An already recorded host is skipped without connecting" )
+	public void testRecordedHostIsSkipped( @TempDir Path tempDir ) throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+
+		Path marker = importRecordPath();
+		Files.deleteIfExists( marker );
+
+		SecurityConfig	security	= instance.getConfiguration().security;
+		String			host		= "localhost:" + this.tlsPort;
+		security.importCertsFromHosts = List.of( host );
+
+		try {
+			startTlsServer();
+
+			// Pretend a previous run already imported this host.
+			Files.createDirectories( marker.getParent() );
+			Files.write( marker, List.of( host ) );
+
+			instance.getHttpService().getTrustStoreManager().invalidate();
+
+			// The server was never dialled, because the host was already recorded.
+			assertThat( this.tlsConnections.get() ).isEqualTo( 0 );
+		} finally {
+			Files.deleteIfExists( marker );
+		}
+	}
+
+	/**
+	 * Verifies that the handshake carries the host name as server name indication. Without it a host
+	 * behind SNI-based virtual hosting presents its default certificate, and the wrong chain would be
+	 * installed. The server records the name it was sent, which is the only way to prove this.
+	 */
+	@Test
+	@DisplayName( "The install handshake sends the server name (SNI)" )
+	public void testInstallSendsSNI( @TempDir Path tempDir ) throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		// Name the host rather than the address, since an IP must not be advertised.
+		instance.executeSource( "sslCertificateInstall( \"localhost\", " + this.tlsPort + " );", this.context );
+
+		assertThat( awaitObservedServerName() ).isEqualTo( "localhost" );
+	}
+
+	/**
+	 * Verifies that listing a chain also sends the server name, since it performs the same handshake.
+	 */
+	@Test
+	@DisplayName( "The listing handshake sends the server name (SNI)" )
+	public void testListSendsSNI( @TempDir Path tempDir ) throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		instance.executeSource( "sslCertificateList( \"localhost\", " + this.tlsPort + " );", this.context );
+
+		assertThat( awaitObservedServerName() ).isEqualTo( "localhost" );
+	}
+
+	/**
+	 * Verifies that the per-call password is used for the store named by the per-call path, and that a
+	 * wrong password for that store fails loudly rather than silently writing somewhere else.
+	 */
+	@Test
+	@DisplayName( "A password override is used for the store named by the path override" )
+	public void testPasswordOverride( @TempDir Path tempDir ) throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		Path override = tempDir.resolve( "with-password.p12" );
+		instance.executeSource(
+		    "sslCertificateInstall( \"localhost\", " + this.tlsPort + ", \"" + slash( override ) + "\", \"custompass\" );",
+		    this.context );
+
+		// Written under the custom password, and readable with it.
+		assertThat( ExternalTrustStore.list( override, "custompass" ) ).hasSize( 1 );
+		// Not readable with the default, which proves the override password was the one used.
+		assertThrows(
+		    BoxRuntimeException.class,
+		    () -> ExternalTrustStore.list( override, "changeit" ) );
+	}
+
+	/**
+	 * Verifies that a store which cannot be read does not break the trust store, and that a chain the
+	 * JVM default trusts still validates. This is the degrade path: a bad store must not fail HTTP.
+	 */
+	@Test
+	@DisplayName( "An unreadable store degrades to the JVM default instead of failing" )
+	public void testUnreadableStoreDegrades( @TempDir Path tempDir ) throws Exception {
+		// Write a valid store, then point the configuration at it with the wrong password.
+		Path store = tempDir.resolve( "locked.p12" );
+		ExternalTrustStore.add(
+		    store,
+		    "correctpass",
+		    java.util.Map.of( "probe", jvmDefaultCertificate() )
+		);
+
+		SecurityConfig security = instance.getConfiguration().security;
+		security.externalStorePath			= store.toString();
+		security.externalStorePassword		= "wrongpass";
+		security.includeOSStore				= false;
+		security.setJVMDefaultSSLContext	= false;
+		instance.getHttpService().getTrustStoreManager().invalidate();
+
+		try {
+			// The build must not throw, even though the store cannot be opened.
+			var manager = instance.getHttpService().getTrustStoreManager().getTrustManager();
+			assertThat( manager ).isNotNull();
+
+			// And the JVM default layer still works, so ordinary traffic keeps validating.
+			X509Certificate certificate = jvmDefaultCertificate();
+			manager.checkServerTrusted( new X509Certificate[] { certificate }, "RSA" );
+		} finally {
+			instance.getHttpService().getTrustStoreManager().invalidate();
+		}
+	}
+
+	/**
+	 * Verifies that clearing the trust store cache also forgets which hosts were imported, so the next
+	 * build pulls them again and a rotated certificate is picked up.
+	 */
+	@Test
+	@DisplayName( "Clearing the trust store cache re-imports configured hosts" )
+	public void testCacheClearReimports( @TempDir Path tempDir ) throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		Path marker = importRecordPath();
+		Files.deleteIfExists( marker );
+
+		SecurityConfig security = instance.getConfiguration().security;
+		security.importCertsFromHosts = List.of( "localhost:" + this.tlsPort );
+
+		try {
+			// Applying the configuration is what runs the imports.
+			instance.getHttpService().getTrustStoreManager().invalidate();
+			assertThat( this.tlsConnections.get() ).isEqualTo( 1 );
+			assertThat( Files.readAllLines( marker ) ).contains( "localhost:" + this.tlsPort );
+
+			// Clearing the trust store cache forgets the record and re-reads the stores, so the host is
+			// fetched again there and then. That is what picks up a rotated certificate without a restart.
+			instance.executeStatement( "systemCacheClear( \"ssltruststore\" )", this.context );
+
+			assertThat( this.tlsConnections.get() ).isEqualTo( 2 );
+			assertThat( Files.readAllLines( marker ) ).contains( "localhost:" + this.tlsPort );
+			assertThat( ExternalTrustStore.list( this.managedStorePath, "changeit" ) ).hasSize( 1 );
+		} finally {
+			Files.deleteIfExists( marker );
+		}
+	}
+
+	/**
+	 * Verifies that concurrent installs into the same store do not lose an entry, which the in-JVM write
+	 * lock around the read-modify-write is there to prevent.
+	 */
+	@Test
+	@DisplayName( "Concurrent installs do not lose entries" )
+	public void testConcurrentInstalls( @TempDir Path tempDir ) throws Exception {
+		Path									store			= tempDir.resolve( "concurrent.p12" );
+		List<X509Certificate>					certificates	= jvmDefaultCertificates( 8 );
+
+		java.util.concurrent.ExecutorService	pool			= java.util.concurrent.Executors.newFixedThreadPool( 8 );
+		java.util.concurrent.CountDownLatch		start			= new java.util.concurrent.CountDownLatch( 1 );
+		List<java.util.concurrent.Future<?>>	futures			= new ArrayList<>();
+
+		for ( X509Certificate certificate : certificates ) {
+			futures.add( pool.submit( () -> {
+				start.await();
+				ExternalTrustStore.add( store, "changeit", java.util.Map.of( CertificateUtil.alias( certificate ), certificate ) );
+				return null;
+			} ) );
+		}
+
+		start.countDown();
+		for ( java.util.concurrent.Future<?> future : futures ) {
+			future.get( 60, TimeUnit.SECONDS );
+		}
+		pool.shutdown();
+
+		// Every certificate made it in, so no write was lost to a concurrent read-modify-write.
+		assertThat( ExternalTrustStore.list( store, "changeit" ) ).hasSize( certificates.size() );
+	}
+
+	/**
+	 * Waits briefly for the server to record the server name it was sent, then returns it.
+	 *
+	 * @return The server name, or null when none was sent.
+	 */
+	private String awaitObservedServerName() {
+		// The name is recorded on the server thread once its handshake completes, which can land a moment
+		// after the client's call returns, so poll rather than assert immediately.
+		for ( int i = 0; i < 50; i++ ) {
+			String name = this.observedServerName.get();
+			if ( name != null ) {
+				return name;
+			}
+			try {
+				Thread.sleep( 20 );
+			} catch ( InterruptedException e ) {
+				Thread.currentThread().interrupt();
+				break;
+			}
+		}
+		return this.observedServerName.get();
+	}
+
+	/**
+	 * Verifies that installing into a store other than the configured one does not refresh the live trust
+	 * manager, since that file is not part of the trust chain. The manager instance being unchanged is the
+	 * observable difference.
+	 */
+	@Test
+	@DisplayName( "Installing into a non-configured store leaves the live trust manager alone" )
+	public void testInstallToOtherStoreDoesNotRefresh( @TempDir Path tempDir ) throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		// Build the live manager, then install into a different file.
+		CompositeX509TrustManager before = instance.getHttpService().getTrustStoreManager().getTrustManager();
+		assertThat( holdsTestCertificate( before.getAcceptedIssuers() ) ).isFalse();
+
+		Path other = tempDir.resolve( "other.p12" );
+		instance.executeSource(
+		    "sslCertificateInstall( \"localhost\", " + this.tlsPort + ", \"" + slash( other ) + "\", \"changeit\" );",
+		    this.context );
+
+		// Written where asked...
+		assertThat( ExternalTrustStore.list( other, "changeit" ) ).hasSize( 1 );
+		// ...the managed store untouched...
+		assertThat( ExternalTrustStore.list( this.managedStorePath, "changeit" ) ).isEmpty();
+		// ...and the live manager still in place and still not carrying the certificate, because that file
+		// is not part of the trust chain.
+		assertThat( instance.getHttpService().getTrustStoreManager().getTrustManager() ).isSameInstanceAs( before );
+		assertThat( holdsTestCertificate( before.getAcceptedIssuers() ) ).isFalse();
+	}
+
+	/**
+	 * Verifies that a password given for the store BoxLang manages is refused rather than honoured. The
+	 * store would be written under that password and read back under the configured one, which would take
+	 * every certificate in it out of the trust chain without any other visible symptom.
+	 */
+	@Test
+	@DisplayName( "A password for the managed store is refused rather than corrupting it" )
+	public void testPasswordForManagedStoreRefused( @TempDir Path tempDir ) throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		// Install one certificate properly, so there is something the wrong password would hide.
+		instance.executeSource( "sslCertificateInstall( \"localhost\", " + this.tlsPort + " );", this.context );
+		assertThat( ExternalTrustStore.list( this.managedStorePath, "changeit" ) ).hasSize( 1 );
+
+		BoxRuntimeException thrown = assertThrows(
+		    BoxRuntimeException.class,
+		    () -> instance.executeSource(
+		        "sslCertificateInstall( \"localhost\", " + this.tlsPort + ", \"\", \"mypass\" );",
+		        this.context )
+		);
+		assertThat( thrown.getMessage() ).contains( "security.ssl.trust.storePassword" );
+
+		// The store is still readable with its own password, so nothing was taken out of the trust chain.
+		assertThat( ExternalTrustStore.list( this.managedStorePath, "changeit" ) ).hasSize( 1 );
+		assertThat( instance.getHttpService().getTrustStoreManager().getTrustManager() ).isNotNull();
+	}
+
+	/**
+	 * Verifies that the store the operator supplied is never written to, even when a caller names it
+	 * explicitly. It is read-only, and an install into the wrong file would be invisible until something
+	 * else failed.
+	 */
+	@Test
+	@DisplayName( "An install naming the supplied store is refused" )
+	public void testInstallIntoSuppliedStoreRefused( @TempDir Path tempDir ) throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		Path			supplied	= tempDir.resolve( "supplied.p12" );
+		X509Certificate	original	= jvmDefaultCertificate();
+		ExternalTrustStore.add( supplied, "changeit", java.util.Map.of( CertificateUtil.alias( original ), original ) );
+
+		SecurityConfig security = instance.getConfiguration().security;
+		security.externalStorePath		= supplied.toString();
+		security.externalStorePassword	= "changeit";
+		instance.getHttpService().getTrustStoreManager().invalidate();
+
+		BoxRuntimeException thrown = assertThrows(
+		    BoxRuntimeException.class,
+		    () -> instance.executeSource(
+		        "sslCertificateInstall( \"localhost\", " + this.tlsPort + ", \"" + slash( supplied ) + "\", \"changeit\" );",
+		        this.context )
+		);
+		assertThat( thrown.getMessage() ).contains( "read-only" );
+
+		// Untouched: the operator's store still holds exactly what they put there.
+		List<ExternalTrustStore.Entry> entries = ExternalTrustStore.list( supplied, "changeit" );
+		assertThat( entries ).hasSize( 1 );
+		assertThat( entries.get( 0 ).certificate() ).isEqualTo( original );
+	}
+
+	/**
+	 * Verifies that the install BIF accepts a bracketed IPv6 host. The parser supports it, and this
+	 * exercises it through the BIF rather than only through the parser's own tests.
+	 */
+	@Test
+	@DisplayName( "A bracketed IPv6 host is accepted by the install BIF" )
+	public void testInstallWithIpv6Host( @TempDir Path tempDir ) throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		// ::1 is the loopback address, so the same test server answers and the chain must still be stored.
+		instance.executeSource( "sslCertificateInstall( \"[::1]\", " + this.tlsPort + " );", this.context );
+
+		assertThat( ExternalTrustStore.list( this.managedStorePath, "changeit" ) ).hasSize( 1 );
+	}
+
+	/**
+	 * Verifies that the listing BIF fails when the configured store cannot be opened, rather than
+	 * reporting an empty store. A BIF is an explicit call, so a bad store is an error worth surfacing.
+	 */
+	@Test
+	@DisplayName( "Listing an unreadable store fails" )
+	public void testListUnreadableStoreFails( @TempDir Path tempDir ) throws Exception {
+		Path store = tempDir.resolve( "locked.p12" );
+		ExternalTrustStore.add( store, "correctpass", java.util.Map.of( "probe", jvmDefaultCertificate() ) );
+
+		SecurityConfig security = instance.getConfiguration().security;
+		security.externalStorePath		= store.toString();
+		// The wrong password, so the store cannot be opened.
+		security.externalStorePassword	= "wrongpass";
+
+		assertThrows(
+		    BoxRuntimeException.class,
+		    () -> instance.executeSource( "sslCertificateList();", this.context ) );
+	}
+
+	/**
+	 * Verifies that several configured hosts are all handled in one build, and each is recorded. Two
+	 * distinct entries pointing at the same test server stand in for two hosts, which is enough to
+	 * exercise the multi-host path.
+	 */
+	@Test
+	@DisplayName( "Several configured hosts are all imported in one build" )
+	public void testMultipleHostsImportedInOneBuild( @TempDir Path tempDir ) throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		Path marker = importRecordPath();
+		Files.deleteIfExists( marker );
+
+		SecurityConfig	security	= instance.getConfiguration().security;
+		String			named		= "localhost:" + this.tlsPort;
+		String			byAddress	= "127.0.0.1:" + this.tlsPort;
+		security.importCertsFromHosts = List.of( named, byAddress );
+
+		try {
+			// Applying the configuration fetches every host that is not already recorded.
+			instance.getHttpService().getTrustStoreManager().invalidate();
+
+			// Both hosts were fetched, one connection each.
+			assertThat( this.tlsConnections.get() ).isEqualTo( 2 );
+			// Both are recorded, so neither is retried.
+			assertThat( Files.readAllLines( marker ) ).containsAtLeast( named, byAddress );
+			// And the chain they presented is in the store.
+			assertThat( ExternalTrustStore.list( this.managedStorePath, "changeit" ) ).hasSize( 1 );
+		} finally {
+			Files.deleteIfExists( marker );
+		}
+	}
+
+	/**
+	 * Verifies that nothing is logged as trusted when the store write fails, which is the whole point of
+	 * logging after the write rather than before it. The store path is put under a path component that is
+	 * a regular file, so the directory cannot be created and the write must fail.
+	 */
+	@Test
+	@DisplayName( "A failed store write logs no trusted certificate" )
+	public void testNoTrustedLogWhenStoreWriteFails( @TempDir Path tempDir ) throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		// A regular file standing where a directory would have to be, so creating the parent fails.
+		Path blocker = tempDir.resolve( "blocker" );
+		Files.writeString( blocker, "not a directory" );
+		Path						impossible	= blocker.resolve( "store.p12" );
+
+		ListAppender<ILoggingEvent>	appender	= new ListAppender<>();
+		appender.setContext( instance.getLoggingService().getLoggerContext() );
+		appender.start();
+		instance.getLoggingService().HTTP_LOGGER.addAppender( appender );
+
+		try {
+			// The install cannot write, so it must fail...
+			assertThrows(
+			    BoxRuntimeException.class,
+			    () -> instance.executeSource(
+			        "sslCertificateInstall( \"localhost\", " + this.tlsPort + ", \"" + slash( impossible ) + "\", \"changeit\" );",
+			        this.context )
+			);
+
+			// ...and nothing may have been reported as trusted, because nothing was stored.
+			assertThat(
+			    appender.list.stream()
+			        .map( event -> event.getFormattedMessage() )
+			        .filter( text -> text.startsWith( "Trusted certificate" ) )
+			        .toList()
+			).isEmpty();
+		} finally {
+			instance.getLoggingService().HTTP_LOGGER.detachAppender( appender );
+		}
+	}
+
+	/**
+	 * The record of hosts already imported, in the runtime security directory.
+	 *
+	 * @return The import record path.
+	 */
+	private static Path importRecordPath() {
+		return instance.getRuntimeHome().resolve( "security" ).resolve( ortus.boxlang.runtime.net.ssl.ImportedHosts.DEFAULT_FILE_NAME );
+	}
+
+	/**
+	 * Reads a certificate the JVM default store trusts.
+	 *
+	 * @return A certificate from the JVM default trust store.
+	 */
+	private static X509Certificate jvmDefaultCertificate() {
+		return jvmDefaultCertificates( 1 ).get( 0 );
+	}
+
+	/**
+	 * Reads certificates the JVM default store trusts, for use as test material.
+	 *
+	 * @param count The number wanted.
+	 *
+	 * @return The certificates.
+	 */
+	private static List<X509Certificate> jvmDefaultCertificates( int count ) {
+		try {
+			javax.net.ssl.TrustManagerFactory factory = javax.net.ssl.TrustManagerFactory.getInstance(
+			    javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm() );
+			factory.init( ( KeyStore ) null );
+			for ( javax.net.ssl.TrustManager manager : factory.getTrustManagers() ) {
+				if ( manager instanceof javax.net.ssl.X509TrustManager x509 ) {
+					X509Certificate[] issuers = x509.getAcceptedIssuers();
+					Assumptions.assumeTrue( issuers.length >= count, "The JVM default trust store has too few certificates" );
+					return List.of( issuers ).subList( 0, count );
+				}
+			}
+		} catch ( Exception e ) {
+			throw new AssertionError( "Unable to read the JVM default trust store", e );
+		}
+		throw new AssertionError( "The JVM default trust store supplied no X509 trust manager" );
+	}
+
+	/**
+	 * Reports whether a trust manager carries this test's own certificate. It is identified by its
+	 * subject and by the loud organisation field, so an unrelated localhost certificate could not
+	 * satisfy the check by accident.
+	 *
+	 * @param issuers The accepted issuers.
+	 *
+	 * @return True when the test certificate is among them.
+	 */
+	private static boolean holdsTestCertificate( X509Certificate[] issuers ) {
+		if ( issuers == null ) {
+			return false;
+		}
+		for ( X509Certificate certificate : issuers ) {
+			String subject = certificate.getSubjectX500Principal().getName();
+			if ( subject.contains( "CN=localhost" ) && subject.contains( "TEMPORARY TEST CERTIFICATE" ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Renders a path for embedding in BoxLang source.
+	 *
+	 * @param path The path to render.
+	 *
+	 * @return The path with forward slashes, which BoxLang accepts on every platform.
+	 */
+	private static String slash( Path path ) {
+		return path.toAbsolutePath().toString().replace( '\\', '/' );
+	}
+
+	/**
+	 * Fails a test when the server certificate could not be generated, which means keytool is unavailable
+	 * or unusable. It fails rather than skips on purpose: a skipped test looks like a passing suite, and a
+	 * keytool-dependent test that never ran is worse than one that goes red.
+	 */
+	private static void requireServerCertificate() {
+		if ( serverKeyStore == null ) {
+			throw new AssertionError(
+			    "keytool is unavailable, or the test certificate could not be generated, so this test cannot run. "
+			        + "It fails rather than skips, so that it is never skipped silently."
+			);
+		}
+	}
+
+	/**
+	 * Points the tests at a clean store BoxLang manages, and disables the other layers so a test only
+	 * ever exercises that store. Installs and imports always land in the managed store, so this is what
+	 * gives each test a store of its own without touching a file the operator supplied.
+	 */
+	private void pointAtManagedStore() {
+		SecurityConfig		security	= instance.getConfiguration().security;
+		TrustStoreManager	manager		= instance.getHttpService().getTrustStoreManager();
+
+		this.managedStorePath = manager.getManagedStorePath();
+		deleteManagedStore();
+
+		security.storePassword				= "changeit";
+		security.includeOSStore				= false;
+		security.setJVMDefaultSSLContext	= false;
+		security.importCertsFromHosts		= new ArrayList<>();
+		manager.invalidate();
+	}
+
+	/**
+	 * Removes the store BoxLang manages, so a test starts from nothing and leaves nothing behind.
+	 */
+	private void deleteManagedStore() {
+		if ( this.managedStorePath == null ) {
+			return;
+		}
+		try {
+			Files.deleteIfExists( this.managedStorePath );
+		} catch ( IOException e ) {
+			// Cleanup is best effort: a leftover store must not fail a test.
+			System.err.println( "Could not remove the managed trust store [" + this.managedStorePath + "]: " + e.getMessage() );
+		}
+	}
+
+	/**
+	 * Starts an HTTPS server on a loopback port that answers every request with the given body, using the
+	 * same generated certificate as the rest of this class. This is what makes it possible to prove the
+	 * trust store reaches code paths that really speak HTTP, rather than only performing a handshake.
+	 *
+	 * @param contentType The Content-Type to answer with.
+	 * @param body        The body to answer with.
+	 *
+	 * @throws Exception If the server cannot be started.
+	 */
+	private void startHttpsServer( String contentType, String body ) throws Exception {
+		char[]		password	= "changeit".toCharArray();
+		KeyStore	keyStore	= KeyStore.getInstance( "PKCS12" );
+		try ( InputStream input = Files.newInputStream( serverKeyStore ) ) {
+			keyStore.load( input, password );
+		}
+
+		KeyManagerFactory keyManagerFactory = KeyManagerFactory.getInstance( KeyManagerFactory.getDefaultAlgorithm() );
+		keyManagerFactory.init( keyStore, password );
+
+		SSLContext sslContext = SSLContext.getInstance( "TLS" );
+		sslContext.init( keyManagerFactory.getKeyManagers(), null, null );
+
+		this.httpsServer = com.sun.net.httpserver.HttpsServer.create( new java.net.InetSocketAddress( "127.0.0.1", 0 ), 0 );
+		this.httpsServer.setHttpsConfigurator( new com.sun.net.httpserver.HttpsConfigurator( sslContext ) );
+		this.httpsServer.createContext( "/", exchange -> {
+			byte[] payload = body.getBytes( java.nio.charset.StandardCharsets.UTF_8 );
+			exchange.getResponseHeaders().set( "Content-Type", contentType );
+			exchange.sendResponseHeaders( 200, payload.length );
+			try ( OutputStream output = exchange.getResponseBody() ) {
+				output.write( payload );
+			}
+		} );
+		this.httpsServer.start();
+		this.httpsPort = this.httpsServer.getAddress().getPort();
+	}
+
+	/**
+	 * Starts a TLS server on a loopback port that completes handshakes and presents the generated
+	 * self-signed certificate.
+	 *
+	 * @throws Exception If the server cannot be started.
+	 */
+	private void startTlsServer() throws Exception {
+		char[]		password	= "changeit".toCharArray();
+		KeyStore	keyStore	= KeyStore.getInstance( "PKCS12" );
+		try ( InputStream input = Files.newInputStream( serverKeyStore ) ) {
+			keyStore.load( input, password );
+		}
+
+		KeyManagerFactory keyManagerFactory = KeyManagerFactory.getInstance( KeyManagerFactory.getDefaultAlgorithm() );
+		keyManagerFactory.init( keyStore, password );
+
+		SSLContext sslContext = SSLContext.getInstance( "TLS" );
+		sslContext.init( keyManagerFactory.getKeyManagers(), null, null );
+
+		this.tlsServer	= ( SSLServerSocket ) sslContext.getServerSocketFactory().createServerSocket( 0 );
+		this.tlsPort	= this.tlsServer.getLocalPort();
+
+		// The fetcher only performs a handshake, so the server accepts, handshakes and lets the
+		// client close. Accepts are counted, so a test can prove how many connections were made, and the
+		// server name is captured so a test can prove the handshake carried SNI.
+		Thread acceptor = new Thread( () -> {
+			while ( this.tlsServer != null && !this.tlsServer.isClosed() ) {
+				try ( SSLSocket client = ( SSLSocket ) this.tlsServer.accept() ) {
+					this.tlsConnections.incrementAndGet();
+					client.startHandshake();
+					captureServerName( client.getSession() );
+				} catch ( Exception e ) {
+					return;
+				}
+			}
+		}, "bx-ssl-test-server" );
+		acceptor.setDaemon( true );
+		acceptor.start();
+	}
+
+	/**
+	 * Records the server name the client sent in the handshake, so a test can assert SNI was present.
+	 *
+	 * @param session The negotiated session.
+	 */
+	private void captureServerName( javax.net.ssl.SSLSession session ) {
+		if ( session instanceof javax.net.ssl.ExtendedSSLSession extended ) {
+			extended.getRequestedServerNames().stream()
+			    .filter( name -> name instanceof javax.net.ssl.SNIHostName )
+			    .map( name -> ( ( javax.net.ssl.SNIHostName ) name ).getAsciiName() )
+			    .findFirst()
+			    .ifPresent( this.observedServerName::set );
+		}
+	}
+
+	/**
+	 * Generates a self-signed server certificate into a temporary keystore using the JDK's keytool.
+	 *
+	 * @return The keystore path, or null when keytool could not be run.
+	 */
+	private static Path generateSelfSignedKeyStore() {
+		try {
+			String	suffix	= System.getProperty( "os.name", "" ).toLowerCase().contains( "win" ) ? ".exe" : "";
+			Path	keytool	= Path.of( System.getProperty( "java.home" ), "bin", "keytool" + suffix );
+			if ( !Files.isExecutable( keytool ) ) {
+				return null;
+			}
+
+			Path directory = Files.createTempDirectory( "boxlang-temporary-test-cert-" );
+			serverKeyStoreDirectory = directory;
+
+			Files.createDirectories( directory );
+			Path			keyStore	= directory.resolve( "server.p12" );
+
+			ProcessBuilder	builder		= new ProcessBuilder(
+			    keytool.toString(),
+			    "-genkeypair",
+			    // The alias and subject are deliberately loud: this certificate is temporary, is only
+			    // ever used by this test, and must never be trusted by anything real.
+			    "-alias", TEST_CERT_ALIAS,
+			    "-keyalg", "RSA",
+			    "-keysize", "2048",
+			    "-dname", "CN=localhost, OU=BoxLang automated test, O=TEMPORARY TEST CERTIFICATE - SAFE TO DELETE",
+			    // A DNS name and the loopback address, so a real HTTPS request to localhost can complete hostname
+			    // verification rather than only passing a chain check.
+			    "-ext", "san=dns:localhost,ip:127.0.0.1",
+			    "-validity", "1",
+			    "-storetype", "PKCS12",
+			    "-keystore", keyStore.toString(),
+			    "-storepass", "changeit",
+			    "-keypass", "changeit"
+			);
+			builder.redirectErrorStream( true );
+			Process	process	= builder.start();
+
+			// Drain the output on a separate thread. Reading it inline would block until keytool
+			// exits, which makes the timeout below unreachable — the exact hang this guards against.
+			Thread	drainer	= new Thread( () -> {
+								try ( InputStream output = process.getInputStream() ) {
+									output.transferTo( OutputStream.nullOutputStream() );
+								} catch ( IOException e ) {
+									// Nothing useful to do here; the exit code is what decides the outcome.
+								}
+							}, "bx-ssl-keytool-output" );
+			drainer.setDaemon( true );
+			drainer.start();
+
+			// A process that will not finish, such as one waiting on a platform prompt, is killed
+			// rather than left to hang the suite.
+			if ( !process.waitFor( KEYTOOL_TIMEOUT_SECONDS, TimeUnit.SECONDS ) ) {
+				process.destroyForcibly();
+				return null;
+			}
+
+			if ( process.exitValue() != 0 ) {
+				return null;
+			}
+			return Files.exists( keyStore ) ? keyStore : null;
+		} catch ( Exception e ) {
+			return null;
+		}
+	}
+}
