@@ -259,8 +259,11 @@ public class OSTrustStoreTest {
 	/**
 	 * Verifies that every certificate in a directory of PEM files is loaded, not just the last file's.
 	 * Each certificate is keyed by its own fingerprint, so one file's entries cannot overwrite another's.
-	 * This is the fallback for distributions that ship a rehashed certificate directory rather than a
-	 * bundle, and it is exercised through the loader directly so it runs on any platform.
+	 * /**
+	 * Verifies that every certificate in a directory is loaded, including one named the way OpenSSL's
+	 * {@code c_rehash} names its symlinks (a hash and a number, with no file extension). This is the
+	 * fallback for distributions that ship a rehashed certificate directory rather than a bundle, and it
+	 * is exercised through the loader directly so it runs on any platform.
 	 *
 	 * @param tempDir The directory to write the PEM files into.
 	 *
@@ -271,6 +274,8 @@ public class OSTrustStoreTest {
 	public void testCertificateDirectoryKeepsEveryFile( @TempDir Path tempDir ) throws Exception {
 		TestCertificates.exportPem( tempDir.resolve( "first.pem" ), "dir-probe-first" );
 		TestCertificates.exportPem( tempDir.resolve( "second.pem" ), "dir-probe-second" );
+		// The name c_rehash gives a certificate: eight hex digits and a numeric suffix, no extension.
+		TestCertificates.exportPem( tempDir.resolve( "9a5ba575.0" ), "dir-probe-hashed" );
 
 		KeyStore store = KeyStore.getInstance( "PKCS12" );
 		store.load( null, null );
@@ -281,9 +286,10 @@ public class OSTrustStoreTest {
 		    .map( certificate -> certificate.getSubjectX500Principal().getName() )
 		    .toList();
 
-		assertThat( subjects ).hasSize( 2 );
+		assertThat( subjects ).hasSize( 3 );
 		assertThat( String.join( ",", subjects ) ).contains( "dir-probe-first" );
 		assertThat( String.join( ",", subjects ) ).contains( "dir-probe-second" );
+		assertThat( String.join( ",", subjects ) ).contains( "dir-probe-hashed" );
 	}
 
 	/**

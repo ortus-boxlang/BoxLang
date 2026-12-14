@@ -18,6 +18,7 @@
 package ortus.boxlang.runtime.net.ssl;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -100,9 +101,11 @@ public class ImportedHosts {
 					hosts.add( host );
 				}
 			} );
-		} catch ( IOException e ) {
+		} catch ( IOException | UncheckedIOException e ) {
 			// An unreadable list means we cannot prove an import happened, so nothing is treated as done
-			// and the imports are attempted again rather than silently skipped.
+			// and the imports are attempted again rather than silently skipped. Files.lines() reports a
+			// read or decode failure during traversal as an UncheckedIOException, so a record with invalid
+			// UTF-8 lands here rather than escaping and breaking the trust manager build.
 			return new LinkedHashSet<>();
 		}
 		return hosts;

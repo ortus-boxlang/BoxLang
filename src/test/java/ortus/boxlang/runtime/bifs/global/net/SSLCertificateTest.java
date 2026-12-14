@@ -803,13 +803,14 @@ public class SSLCertificateTest {
 		Path marker = importRecordPath();
 		Files.deleteIfExists( marker );
 
+		// Start the server first, so the configured host names the port it is actually listening on.
+		startTlsServer();
+
 		SecurityConfig	security	= instance.getConfiguration().security;
 		String			host		= "localhost:" + this.tlsPort;
 		security.importCertsFromHosts = List.of( host );
 
 		try {
-			startTlsServer();
-
 			// Pretend a previous run already imported this host.
 			Files.createDirectories( marker.getParent() );
 			Files.write( marker, List.of( host ) );
@@ -1037,16 +1038,29 @@ public class SSLCertificateTest {
 	}
 
 	/**
-	 * Verifies that a password given for the store BoxLang manages is refused rather than honoured. The
-	 * store would be written under that password and read back under the configured one, which would take
-	 * every certificate in it out of the trust chain without any other visible symptom.
+	 * Verifies that a password given for the store BoxLang manages is refused with the same wrong-password
+	 * error the store would give, whether or not it has been written yet. The certificate must not be
+	 * stored under a password the runtime does not read it back with, which would take it out of the trust
+	 * chain without any other visible symptom.
 	 */
 	@Test
-	@DisplayName( "A password for the managed store is refused rather than corrupting it" )
+	@DisplayName( "A password for the managed store is refused with a wrong-password error" )
 	public void testPasswordForManagedStoreRefused( @TempDir Path tempDir ) throws Exception {
 		requireServerCertificate();
 		pointAtManagedStore();
 		startTlsServer();
+
+		// The store does not exist yet, and the answer is still the wrong-password error.
+		BoxRuntimeException beforeStoreExists = assertThrows(
+		    BoxRuntimeException.class,
+		    () -> instance.executeSource(
+		        "sslCertificateInstall( \"localhost\", " + this.tlsPort + ", \"\", \"mypass\" );",
+		        this.context )
+		);
+		assertThat( beforeStoreExists.getMessage() ).contains( "Unable to open" );
+		assertThat( beforeStoreExists.getMessage() ).contains( "check the configured password" );
+		// Nothing was written under the wrong password.
+		assertThat( Files.notExists( this.managedStorePath ) ).isTrue();
 
 		// Install one certificate properly, so there is something the wrong password would hide.
 		instance.executeSource( "sslCertificateInstall( \"localhost\", " + this.tlsPort + " );", this.context );
@@ -1058,7 +1072,9 @@ public class SSLCertificateTest {
 		        "sslCertificateInstall( \"localhost\", " + this.tlsPort + ", \"\", \"mypass\" );",
 		        this.context )
 		);
-		assertThat( thrown.getMessage() ).contains( "security.ssl.trust.storePassword" );
+		// The same error the store itself gives when opened with the wrong password.
+		assertThat( thrown.getMessage() ).contains( "Unable to open" );
+		assertThat( thrown.getMessage() ).contains( "check the configured password" );
 
 		// The store is still readable with its own password, so nothing was taken out of the trust chain.
 		assertThat( ExternalTrustStore.list( this.managedStorePath, "changeit" ) ).hasSize( 1 );

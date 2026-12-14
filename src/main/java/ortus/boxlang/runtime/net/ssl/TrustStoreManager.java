@@ -17,6 +17,7 @@
  */
 package ortus.boxlang.runtime.net.ssl;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
@@ -27,7 +28,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -146,9 +146,8 @@ public class TrustStoreManager {
 	}
 
 	/**
-	 * The store file the operator supplies, or null when none is configured. It is normalized so that
-	 * comparisons against a caller-supplied override are reliable, which matters on Windows where the
-	 * same file can be written several ways.
+	 * The store file the operator supplies, or null when none is configured. The path is made absolute
+	 * and resolved, and its spelling is kept as configured.
 	 *
 	 * @return The path of the supplied store, or null when there is none.
 	 */
@@ -157,45 +156,61 @@ public class TrustStoreManager {
 		if ( configured == null || configured.isEmpty() ) {
 			return null;
 		}
-		return normalizePath( configured );
+		return resolvePath( configured );
 	}
 
 	/**
 	 * The store BoxLang manages, at a fixed location under the runtime home. Everything BoxLang adds
 	 * goes here. The file is created on the first write, so it does not exist until something is added.
+	 * <p>
+	 * The path is returned exactly as it is spelled for I/O. It is never normalized or case-folded, since
+	 * that would move the file on a case-sensitive volume.
 	 *
 	 * @return The path of the managed store.
 	 */
 	public Path getManagedStorePath() {
-		return normalizePath( getSecurityDirectory().resolve( DEFAULT_STORE_FILE ).toString() );
+		return getSecurityDirectory().resolve( DEFAULT_STORE_FILE );
 	}
 
 	/**
-	 * Normalizes a path so two spellings of the same file compare equal. Relative paths are made
-	 * absolute, and on a case-insensitive filesystem the result is lowercased, so
-	 * {@code C:\x\Store.p12} and {@code c:/x/store.p12} are one path.
+	 * Makes a configured path absolute and resolves its relative segments, without changing its spelling.
+	 * <p>
+	 * Case must never be rewritten here: this is a path used for I/O, and macOS supports case-sensitive
+	 * APFS volumes, where lowercasing turns a real file into a different one that may not exist. Identity
+	 * between two paths is decided by {@link #sameStore} instead, which asks the filesystem.
 	 *
-	 * @param configured The path to normalize.
+	 * @param configured The path to resolve.
 	 *
-	 * @return The normalized path.
+	 * @return The absolute, resolved path, as spelled.
 	 */
-	private Path normalizePath( String configured ) {
-		Path path = Path.of( configured ).toAbsolutePath().normalize();
+	private Path resolvePath( String configured ) {
+		return Path.of( configured ).toAbsolutePath().normalize();
+	}
 
-		if ( isCaseInsensitiveFilesystem() ) {
-			path = Path.of( path.toString().toLowerCase( Locale.ROOT ) );
+	/**
+	 * Reports whether two paths name the same file, asking the filesystem rather than comparing text.
+	 * <p>
+	 * A string comparison is not enough. On a case-insensitive filesystem two spellings of one file differ
+	 * as text, and a symlink, a hard link or a Windows short name can reach the same file through a
+	 * completely different path. {@link Files#isSameFile} resolves all of that.
+	 *
+	 * @param first  One path, or null when there is none.
+	 * @param second The other path, or null when there is none.
+	 *
+	 * @return True when both name the same existing file. False when either is null or does not exist,
+	 *         since then there is nothing to alias.
+	 */
+	private static boolean sameStore( Path first, Path second ) {
+		if ( first == null || second == null ) {
+			return false;
 		}
-		return path;
-	}
-
-	/**
-	 * Reports whether this platform's filesystem ignores case in paths, which Windows and macOS do.
-	 *
-	 * @return True when path comparison should be case-insensitive.
-	 */
-	private static boolean isCaseInsensitiveFilesystem() {
-		String os = System.getProperty( "os.name", "" ).toLowerCase( Locale.ROOT );
-		return os.contains( "win" ) || os.contains( "mac" ) || os.contains( "darwin" );
+		try {
+			return Files.isSameFile( first, second );
+		} catch ( IOException e ) {
+			// Either path does not exist yet, so they cannot be the same file. Text equality is still worth
+			// checking, so two spellings of a store that is about to be created are recognized as one.
+			return first.equals( second );
+		}
 	}
 
 	/**
@@ -274,20 +289,23 @@ public class TrustStoreManager {
 			return existing;
 		}
 
-		// The imports write to the store and the reads below read it, so only one import run may be in
-		// flight at a time. They take their own lock, not the composite's.
+		// The imports are the only slow part of a build, so they stay outside the monitor: holding it across
+		// them would block invalidate() for as long as a dead host takes to time out.
 		runConfiguredImports();
 
-		CompositeX509TrustManager built = new CompositeX509TrustManager(
-		    buildExternalManager(),
-		    buildManagedManager(),
-		    buildJreDefaultManager(),
-		    isIncludeOSStore() ? this::buildOSManager : null
-		);
-
+		// The stores are read inside the monitor that publishes the snapshot, and that is deliberate. Reading
+		// them outside it leaves a window in which an install lands, finds no composite to refresh, and is
+		// then overwritten by a snapshot taken before that write, so the certificate is silently missing from
+		// that client until some later refresh. Reading under the same monitor as refreshManaged() closes it:
+		// whichever runs second sees the other's work.
 		synchronized ( this ) {
 			if ( this.composite == null ) {
-				this.composite = built;
+				this.composite = new CompositeX509TrustManager(
+				    buildExternalManager(),
+				    buildManagedManager(),
+				    buildJreDefaultManager(),
+				    isIncludeOSStore() ? this::buildOSManager : null
+				);
 			}
 			return this.composite;
 		}
@@ -323,13 +341,13 @@ public class TrustStoreManager {
 	}
 
 	/**
-	 * Installs the certificate chain a host presents into the store BoxLang manages. The supplied store
-	 * is never written to.
+	 * Installs the certificate chain a host presents into the store BoxLang manages, or into the store the
+	 * caller names.
 	 * <p>
-	 * The password follows the target, not the call: a password is only taken from the caller for a file
-	 * BoxLang knows nothing about. Letting one through for the managed store would write that store under
-	 * a password the runtime does not read it back with, which would silently take every certificate in
-	 * it out of the trust chain.
+	 * This is the entry point that decides where a certificate goes. The write itself is
+	 * {@link #install(CertImportTarget, Path, String)}, which knows nothing about which store it is given.
+	 * The supplied store is never written to. A password is only taken from the caller for a file BoxLang
+	 * does not manage; the managed store always uses its configured password.
 	 *
 	 * @param target           The endpoint to read the chain from.
 	 * @param pathOverride     A per-call store path, or null to use the managed store. Provided so an
@@ -343,38 +361,40 @@ public class TrustStoreManager {
 	 *                             its own.
 	 */
 	public List<ExternalTrustStore.Entry> install( CertImportTarget target, String pathOverride, String passwordOverride ) {
-		X509Certificate[]	chain				= CertificateFetcher.fetch( target.host(), target.port() );
+		InstallDestination				destination	= resolveInstallDestination( pathOverride, passwordOverride );
+		List<ExternalTrustStore.Entry>	stored		= install( target, destination.path(), destination.password() );
 
-		// The managed path is the default, and a caller that names it explicitly means the same store, so
-		// both spellings are recognized as managed. That matters because only the managed store takes part
-		// in the live trust chain, and so only a write to it can be applied without a restart.
-		Path				managedPath			= getManagedStorePath();
-		Path				externalPath		= getExternalStorePath();
-		Path				path				= ( pathOverride == null || pathOverride.isEmpty() ) ? managedPath : normalizePath( pathOverride );
-		boolean				managed				= path.equals( managedPath );
-		boolean				explicitPassword	= passwordOverride != null && !passwordOverride.isEmpty();
-		String				managedPassword		= getManagedStorePassword();
-
-		if ( path.equals( externalPath ) ) {
-			throw new BoxRuntimeException(
-			    "The trust store you supplied [" + path + "] is read-only, so nothing is installed into it. "
-			        + "Certificates BoxLang adds go in the store it manages [" + managedPath + "]. To have this "
-			        + "certificate in the supplied store, add it there yourself, or pass a per-call path to write it elsewhere."
-			);
+		// An install into the managed store must reach the trust managers already in use, so the new
+		// certificate applies without a restart. Installing into some other file leaves the live trust
+		// manager alone, since that file is not part of the trust chain.
+		if ( destination.managed() ) {
+			refreshManaged();
 		}
 
-		if ( managed && explicitPassword && !passwordOverride.equals( managedPassword ) ) {
-			throw new BoxRuntimeException(
-			    "The store BoxLang manages uses the password from security.ssl.trust.storePassword, so installing into it "
-			        + "with a different password would leave it unreadable. Remove the password argument, or set storePassword to it."
-			);
-		}
+		return stored;
+	}
 
-		String							password	= ( explicitPassword && !managed ) ? passwordOverride : managedPassword;
+	/**
+	 * Installs the certificate chain a host presents into the given store, using the given password.
+	 * <p>
+	 * This has no opinion about which store it is given. It reads the chain, writes it into that file with
+	 * that password, and returns what it stored. Whether the file is part of the live trust chain, whether
+	 * it is the one BoxLang manages, and whether anything should be refreshed afterwards are not questions
+	 * this method asks.
+	 *
+	 * @param target   The endpoint to read the chain from.
+	 * @param store    The store file to write.
+	 * @param password The password that opens that store.
+	 *
+	 * @return The certificates that were stored, as entries carrying their aliases.
+	 *
+	 * @throws BoxRuntimeException If the chain cannot be read or the store cannot be written.
+	 */
+	public List<ExternalTrustStore.Entry> install( CertImportTarget target, Path store, String password ) {
+		X509Certificate[]				chain	= CertificateFetcher.fetch( target.host(), target.port() );
+		Map<String, X509Certificate>	entries	= toEntries( chain );
 
-		Map<String, X509Certificate>	entries		= toEntries( chain );
-
-		ExternalTrustStore.add( path, password, entries );
+		ExternalTrustStore.add( store, password, entries );
 
 		// Logged only after the write, so nothing is reported as trusted before it is in the store.
 		for ( Map.Entry<String, X509Certificate> entry : entries.entrySet() ) {
@@ -386,14 +406,80 @@ public class TrustStoreManager {
 			);
 		}
 
-		// An install into the managed store must reach the trust managers already in use, so the new
-		// certificate applies without a restart. Installing into some other file leaves the live trust
-		// manager alone, since that file is not part of the trust chain.
-		if ( managed ) {
-			refreshManaged();
+		return asEntryList( entries );
+	}
+
+	/**
+	 * Where an install writes: the store file, the password that opens it, and whether it is the store
+	 * BoxLang manages, which is the one that is part of the live trust chain.
+	 *
+	 * @param path     The store file to write.
+	 * @param password The password that opens it.
+	 * @param managed  True when it is the store BoxLang manages.
+	 */
+	private record InstallDestination( Path path, String password, boolean managed ) {
+	}
+
+	/**
+	 * Decides which store an install writes to and with which password, and enforces the rules that go
+	 * with that choice. This is the only place that knows one store from another:
+	 * <ul>
+	 * <li>The default is the store BoxLang manages, opened with its configured password. A different
+	 * password is refused with the wrong-password error the store itself gives, whether or not it has been
+	 * written yet, so nothing is ever stored under a password the runtime does not read back.</li>
+	 * <li>Naming the managed store explicitly, or through an alias of it, is treated exactly as omitting
+	 * the path.</li>
+	 * <li>The store the operator supplied is read-only and is refused, however it is spelled.</li>
+	 * <li>Any other file is written with the password given, or the managed store's password when none is
+	 * given.</li>
+	 * </ul>
+	 *
+	 * @param pathOverride     A per-call store path, or null to use the managed store.
+	 * @param passwordOverride A per-call store password, or null to use the managed store's password.
+	 *
+	 * @return The store to write and the password to open it with.
+	 *
+	 * @throws BoxRuntimeException If the supplied store is named, or a password is given for the managed
+	 *                             store that is not its own.
+	 */
+	private InstallDestination resolveInstallDestination( String pathOverride, String passwordOverride ) {
+		Path	managedPath			= getManagedStorePath();
+		Path	externalPath		= getExternalStorePath();
+		String	managedPassword		= getManagedStorePassword();
+		boolean	explicitPassword	= passwordOverride != null && !passwordOverride.isEmpty();
+		Path	path;
+		boolean	managed;
+
+		if ( pathOverride == null || pathOverride.isEmpty() ) {
+			path	= managedPath;
+			managed	= true;
+		} else {
+			path	= resolvePath( pathOverride );
+			// Asked of the filesystem, not compared as text, so an alias of the managed store is still
+			// recognized as it.
+			managed	= sameStore( path, managedPath );
 		}
 
-		return asEntryList( entries );
+		if ( managed ) {
+			if ( explicitPassword && !passwordOverride.equals( managedPassword ) ) {
+				// Reported as the wrong-password error the store itself would give, even when the store does
+				// not exist yet.
+				throw new BoxRuntimeException(
+				    ExternalTrustStore.unreadableMessage( managedPath, "keystore password was incorrect" )
+				);
+			}
+			return new InstallDestination( managedPath, managedPassword, true );
+		}
+
+		if ( sameStore( path, externalPath ) ) {
+			throw new BoxRuntimeException(
+			    "The trust store you supplied [" + externalPath + "] is read-only, so nothing is installed into it. "
+			        + "Certificates BoxLang adds go in the store it manages [" + managedPath + "]. To have this "
+			        + "certificate in the supplied store, add it there yourself, or pass a per-call path to write it elsewhere."
+			);
+		}
+
+		return new InstallDestination( path, explicitPassword ? passwordOverride : managedPassword, false );
 	}
 
 	/**
@@ -548,9 +634,11 @@ public class TrustStoreManager {
 		ImportedHosts	tracker			= new ImportedHosts( getImportRecordPath() );
 		Set<String>		alreadyImported	= tracker.load();
 
-		// Only the hosts that still need importing are fetched.
+		// Only the hosts that still need importing are fetched. Both sides are trimmed: the record is
+		// trimmed when it is read back, so an entry configured with surrounding whitespace would otherwise
+		// never match its own record and would be fetched again on every start.
 		List<String>	toFetch			= configured.stream()
-		    .filter( raw -> !alreadyImported.contains( raw ) )
+		    .filter( raw -> !alreadyImported.contains( raw.trim() ) )
 		    .toList();
 		if ( toFetch.isEmpty() ) {
 			return;
@@ -584,8 +672,9 @@ public class TrustStoreManager {
 						// named as its source rather than whichever finished last.
 						entries.keySet().forEach( alias -> sourceOf.putIfAbsent( alias, raw ) );
 						pending.putAll( entries );
-						// Recorded as imported only after the fetch succeeded, so a failure is retried.
-						importedHosts.add( raw );
+						// Recorded as imported only after the fetch succeeded, so a failure is retried. Stored
+						// trimmed, which is how the record is read back.
+						importedHosts.add( raw.trim() );
 					}
 				} catch ( Exception e ) {
 					// A host that failed is logged and skipped, never fatal. The cause is unwrapped so the
@@ -868,6 +957,12 @@ public class TrustStoreManager {
 
 	/**
 	 * Wraps a keystore in a trust manager.
+	 * <p>
+	 * A store with no certificates yields no usable trust manager, deliberately. The JDK will happily build
+	 * one for an empty store, but its first validation throws a plain {@code RuntimeException} — "the
+	 * trustAnchors parameter must be non-empty" — rather than the {@code CertificateException} the composite
+	 * catches while walking its sources. Returning it would therefore abort the whole lookup, taking the JVM
+	 * default and the OS store down with it, instead of falling through to them.
 	 *
 	 * @param keyStore The keystore to wrap.
 	 *
@@ -880,11 +975,13 @@ public class TrustStoreManager {
 			factory.init( keyStore );
 			for ( TrustManager manager : factory.getTrustManagers() ) {
 				if ( manager instanceof X509TrustManager x509 ) {
-					return x509;
+					// An existing but empty store is the case that matters: it has nothing to contribute, and
+					// handing it to the composite would break the fallback the composite exists for.
+					return x509.getAcceptedIssuers().length == 0 ? null : x509;
 				}
 			}
 		} catch ( Exception e ) {
-			// An empty store is the usual cause, and it simply means this source has nothing to add.
+			// A store that cannot be read simply means this source has nothing to add.
 		}
 		return null;
 	}

@@ -131,6 +131,54 @@ public class TestCertificates {
 	}
 
 	/**
+	 * Generates a self-signed key pair and returns the keystore holding it, for tests that need the server
+	 * half of a TLS handshake.
+	 *
+	 * @param commonName The subject common name.
+	 *
+	 * @return The keystore, holding the private key and its certificate under the test alias.
+	 *
+	 * @throws AssertionError If keytool is unavailable or fails.
+	 */
+	public static KeyStore selfSignedKeyStore( String commonName ) {
+		Path directory = null;
+		try {
+			String	suffix	= System.getProperty( "os.name", "" ).toLowerCase().contains( "win" ) ? ".exe" : "";
+			Path	keytool	= Path.of( System.getProperty( "java.home" ), "bin", "keytool" + suffix );
+			if ( !Files.isExecutable( keytool ) ) {
+				throw new AssertionError( "keytool is unavailable, so no certificate can be minted" );
+			}
+
+			directory = Files.createTempDirectory( "boxlang-temporary-test-cert-" );
+			Path keyStorePath = directory.resolve( "test.p12" );
+			run( keytool,
+			    "-genkeypair",
+			    "-alias", "boxlang-temporary-test-cert",
+			    "-keyalg", "RSA",
+			    "-keysize", "2048",
+			    "-dname", "CN=" + commonName + ", OU=BoxLang automated test, O=" + MARKER,
+			    "-validity", "1",
+			    "-storetype", "PKCS12",
+			    "-keystore", keyStorePath.toString(),
+			    "-storepass", "changeit",
+			    "-keypass", "changeit"
+			);
+
+			KeyStore keyStore = KeyStore.getInstance( "PKCS12" );
+			try ( InputStream input = Files.newInputStream( keyStorePath ) ) {
+				keyStore.load( input, "changeit".toCharArray() );
+			}
+			return keyStore;
+		} catch ( AssertionError e ) {
+			throw e;
+		} catch ( Exception e ) {
+			throw new AssertionError( "Unable to mint a test certificate", e );
+		} finally {
+			deleteQuietly( directory );
+		}
+	}
+
+	/**
 	 * Generates a self-signed certificate and exports it as a PEM file at the given path. Used for tests
 	 * that need a certificate file rather than a keystore.
 	 *

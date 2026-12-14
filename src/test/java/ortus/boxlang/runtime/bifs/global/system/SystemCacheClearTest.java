@@ -69,6 +69,9 @@ public class SystemCacheClearTest {
 	@BeforeEach
 	public void setUp() throws Exception {
 		this.context = new ScriptingRequestBoxContext( instance.getRuntimeContext() );
+		// The HTTP-client cache is shared with the rest of the suite, so start from a known empty cache
+		// rather than depending on what earlier tests happened to leave behind.
+		instance.getHttpService().clearAllClients();
 		writeImportRecord();
 	}
 

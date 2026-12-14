@@ -152,10 +152,22 @@ public class ExternalTrustStore {
 			return new Loaded( asCertificates, PKCS12, true, true );
 		}
 
-		throw new BoxRuntimeException(
-		    "Unable to open [" + path + "] as a trust store. It is neither a keystore (such as a .p12 or .jks) "
-		        + "nor a certificate. If it is a keystore, check the configured password. Cause: " + storeFailure.getMessage(),
-		    storeFailure );
+		throw new BoxRuntimeException( unreadableMessage( path, storeFailure.getMessage() ), storeFailure );
+	}
+
+	/**
+	 * The message reported when a store cannot be opened. Shared so that a caller which already knows the
+	 * password cannot match gives the same answer as the store itself does, whether or not the file has
+	 * been written yet.
+	 *
+	 * @param path  The store file.
+	 * @param cause Why the store could not be opened.
+	 *
+	 * @return The message to report.
+	 */
+	public static String unreadableMessage( Path path, String cause ) {
+		return "Unable to open [" + path + "] as a trust store. It is neither a keystore (such as a .p12 or .jks) "
+		    + "nor a certificate. If it is a keystore, check the configured password. Cause: " + cause;
 	}
 
 	/**

@@ -27,6 +27,7 @@ import java.security.cert.X509Certificate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
@@ -43,22 +44,22 @@ public class OSTrustStore {
 	/**
 	 * Windows machine root certificate store, served by the {@code SunMSCAPI} provider.
 	 */
-	private static final String		WINDOWS_STORE	= "Windows-ROOT";
+	private static final String		WINDOWS_STORE		= "Windows-ROOT";
 
 	/**
 	 * Default macOS keychain, served by the {@code KeychainStore} provider.
 	 */
-	private static final String		MAC_STORE		= "KeychainStore";
+	private static final String		MAC_STORE			= "KeychainStore";
 
 	/**
 	 * The in-memory type used to hold certificates parsed from a Linux bundle. It is never written.
 	 */
-	private static final String		MEMORY_TYPE		= "PKCS12";
+	private static final String		MEMORY_TYPE			= "PKCS12";
 
 	/**
 	 * Linux CA bundle locations, in the order they are tried.
 	 */
-	private static final List<Path>	LINUX_BUNDLES	= List.of(
+	private static final List<Path>	LINUX_BUNDLES		= List.of(
 	    Path.of( "/etc/ssl/certs/ca-certificates.crt" ),
 	    Path.of( "/etc/pki/tls/certs/ca-bundle.crt" )
 	);
@@ -66,7 +67,14 @@ public class OSTrustStore {
 	/**
 	 * Directory of individual PEM certificates, used by distributions that ship a rehashed store.
 	 */
-	private static final Path		LINUX_CERT_DIR	= Path.of( "/etc/ssl/certs" );
+	private static final Path		LINUX_CERT_DIR		= Path.of( "/etc/ssl/certs" );
+
+	/**
+	 * Matches the name OpenSSL's {@code c_rehash} gives a certificate file, eight lowercase hex digits
+	 * and a numeric suffix, such as {@code 9a5ba575.0}. These names carry no extension, so an
+	 * extension-only check would skip every certificate in a rehashed directory.
+	 */
+	private static final Pattern	HASHED_CERTIFICATE	= Pattern.compile( "[0-9a-f]{8}\\.[0-9]+" );
 
 	/**
 	 * Utility class; not instantiable.
@@ -215,10 +223,11 @@ public class OSTrustStore {
 	 *
 	 * @param path The candidate file.
 	 *
-	 * @return True for files with a certificate-like extension.
+	 * @return True for files with a certificate-like extension, or a rehashed OpenSSL file name.
 	 */
 	private static boolean looksLikePEM( Path path ) {
 		String name = path.getFileName().toString().toLowerCase( Locale.ROOT );
-		return name.endsWith( ".pem" ) || name.endsWith( ".crt" ) || name.endsWith( ".cer" );
+		return name.endsWith( ".pem" ) || name.endsWith( ".crt" ) || name.endsWith( ".cer" )
+		    || HASHED_CERTIFICATE.matcher( name ).matches();
 	}
 }

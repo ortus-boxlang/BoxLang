@@ -28,12 +28,18 @@ import java.nio.file.Path;
 import java.security.KeyStore;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLServerSocket;
+import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509TrustManager;
@@ -342,6 +348,54 @@ public class TrustStoreManagerTest {
 	}
 
 	/**
+	 * Writes a valid PKCS12 store that holds no certificates, which is a file a caller can genuinely be
+	 * handed and is not the same thing as an absent file.
+	 *
+	 * @param store The path to write.
+	 *
+	 * @throws Exception If the store cannot be written.
+	 */
+	private static void createEmptyStore( Path store ) throws Exception {
+		KeyStore empty = KeyStore.getInstance( "PKCS12" );
+		empty.load( null, null );
+		try ( java.io.OutputStream output = Files.newOutputStream( store ) ) {
+			empty.store( output, "changeit".toCharArray() );
+		}
+	}
+
+	/**
+	 * Verifies that a store which holds no certificates at all still lets the other sources answer. An
+	 * empty store is the case that matters: the JDK builds a trust manager for it quite happily, but its
+	 * first validation throws a plain RuntimeException rather than the CertificateException the composite
+	 * catches while walking its sources, so passing it on would take the JVM default and the OS store down
+	 * with it.
+	 */
+	@Test
+	@DisplayName( "An existing but empty store defers to the JVM default" )
+	public void testExistingButEmptyStoreDefersToJvmDefault( @TempDir Path tempDir ) throws Exception {
+		List<X509Certificate> jvmCertificates = jvmDefaultCertificates( 1 );
+		Assumptions.assumeTrue( !jvmCertificates.isEmpty(), "The JVM default trust store is empty" );
+
+		// A real, readable PKCS12 store with no entries in it, which is what a caller can be handed.
+		Path store = tempDir.resolve( "empty.p12" );
+		createEmptyStore( store );
+		assertThat( Files.exists( store ) ).isTrue();
+
+		SecurityConfig security = instance.getConfiguration().security;
+		security.externalStorePath			= store.toString();
+		security.externalStorePassword		= "changeit";
+		security.includeOSStore				= false;
+		security.setJVMDefaultSSLContext	= false;
+		instance.getHttpService().getTrustStoreManager().invalidate();
+
+		CompositeX509TrustManager	manager	= instance.getHttpService().getTrustStoreManager().getTrustManager();
+		X509Certificate[]			chain	= new X509Certificate[] { jvmCertificates.get( 0 ) };
+
+		// The empty store contributes nothing, so the JVM default must still be reached and accept this.
+		assertDoesNotThrow( () -> manager.checkServerTrusted( chain, "RSA" ) );
+	}
+
+	/**
 	 * Verifies that a chain nothing trusts is refused, so the composite is not accepting everything.
 	 */
 	@Test
@@ -380,30 +434,29 @@ public class TrustStoreManagerTest {
 	}
 
 	/**
-	 * Verifies that both store paths are normalized, so two spellings of the same file compare equal.
-	 * That comparison decides which store an install writes to, which matters most on Windows where the
-	 * same file can be written several ways. The managed path is fixed, so what it must satisfy is that
-	 * it is absolute, free of relative segments, and ends in the documented file name.
+	 * Verifies that a store path is made absolute and has its relative segments resolved, and that the
+	 * spelling it was given survives. Case must never be rewritten: macOS supports case-sensitive APFS
+	 * volumes, where lowercasing a real path turns it into a different file that may not exist, silently
+	 * dropping a supplied store or writing the managed store outside the runtime home. Both of BoxLang's
+	 * paths are therefore kept exactly as given, and identity is decided by the filesystem instead.
 	 */
 	@Test
-	@DisplayName( "Both store paths are normalized: absolute, no relative segments, case-folded on Windows" )
-	public void testStorePathNormalized( @TempDir Path tempDir ) {
+	@DisplayName( "A store path is made absolute, resolved, and keeps the spelling it was given" )
+	public void testStorePathKeepsItsSpelling( @TempDir Path tempDir ) {
 		SecurityConfig		security	= instance.getConfiguration().security;
 		TrustStoreManager	manager		= instance.getHttpService().getTrustStoreManager();
 
-		// A path with a relative segment and inconsistent case.
-		security.externalStorePath = tempDir.resolve( "sub" ).resolve( ".." ).resolve( "Normalize.P12" ).toString();
+		// A path with a relative segment and mixed case in both the directory and the file name.
+		Path				expected	= tempDir.resolve( "CorpStore" ).resolve( "Supplied-CA.p12" );
+		security.externalStorePath = tempDir.resolve( "sub" ).resolve( ".." ).resolve( "CorpStore" ).resolve( "Supplied-CA.p12" ).toString();
 
 		Path resolved = manager.getExternalStorePath();
 
 		assertThat( resolved.isAbsolute() ).isTrue();
 		assertThat( resolved.toString() ).doesNotContain( ".." );
-
-		// On a case-insensitive filesystem, a differently cased spelling must give the same normalized path.
-		if ( System.getProperty( "os.name", "" ).toLowerCase().contains( "win" ) ) {
-			security.externalStorePath = resolved.toString().toUpperCase();
-			assertThat( manager.getExternalStorePath() ).isEqualTo( resolved );
-		}
+		// The spelling, case included, is untouched: this is an I/O path, not a comparison key.
+		assertThat( resolved ).isEqualTo( expected.toAbsolutePath().normalize() );
+		assertThat( resolved.toString() ).endsWith( "CorpStore" + java.io.File.separator + "Supplied-CA.p12" );
 
 		// The managed store is always an absolute path ending in the documented file, with no relative
 		// segment anywhere in it.
@@ -464,21 +517,74 @@ public class TrustStoreManagerTest {
 		security.externalStorePassword		= "changeit";
 		security.includeOSStore				= false;
 		security.setJVMDefaultSSLContext	= false;
-		// A dead port first, then a live port, so the failure cannot simply abort the loop.
-		security.importCertsFromHosts		= List.of( "127.0.0.1:1", "127.0.0.1:2" );
 
-		Path record = instance.getRuntimeHome().resolve( "security" ).resolve( ImportedHosts.DEFAULT_FILE_NAME );
+		// One dead endpoint and one live one: the failure must not stop the reachable host importing.
+		SSLServerSocket	server	= startTlsServer( new AtomicInteger() );
+		String			dead	= "127.0.0.1:1";
+		String			live	= "localhost:" + server.getLocalPort();
+		Path			record	= instance.getRuntimeHome().resolve( "security" ).resolve( ImportedHosts.DEFAULT_FILE_NAME );
 		Files.deleteIfExists( record );
 
 		try {
+			// Build a composite first, so invalidate() below is the call that runs the imports.
+			instance.getHttpService().getTrustStoreManager().getTrustManager();
+			security.importCertsFromHosts = List.of( dead, live );
+
 			instance.getHttpService().getTrustStoreManager().invalidate();
 
-			// Both are unreachable, so the build succeeds and the store is empty, but crucially it does
-			// not throw: a partial failure is contained.
-			assertThat( instance.getHttpService().getTrustStoreManager().getTrustManager() ).isNotNull();
-			// Neither host is recorded, so both are retried next time.
-			assertThat( Files.notExists( record ) || Files.readAllLines( record ).isEmpty() ).isTrue();
+			// The live host was imported and recorded...
+			assertThat( ExternalTrustStore.list( instance.getHttpService().getTrustStoreManager().getManagedStorePath(), "changeit" ) ).hasSize( 1 );
+			assertThat( Files.readAllLines( record ) ).containsExactly( live );
+			// ...and the dead one was not recorded, so it is retried next time.
+			assertThat( Files.readAllLines( record ) ).doesNotContain( dead );
 		} finally {
+			server.close();
+			Files.deleteIfExists( record );
+		}
+	}
+
+	/**
+	 * Verifies that an entry written with surrounding whitespace is recorded in the trimmed form the
+	 * record is read back as, so it is not fetched again on every start. The handshake count is the
+	 * proof: a second refresh must not dial the server again.
+	 *
+	 * @param tempDir The directory for the supplied store configuration.
+	 *
+	 * @throws Exception If the server or the record cannot be handled.
+	 */
+	@Test
+	@DisplayName( "A padded host entry is recorded trimmed and not fetched again" )
+	public void testPaddedHostEntryIsRecordedTrimmed( @TempDir Path tempDir ) throws Exception {
+		SecurityConfig security = instance.getConfiguration().security;
+		security.externalStorePath			= tempDir.resolve( "padded.p12" ).toString();
+		security.externalStorePassword		= "changeit";
+		security.includeOSStore				= false;
+		security.setJVMDefaultSSLContext	= false;
+
+		TrustStoreManager	manager	= instance.getHttpService().getTrustStoreManager();
+		Path				record	= instance.getRuntimeHome().resolve( "security" ).resolve( ImportedHosts.DEFAULT_FILE_NAME );
+		Files.deleteIfExists( record );
+
+		// Build a composite first, so invalidate() below is the call that runs the imports.
+		manager.getTrustManager();
+
+		AtomicInteger	connections	= new AtomicInteger();
+		SSLServerSocket	server		= startTlsServer( connections );
+		String			trimmed		= "localhost:" + server.getLocalPort();
+		security.importCertsFromHosts = List.of( "  " + trimmed + "  " );
+
+		try {
+			manager.invalidate();
+
+			assertThat( connections.get() ).isEqualTo( 1 );
+			assertThat( Files.readAllLines( record ) ).containsExactly( trimmed );
+
+			// A second refresh matches the trimmed configured entry against the trimmed record, so nothing
+			// is fetched again.
+			manager.invalidate();
+			assertThat( connections.get() ).isEqualTo( 1 );
+		} finally {
+			server.close();
 			Files.deleteIfExists( record );
 		}
 	}
@@ -520,17 +626,20 @@ public class TrustStoreManagerTest {
 		security.externalStorePassword		= "changeit";
 		security.includeOSStore				= false;
 		security.setJVMDefaultSSLContext	= false;
+
+		// Build a composite first, so invalidate() below is the call that actually runs the imports.
+		instance.getHttpService().getTrustStoreManager().getTrustManager();
+
 		// Three documentation-range addresses, each of which will use the full 2-second timeout.
-		security.importCertsFromHosts		= List.of( "192.0.2.1:443", "192.0.2.2:443", "192.0.2.3:443" );
+		security.importCertsFromHosts = List.of( "192.0.2.1:443", "192.0.2.2:443", "192.0.2.3:443" );
 
 		Path record = instance.getRuntimeHome().resolve( "security" ).resolve( ImportedHosts.DEFAULT_FILE_NAME );
 		Files.deleteIfExists( record );
 
 		try {
-			instance.getHttpService().getTrustStoreManager().invalidate();
-
+			// The clock starts before invalidate(), because invalidate() runs the imports synchronously.
 			long start = System.currentTimeMillis();
-			instance.getHttpService().getTrustStoreManager().getTrustManager();
+			instance.getHttpService().getTrustStoreManager().invalidate();
 			long elapsed = System.currentTimeMillis() - start;
 
 			// Serial would be about 6 seconds; parallel is about 2.
@@ -712,7 +821,9 @@ public class TrustStoreManagerTest {
 			acceptor.setDaemon( true );
 			acceptor.start();
 
-			int port = stalling.getLocalPort();
+			int				port		= stalling.getLocalPort();
+			List<Thread>	fetchers	= new ArrayList<>();
+			List<Throwable>	unexpected	= new CopyOnWriteArrayList<>();
 
 			for ( int i = 0; i < 20; i++ ) {
 				Thread fetcher = new Thread( () -> {
@@ -721,13 +832,22 @@ public class TrustStoreManagerTest {
 					} catch ( BoxRuntimeException e ) {
 						// The only failure type a caller may ever see.
 					} catch ( Throwable t ) {
-						throw new AssertionError( "A fetch must only ever fail with BoxRuntimeException, but got " + t, t );
+						// Collected rather than thrown: an error on a daemon thread does not fail the test.
+						unexpected.add( t );
 					}
 				} );
 				fetcher.setDaemon( true );
 				fetcher.start();
+				fetchers.add( fetcher );
 				CertificateFetcher.shutdown();
 			}
+
+			// Every worker is waited for, so none outlives the test and any unexpected failure is seen.
+			for ( Thread fetcher : fetchers ) {
+				fetcher.join( 5_000 );
+				assertThat( fetcher.isAlive() ).isFalse();
+			}
+			assertThat( unexpected ).isEmpty();
 
 			// After all that, a fresh fetch must still work, which proves the executor was recreated rather
 			// than left shut down. A rejection would name the shutdown in the message.
@@ -737,6 +857,45 @@ public class TrustStoreManagerTest {
 			);
 			assertThat( afterChurn.getMessage() ).doesNotContain( "shut down" );
 		}
+	}
+
+	/**
+	 * Starts a TLS server on a loopback port that completes handshakes with a throwaway self-signed
+	 * certificate, for tests that need one reachable endpoint. The caller closes the returned socket,
+	 * which stops the acceptor thread.
+	 *
+	 * @param connections Counts the handshakes the server has accepted, so a test can prove whether the
+	 *                    server was dialled. May be null when the count is not needed.
+	 *
+	 * @return The listening server socket.
+	 *
+	 * @throws Exception If the server cannot be started.
+	 */
+	private static SSLServerSocket startTlsServer( AtomicInteger connections ) throws Exception {
+		KeyStore			keyStore			= TestCertificates.selfSignedKeyStore( "trust-store-test-server" );
+		KeyManagerFactory	keyManagerFactory	= KeyManagerFactory.getInstance( KeyManagerFactory.getDefaultAlgorithm() );
+		keyManagerFactory.init( keyStore, "changeit".toCharArray() );
+
+		SSLContext sslContext = SSLContext.getInstance( "TLS" );
+		sslContext.init( keyManagerFactory.getKeyManagers(), null, null );
+
+		SSLServerSocket	server		= ( SSLServerSocket ) sslContext.getServerSocketFactory().createServerSocket( 0 );
+		Thread			acceptor	= new Thread( () -> {
+										while ( !server.isClosed() ) {
+											try ( SSLSocket client = ( SSLSocket ) server.accept() ) {
+												if ( connections != null ) {
+													connections.incrementAndGet();
+												}
+												client.startHandshake();
+											} catch ( Exception e ) {
+												// The server was closed or the client went away; this connection is
+												// simply done and the loop waits for the next one.
+											}
+										}
+									}, "bx-trust-store-test-server" );
+		acceptor.setDaemon( true );
+		acceptor.start();
+		return server;
 	}
 
 	/**

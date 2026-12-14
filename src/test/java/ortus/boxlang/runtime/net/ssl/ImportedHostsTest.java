@@ -149,4 +149,26 @@ public class ImportedHostsTest {
 		assertThat( loaded ).containsExactly( "internal.corp", "other.corp" ).inOrder();
 		assertThat( loaded.contains( "internal.corp" ) ).isTrue();
 	}
+
+	/**
+	 * Verifies that a record containing invalid UTF-8 is treated as unreadable rather than throwing.
+	 * Files.lines() reports a decoding failure as an UncheckedIOException during traversal, which must
+	 * not escape and break the trust manager build.
+	 *
+	 * @param tempDir The directory to write the record into.
+	 *
+	 * @throws Exception If the file cannot be written.
+	 */
+	@Test
+	@DisplayName( "A record with invalid UTF-8 is treated as unreadable" )
+	public void testInvalidUtf8IsUnreadable( @TempDir Path tempDir ) throws Exception {
+		Path marker = tempDir.resolve( ImportedHosts.DEFAULT_FILE_NAME );
+		// A lone continuation lead byte: not valid UTF-8, so decoding fails part way through the file.
+		Files.write( marker, new byte[] { ( byte ) 0xC3, ( byte ) 0x28, '\n' } );
+
+		Set<String> loaded = new ImportedHosts( marker ).load();
+
+		// Nothing is treated as done, so every host is attempted again rather than silently skipped.
+		assertThat( loaded ).isEmpty();
+	}
 }

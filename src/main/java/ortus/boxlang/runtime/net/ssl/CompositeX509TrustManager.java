@@ -102,9 +102,11 @@ public class CompositeX509TrustManager implements X509TrustManager {
 	 * @param managed The rebuilt trust manager, or null when the store does not exist.
 	 */
 	public void swapManaged( X509TrustManager managed ) {
-		this.managed			= managed;
-		// The union of issuers has changed, so drop the cached answer.
-		this.acceptedIssuers	= null;
+		synchronized ( this ) {
+			this.managed			= managed;
+			// The union of issuers has changed, so drop the cached answer.
+			this.acceptedIssuers	= null;
+		}
 	}
 
 	/**
@@ -114,8 +116,10 @@ public class CompositeX509TrustManager implements X509TrustManager {
 	 * @param external The rebuilt trust manager, or null when no store is supplied or it cannot be read.
 	 */
 	public void swapExternal( X509TrustManager external ) {
-		this.external			= external;
-		this.acceptedIssuers	= null;
+		synchronized ( this ) {
+			this.external			= external;
+			this.acceptedIssuers	= null;
+		}
 	}
 
 	/**
@@ -125,8 +129,10 @@ public class CompositeX509TrustManager implements X509TrustManager {
 	 * @param jreDefault The rebuilt trust manager, or null when it cannot be read.
 	 */
 	public void swapJreDefault( X509TrustManager jreDefault ) {
-		this.jreDefault			= jreDefault;
-		this.acceptedIssuers	= null;
+		synchronized ( this ) {
+			this.jreDefault			= jreDefault;
+			this.acceptedIssuers	= null;
+		}
 	}
 
 	/**
@@ -203,29 +209,35 @@ public class CompositeX509TrustManager implements X509TrustManager {
 			throw new CertificateException( "Empty certificate chain" );
 		}
 
-		CertificateException failure = null;
+		CertificateException	failure	= null;
 
-		if ( this.external != null ) {
+		// Each source is captured once. Reading a volatile field twice, once for the null test and again to
+		// use it, lets a concurrent swap replace it with null in between, which would dereference null
+		// instead of trying the remaining sources.
+		X509TrustManager		source	= this.external;
+		if ( source != null ) {
 			try {
-				validate( this.external, chain, authType, server );
+				validate( source, chain, authType, server );
 				return;
 			} catch ( CertificateException e ) {
 				failure = e;
 			}
 		}
 
-		if ( this.managed != null ) {
+		source = this.managed;
+		if ( source != null ) {
 			try {
-				validate( this.managed, chain, authType, server );
+				validate( source, chain, authType, server );
 				return;
 			} catch ( CertificateException e ) {
 				failure = e;
 			}
 		}
 
-		if ( this.jreDefault != null ) {
+		source = this.jreDefault;
+		if ( source != null ) {
 			try {
-				validate( this.jreDefault, chain, authType, server );
+				validate( source, chain, authType, server );
 				return;
 			} catch ( CertificateException e ) {
 				failure = e;
