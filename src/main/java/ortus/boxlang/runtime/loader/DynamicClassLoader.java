@@ -56,6 +56,27 @@ import ortus.boxlang.runtime.util.ClassLoaderUtil;
 
 public class DynamicClassLoader extends URLClassLoader implements IModuleClassLoader {
 
+	static {
+		// SecureClassLoader and URLClassLoader are registered as parallel capable, so register this
+		// subclass as well to keep standard loadClass() locking at per-class-name granularity.
+		ClassLoader.registerAsParallelCapable();
+	}
+
+	/**
+	 * Number of striped locks used to serialize local class definition for this loader.
+	 */
+	private static final int								LOCAL_CLASS_LOADING_LOCK_COUNT	= 64;
+
+	/**
+	 * Striped locks guarding local class definition and the VM loaded-class check.
+	 * <p>
+	 * These are intentionally separate from {@link #getClassLoadingLock(String)}: direct
+	 * {@link #findClass(String, Boolean, boolean)} calls bypass the lock taken by
+	 * {@code ClassLoader.loadClass}, and these locks are never held while delegating to a parent
+	 * or module loader, avoiding deadlocks with the per-name locks held by {@code loadClass}.
+	 */
+	private final Object[]									localClassLoadingLocks			= createLocalClassLoadingLocks();
+
 	/**
 	 * The name of the class loader as a {@link Key}
 	 */
@@ -64,49 +85,49 @@ public class DynamicClassLoader extends URLClassLoader implements IModuleClassLo
 	/**
 	 * The parent class loader
 	 */
-	private ClassLoader										parent				= null;
+	private ClassLoader										parent							= null;
 
 	/**
 	 * Track if the class loader is closed for better debugging. We can remove this later if we don't need it, but it's useful for now
 	 */
-	private boolean											closed				= false;
+	private boolean											closed							= false;
 
 	/**
 	 * The stack trace of the thread that closed this class loader
 	 */
-	private String											closedStack			= "";
+	private String											closedStack						= "";
 
 	/**
 	 * The cache of loaded classes
 	 */
-	private final ConcurrentHashMap<String, Class<?>>		loadedClasses		= new ConcurrentHashMap<>();
+	private final ConcurrentHashMap<String, Class<?>>		loadedClasses					= new ConcurrentHashMap<>();
 
 	/**
 	 * The cache of unfound classes, for performance reasons
 	 */
-	private final ConcurrentHashMap<String, Class<?>>		unfoundClasses		= new ConcurrentHashMap<>();
+	private final ConcurrentHashMap<String, Class<?>>		unfoundClasses					= new ConcurrentHashMap<>();
 
 	/**
 	 * This caches the method handles for the class so we don't have to look them up every time. This is used by the DynamicInteropService, but stored here
 	 * so when a DCL is GC'd the cache goes with it.
 	 */
-	private final ConcurrentHashMap<String, MethodRecord>	methodHandleCache	= new ConcurrentHashMap<>( 32 );
+	private final ConcurrentHashMap<String, MethodRecord>	methodHandleCache				= new ConcurrentHashMap<>( 32 );
 
 	/**
 	 * Logger. Lazy init to avoid deadlocks on runtime startup
 	 */
-	private static Logger									logger				= null;
+	private static Logger									logger							= null;
 
 	/**
 	 * The BoxLang Runtime instance
 	 */
-	private static final BoxRuntime							runtime				= BoxRuntime.getInstance();
+	private static final BoxRuntime							runtime							= BoxRuntime.getInstance();
 
 	/**
 	 * Runtime special prefixes Set that MUST come from the parent class loader
 	 * THIS IS SPECIAL CASE FOR LOGGING FRAMEWORKS WHERE THIRD PARTY JARS MAY BE LOADED AND DELEGATED TO THE PARENT
 	 */
-	private static final Set<String>						PARENT_CLASSES		= Set.of(
+	private static final Set<String>						PARENT_CLASSES					= Set.of(
 	    "ch.qos.logback",
 	    "org.slf4j"
 	);
@@ -117,7 +138,7 @@ public class DynamicClassLoader extends URLClassLoader implements IModuleClassLo
 	 * Global Cleaner instance for all DynamicClassLoaders.
 	 * Used to reliably close unreferenced class loaders that were not explicitly closed.
 	 */
-	private static final Cleaner							cleaner				= Cleaner.create();
+	private static final Cleaner							cleaner							= Cleaner.create();
 
 	/**
 	 * List of temporary files created by this class loader for JAR copying.
@@ -431,6 +452,10 @@ public class DynamicClassLoader extends URLClassLoader implements IModuleClassLo
 	 * Find a class in the class loader or delegate to the parent. If not found, then throw an exception
 	 *
 	 * @param className The name of the class to find
+	 *
+	 * @return The loaded class, or {@code null} when a safe lookup is requested and the class is not found
+	 *
+	 * @throws ClassNotFoundException If the class cannot be found and {@code safe} is {@code false}
 	 */
 	@Override
 	public Class<?> findClass( String className ) throws ClassNotFoundException {
@@ -441,16 +466,26 @@ public class DynamicClassLoader extends URLClassLoader implements IModuleClassLo
 	 * Find a class in the class loader or delegate to the parent. If not found, then throw an exception
 	 *
 	 * @param className The name of the class to find
+	 * @param safe      Whether to throw an exception if the class is not found
+	 *
+	 * @return The loaded class, or {@code null} when {@code safe} is {@code true} and the class is not found
+	 *
+	 * @throws ClassNotFoundException If the class cannot be found and {@code safe} is {@code false}
 	 */
 	public Class<?> findClass( String className, Boolean safe ) throws ClassNotFoundException {
-		return findClass( className, false, true );
+		return findClass( className, safe, true );
 	}
 
 	/**
 	 * Find a class in the class loader or delegate to the parent
 	 *
-	 * @param className The name of the class to find
-	 * @param safe      Whether to throw an exception if the class is not found
+	 * @param className   The name of the class to find
+	 * @param safe        Whether to throw an exception if the class is not found
+	 * @param checkParent Whether to delegate to the parent loader when the class is not found locally
+	 *
+	 * @return The loaded class, or {@code null} when the class is not found locally and parent checking is disabled
+	 *
+	 * @throws ClassNotFoundException If the class cannot be found, parent checking is enabled, and {@code safe} is {@code false}
 	 */
 	public Class<?> findClass( String className, Boolean safe, boolean checkParent ) throws ClassNotFoundException {
 		Logger logger = getLogger();
@@ -490,55 +525,100 @@ public class DynamicClassLoader extends URLClassLoader implements IModuleClassLo
 			return getDynamicParent().loadClass( className );
 		}
 
-		// 3. Attempt to load from JARs/classes in the seeded URLs
-		try {
-			cachedClass = super.findClass( className );
-			logger.trace( "[{}].[{}] : Class found locally from thread [{}] ", this.nameAsKey.getName(), className, Thread.currentThread().getName() );
-		} catch ( ClassNotFoundException e ) {
-			if ( checkParent ) {
-				// 4. If not found in JARs, delegate to parent class loader
-				try {
-					logger.trace( "[{}].[{}] : Class not found locally, trying the parent...", this.nameAsKey.getName(), className );
-					logger.trace( "The context class loader is [{}]", Thread.currentThread().getContextClassLoader() );
-					cachedClass = getDynamicParent().loadClass( className );
-					logger.trace( "[{}].[{}] : Class found in parent on thread [{}]", this.nameAsKey.getName(), className, Thread.currentThread().getName() );
-				} catch ( ClassNotFoundException parentException ) {
-
-					// Only do this if we've bubbled up to the runtime classloader. Otherwise, we'll get stack overflows if this is just a module classloader
-					if ( this == runtime.getRuntimeLoader() ) {
-						logger.trace( "[{}].[{}] : Class not found in parent, searching the class locator", this.nameAsKey.getName(), className );
-						IBoxContext				context	= Optional.ofNullable( ( IBoxContext ) RequestBoxContext.getCurrent() )
-						    .orElse( runtime.getRuntimeContext() );
-						Optional<ClassLocation>	result	= runtime.getClassLocator().getJavaResolver().findFromAllModules( className, null, context );
-
-						if ( result.isPresent() ) {
-							cachedClass = result.get().clazz();
-							logger.trace( "[{}].[{}] : Class found in class locator on thread [{}]", this.nameAsKey.getName(), className,
-							    Thread.currentThread().getName() );
-						}
-					}
-				}
-
-				if ( cachedClass == null ) {
-					logger.trace( "[{}].[{}] : Giving up on class, adding to unfound classes", this.nameAsKey.getName(), className );
-					// Add to the unfound cache
-					this.unfoundClasses.put( className, NullValue.class );
-					// If not safe, throw the exception
-					if ( !safe ) {
-						throw new ClassNotFoundException( String.format( "Class [%s] not found in class loader [%s]", className, this.nameAsKey.getName() ) );
-					}
-				}
-
+		// 3. Attempt to load from JARs/classes in the seeded URLs.
+		// Serialize concurrent lookups for the same class so only one thread calls defineClass. Direct
+		// findClass() callers do not hold the ClassLoader loading lock, and standard loadClass() calls
+		// can race with them. Re-check both the cache and the VM's loaded-class registry under the lock.
+		synchronized ( getLocalClassLoadingLock( className ) ) {
+			cachedClass = this.loadedClasses.get( className );
+			if ( cachedClass != null ) {
+				logger.trace( "[{}].[{}] : Class found in cache", this.nameAsKey.getName(), className );
+				return cachedClass;
 			}
 
+			// The loaded class cache may have been cleared while the VM still retains the definition.
+			cachedClass = findLoadedClass( className );
+			if ( cachedClass == null ) {
+				try {
+					cachedClass = super.findClass( className );
+					logger.trace( "[{}].[{}] : Class found locally from thread [{}] ", this.nameAsKey.getName(), className,
+					    Thread.currentThread().getName() );
+				} catch ( ClassNotFoundException e ) {
+					// Handled below outside the lock so parent delegation does not hold this lock.
+				}
+			}
+
+			if ( cachedClass != null ) {
+				this.loadedClasses.put( className, cachedClass );
+				return cachedClass;
+			}
 		}
 
-		// 4. Put the loaded class in the cache if found
+		if ( checkParent ) {
+			// 4. If not found in JARs, delegate to parent class loader
+			try {
+				logger.trace( "[{}].[{}] : Class not found locally, trying the parent...", this.nameAsKey.getName(), className );
+				logger.trace( "The context class loader is [{}]", Thread.currentThread().getContextClassLoader() );
+				cachedClass = getDynamicParent().loadClass( className );
+				logger.trace( "[{}].[{}] : Class found in parent on thread [{}]", this.nameAsKey.getName(), className, Thread.currentThread().getName() );
+			} catch ( ClassNotFoundException parentException ) {
+
+				// Only do this if we've bubbled up to the runtime classloader. Otherwise, we'll get stack overflows if this is just a module classloader
+				if ( this == runtime.getRuntimeLoader() ) {
+					logger.trace( "[{}].[{}] : Class not found in parent, searching the class locator", this.nameAsKey.getName(), className );
+					IBoxContext				context	= Optional.ofNullable( ( IBoxContext ) RequestBoxContext.getCurrent() )
+					    .orElse( runtime.getRuntimeContext() );
+					Optional<ClassLocation>	result	= runtime.getClassLocator().getJavaResolver().findFromAllModules( className, null, context );
+
+					if ( result.isPresent() ) {
+						cachedClass = result.get().clazz();
+						logger.trace( "[{}].[{}] : Class found in class locator on thread [{}]", this.nameAsKey.getName(), className,
+						    Thread.currentThread().getName() );
+					}
+				}
+			}
+
+			if ( cachedClass == null ) {
+				logger.trace( "[{}].[{}] : Giving up on class, adding to unfound classes", this.nameAsKey.getName(), className );
+				// Add to the unfound cache
+				this.unfoundClasses.put( className, NullValue.class );
+				// If not safe, throw the exception
+				if ( !safe ) {
+					throw new ClassNotFoundException( String.format( "Class [%s] not found in class loader [%s]", className, this.nameAsKey.getName() ) );
+				}
+			}
+		}
+
+		// 5. Put the loaded class in the cache if found
 		if ( cachedClass != null ) {
 			this.loadedClasses.put( className, cachedClass );
 		}
 
 		return cachedClass;
+	}
+
+	/**
+	 * Create the striped locks used to serialize local class definitions for this loader.
+	 *
+	 * @return An array of lock objects, one per stripe
+	 */
+	private static Object[] createLocalClassLoadingLocks() {
+		Object[] locks = new Object[ LOCAL_CLASS_LOADING_LOCK_COUNT ];
+		for ( int i = 0; i < locks.length; i++ ) {
+			locks[ i ] = new Object();
+		}
+		return locks;
+	}
+
+	/**
+	 * Get the striped lock that serializes local class definition for the given class name.
+	 *
+	 * @param className The fully-qualified class name being loaded
+	 *
+	 * @return The lock object guarding local definition of the class
+	 */
+	private Object getLocalClassLoadingLock( String className ) {
+		return this.localClassLoadingLocks[ Math.floorMod( className.hashCode(), this.localClassLoadingLocks.length ) ];
 	}
 
 	/**
