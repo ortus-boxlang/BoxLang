@@ -299,10 +299,12 @@ public class IsDateTest {
 	public void testDefaultFormatDetected() {
 		instance.executeSource(
 		    """
-		    result = IsDate( "02-Apr-2024 06:50 PM" );
-		      		""",
+		       result = IsDate( DateFormat(Now()) & ' ' & TimeFormat(Now()) );
+		    result2 = IsDate( "02-Apr-24 06:50 PM" );
+		         		""",
 		    context );
 		assertTrue( variables.getAsBoolean( result ) );
+		assertTrue( variables.getAsBoolean( Key.of( "result2" ) ) );
 	}
 
 }
