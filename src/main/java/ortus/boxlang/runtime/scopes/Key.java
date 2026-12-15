@@ -1060,6 +1060,7 @@ public class Key implements Comparable<Key>, Serializable {
 	public static final Key		separator							= Key.of( "separator" );
 	public static final Key		serializable						= Key.of( "serializable" );
 	public static final Key		serialization						= Key.of( "serialization" );
+	public static final Key		serializationDateTimeMask			= Key.of( "serializationDateTimeMask" );
 	public static final Key		serializeQueryAs					= Key.of( "serializeQueryAs" );
 	public static final Key		serializeQueryByColumns				= Key.of( "serializeQueryByColumns" );
 	public static final Key		server								= Key.of( "server" );

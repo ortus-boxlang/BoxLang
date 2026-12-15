@@ -104,17 +104,11 @@
 		"${boxlang-home}/modules"
 	],
 	// A collection of BoxLang custom component directories, they must be absolute paths
-	"customComponentsDirectory": [
-		"${boxlang-home}/global/components"
-	],
+	"customComponentsDirectory": ["${boxlang-home}/global/components"],
 	// A collection of directories to lookup box classes in (.bx files), they must be absolute paths
-	"classPaths": [
-		"${boxlang-home}/global/classes"
-	],
+	"classPaths": ["${boxlang-home}/global/classes"],
 	// A collection of directories we will class load all Java *.jar files from
-	"javaLibraryPaths": [
-		"${boxlang-home}/lib"
-	],
+	"javaLibraryPaths": ["${boxlang-home}/lib"],
 	// Query Default Options
 	"queries": {
 		// The default timeout for queries in seconds. 0 means no timeout. This can be overridden per query.
@@ -344,9 +338,7 @@
 				"appender": "file",
 				"encoder": "text",
 				"additive": false,
-				"categories": [
-					"com.zaxxer.hikari"
-				]
+				"categories": ["com.zaxxer.hikari"]
 			}
 		}
 	},
@@ -542,6 +534,9 @@
 	// Possible values: null (defaults to "struct"), "struct", "array", "columns"
 	// When null, the runtime will use "struct" as the default format.
 	"defaultJSONQuerySerializationFormat": null,
+	// The date time format mask applied when serializing dates to JSON
+	// When null or empty, dates are serialized in the default ISO-8601 offset form.
+	"serializationDateTimeMask": null,
 	/**
 	 * Register any named caches here.
 	 * The key is the name of the cache and the value is the cache configuration.
@@ -711,4 +706,3 @@
 		// }
 	}
 }
-

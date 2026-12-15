@@ -38,7 +38,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import ortus.boxlang.runtime.BoxRuntime;
-import ortus.boxlang.runtime.config.util.RuntimeSettingsUtil;
 import ortus.boxlang.runtime.config.segments.CacheConfig;
 import ortus.boxlang.runtime.config.segments.ClusterConfig;
 import ortus.boxlang.runtime.config.segments.DatasourceConfig;
@@ -51,6 +50,7 @@ import ortus.boxlang.runtime.config.segments.SchedulerConfig;
 import ortus.boxlang.runtime.config.segments.SecurityConfig;
 import ortus.boxlang.runtime.config.segments.WatcherConfig;
 import ortus.boxlang.runtime.config.segments.XMLConfig;
+import ortus.boxlang.runtime.config.util.RuntimeSettingsUtil;
 import ortus.boxlang.runtime.context.IBoxContext;
 import ortus.boxlang.runtime.dynamic.casters.BooleanCaster;
 import ortus.boxlang.runtime.dynamic.casters.IntegerCaster;
@@ -346,6 +346,12 @@ public class Configuration implements IConfigSegment {
 	 * When null, the runtime will use "struct" as the default format.
 	 */
 	public String																defaultJSONQuerySerializationFormat	= null;
+
+	/**
+	 * The date time format mask applied when serializing dates to JSON.
+	 * When null or empty, dates are serialized in the default ISO-8601 offset form.
+	 */
+	public String																serializationDateTimeMask			= null;
 
 	/**
 	 * The modules configuration
@@ -764,6 +770,15 @@ public class Configuration implements IConfigSegment {
 			if ( value != null ) {
 				String stringValue = StringCaster.cast( value ).toLowerCase();
 				this.defaultJSONQuerySerializationFormat = stringValue.isEmpty() ? null : stringValue;
+			}
+		}
+
+		// Process a custom serialization format mask
+		if ( config.containsKey( Key.serializationDateTimeMask ) ) {
+			Object value = config.get( Key.serializationDateTimeMask );
+			if ( value != null ) {
+				String stringValue = StringCaster.cast( value ).trim();
+				this.serializationDateTimeMask = stringValue.isEmpty() ? null : stringValue;
 			}
 		}
 
@@ -1320,6 +1335,7 @@ public class Configuration implements IConfigSegment {
 		    Key.defaultDatasource, this.defaultDatasource,
 		    Key.defaultRemoteMethodReturnFormat, this.defaultRemoteMethodReturnFormat,
 		    Key.defaultJSONQuerySerializationFormat, this.defaultJSONQuerySerializationFormat,
+		    Key.serializationDateTimeMask, this.serializationDateTimeMask,
 		    Key.executors, executorsCopy,
 		    Key.experimental, Struct.fromMap( this.experimental ),
 		    Key.runtimeSettings, this.runtimeSettings,
