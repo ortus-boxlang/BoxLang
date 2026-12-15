@@ -1303,10 +1303,21 @@ public class DateTime implements IType, IReferenceable, IRangeable<DateTime>, Se
 	 * --------------------------------------------------------------------------
 	 */
 
+	/**
+	 * When set to a non-empty mask, dates are formatted with it instead of the
+	 * default ISO-8601 offset format
+	 */
+	public static final ThreadLocal<String> serializationDateTimeMask = new ThreadLocal<>();
+
 	@Override
 	public void writeValue( JSONWriter context, JsonGenerator g, Object value ) throws IOException {
-		DateTime dateTime = DateTimeCaster.cast( value );
-		g.writeString( dateTime.toISOString() );
+		DateTime	dateTime	= DateTimeCaster.cast( value );
+		String		mask		= serializationDateTimeMask.get();
+		if ( mask == null || mask.isEmpty() ) {
+			g.writeString( dateTime.toISOString() );
+		} else {
+			g.writeString( dateTime.format( mask ) );
+		}
 	}
 
 	@Override
