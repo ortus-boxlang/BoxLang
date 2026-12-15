@@ -28,7 +28,6 @@ import ortus.boxlang.runtime.scopes.ArgumentsScope;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.types.Argument;
 import ortus.boxlang.runtime.types.BoxLangType;
-import ortus.boxlang.runtime.types.DateTime;
 import ortus.boxlang.runtime.types.QueryColumn;
 import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
 import ortus.boxlang.runtime.types.util.JSONUtil;
@@ -146,21 +145,15 @@ public class JSONSerialize extends BIF {
 		}
 
 		// Serialize the object to JSON
-		String dateTimeMask = JSONUtil.getSerializationDateTimeMask( context );
 		try {
 			// Jackson Jr doesn't have any sort of extendable feature or context I can use, so I have to use thread local to
 			// inform the query serializer what format to use if it encounters a query.
 			BoxQuerySerializer.currentQueryFormat.set( queryFormat );
-			// Same approach for the date time mask used when serializing dates
-			if ( dateTimeMask != null ) {
-				DateTime.serializationDateTimeMask.set( dateTimeMask );
-			}
 			return JSONUtil.getJSONBuilder( arguments.getAsBoolean( Key.pretty ) ).asString( obj );
 		} catch ( Exception e ) {
 			throw new BoxRuntimeException( "Error serializing to JSON", e );
 		} finally {
 			BoxQuerySerializer.currentQueryFormat.remove();
-			DateTime.serializationDateTimeMask.remove();
 		}
 	}
 }

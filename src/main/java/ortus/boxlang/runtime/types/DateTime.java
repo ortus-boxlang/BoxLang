@@ -54,10 +54,6 @@ import java.util.Objects;
 
 import org.apache.commons.lang3.StringUtils;
 
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.jr.ob.api.ValueWriter;
-import com.fasterxml.jackson.jr.ob.impl.JSONWriter;
-
 import ortus.boxlang.runtime.BoxRuntime;
 import ortus.boxlang.runtime.bifs.BoxMemberExpose;
 import ortus.boxlang.runtime.bifs.MemberDescriptor;
@@ -81,7 +77,7 @@ import ortus.boxlang.runtime.util.LocalizationUtil;
  * All temporal methods in BoxLang operate on this class and all castable date/time representations are cast to this class
  * 
  */
-public class DateTime implements IType, IReferenceable, IRangeable<DateTime>, Serializable, ValueWriter, ChronoZonedDateTime<LocalDate> {
+public class DateTime implements IType, IReferenceable, IRangeable<DateTime>, Serializable, ChronoZonedDateTime<LocalDate> {
 
 	/**
 	 * --------------------------------------------------------------------------
@@ -1295,34 +1291,6 @@ public class DateTime implements IType, IReferenceable, IRangeable<DateTime>, Se
 			return dt;
 		}
 		return DateTimeCaster.attempt( value ).orElse( null );
-	}
-
-	/**
-	 * --------------------------------------------------------------------------
-	 * JSON Serialization
-	 * --------------------------------------------------------------------------
-	 */
-
-	/**
-	 * When set to a non-empty mask, dates are formatted with it instead of the
-	 * default ISO-8601 offset format
-	 */
-	public static final ThreadLocal<String> serializationDateTimeMask = new ThreadLocal<>();
-
-	@Override
-	public void writeValue( JSONWriter context, JsonGenerator g, Object value ) throws IOException {
-		DateTime	dateTime	= DateTimeCaster.cast( value );
-		String		mask		= serializationDateTimeMask.get();
-		if ( mask == null || mask.isEmpty() ) {
-			g.writeString( dateTime.toISOString() );
-		} else {
-			g.writeString( dateTime.format( mask ) );
-		}
-	}
-
-	@Override
-	public Class<?> valueType() {
-		return DateTime.class;
 	}
 
 	/**

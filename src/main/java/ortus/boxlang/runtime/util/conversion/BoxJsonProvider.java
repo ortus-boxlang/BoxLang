@@ -47,6 +47,7 @@ import ortus.boxlang.runtime.util.conversion.serializers.BoxFunctionSerializer;
 import ortus.boxlang.runtime.util.conversion.serializers.BoxQuerySerializer;
 import ortus.boxlang.runtime.util.conversion.serializers.BoxSetSerializer;
 import ortus.boxlang.runtime.util.conversion.serializers.BoxStructSerializer;
+import ortus.boxlang.runtime.util.conversion.serializers.DateTimeSerializer;
 import ortus.boxlang.runtime.util.conversion.serializers.DurationSerializer;
 import ortus.boxlang.runtime.util.conversion.serializers.DynamicObjectSerializer;
 import ortus.boxlang.runtime.util.conversion.serializers.ExceptionSerializer;
@@ -75,7 +76,7 @@ public class BoxJsonProvider extends ReaderWriterProvider {
 		}
 
 		if ( DateTimeCaster.isKnownDateClass( type ) ) {
-			return new DateTime();
+			return new DateTimeSerializer();
 		}
 
 		if ( IClassRunnable.class.isAssignableFrom( type ) ) {

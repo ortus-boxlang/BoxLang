@@ -418,22 +418,4 @@ public class JSONUtil {
 		return configFormat.isEmpty() ? "struct" : configFormat;
 	}
 
-	/**
-	 * Get the date time serialization mask from the context configuration.
-	 * If the configured mask is null or empty, returns null to signal that the
-	 * default ISO-8601 offset representation should be used.
-	 *
-	 * @param context The BoxLang context to get the configuration from
-	 *
-	 * @return The date time mask to apply during JSON serialization, or null when unset
-	 */
-	public static String getSerializationDateTimeMask( IBoxContext context ) {
-		Object value = context.getConfigItem( Key.serializationDateTimeMask, null );
-		if ( value == null ) {
-			return null;
-		}
-		String mask = StringCaster.cast( value ).trim();
-		return mask.isEmpty() ? null : mask;
-	}
-
 }
