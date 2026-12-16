@@ -34,11 +34,6 @@ import ortus.boxlang.runtime.types.Struct;
 final class UnixConnection implements StreamConnection {
 
 	/**
-	 * The key of the path in an address struct.
-	 */
-	static final Key			PATH	= Key.of( "path" );
-
-	/**
 	 * The connected channel, in non-blocking mode.
 	 */
 	private final SocketChannel	channel;
@@ -154,13 +149,13 @@ final class UnixConnection implements StreamConnection {
 		IStruct result = new Struct();
 		try {
 			if ( source.get() instanceof UnixDomainSocketAddress unix ) {
-				result.put( PATH, unix.getPath().toString() );
+				result.put( Key.path, unix.getPath().toString() );
 				return result;
 			}
 		} catch ( IOException e ) {
 			// a closed channel has no address
 		}
-		result.put( PATH, "" );
+		result.put( Key.path, "" );
 		return result;
 	}
 

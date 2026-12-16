@@ -36,16 +36,6 @@ import ortus.boxlang.runtime.types.Struct;
 final class TcpConnection implements StreamConnection {
 
 	/**
-	 * The key of the host in an address struct.
-	 */
-	static final Key			HOST			= Key.of( "host" );
-
-	/**
-	 * The key of the port in an address struct.
-	 */
-	static final Key			PORT			= Key.of( "port" );
-
-	/**
 	 * How long closing a TLS connection waits for the other side's close_notify, in milliseconds.
 	 */
 	private static final int	CLOSE_WAIT_MS	= 100;
@@ -131,8 +121,8 @@ final class TcpConnection implements StreamConnection {
 	static IStruct address( SocketAddress address ) {
 		IStruct result = new Struct();
 		if ( address instanceof InetSocketAddress inet ) {
-			result.put( HOST, inet.getAddress() == null ? inet.getHostString() : inet.getAddress().getHostAddress() );
-			result.put( PORT, inet.getPort() );
+			result.put( Key.host, inet.getAddress() == null ? inet.getHostString() : inet.getAddress().getHostAddress() );
+			result.put( Key.port, inet.getPort() );
 		}
 		return result;
 	}

@@ -39,6 +39,9 @@ import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509TrustManager;
 
+import ortus.boxlang.runtime.dynamic.casters.BooleanCaster;
+import ortus.boxlang.runtime.dynamic.casters.StringCaster;
+import ortus.boxlang.runtime.dynamic.casters.StructCaster;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.types.IStruct;
 import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
@@ -121,13 +124,14 @@ public final class TlsOptions {
 	 * @throws BoxRuntimeException of type <code>SocketException</code> for an unknown setting or a value of the wrong kind.
 	 */
 	public static TlsOptions from( Object value ) {
-		if ( value == null || Boolean.FALSE.equals( value ) ) {
+		if ( value == null ) {
 			return null;
 		}
-		if ( Boolean.TRUE.equals( value ) ) {
-			return new TlsOptions( true, null, null, null, null, false );
+		if ( value instanceof Boolean enabled ) {
+			return enabled ? new TlsOptions( true, null, null, null, null, false ) : null;
 		}
-		if ( ! ( value instanceof IStruct options ) ) {
+		IStruct options = StructCaster.cast( value, false );
+		if ( options == null ) {
 			throw SocketErrors.error( "The tls option must be true, false or a struct" );
 		}
 		for ( Key key : options.keySet() ) {
@@ -136,18 +140,19 @@ public final class TlsOptions {
 				    "Unknown tls option [" + key.getName() + "]. Valid options are: verify, trust, clientCert, clientCertPassword, serverName, clientAuth" );
 			}
 		}
-		Object clientAuth = options.get( Key.of( "clientAuth" ) );
-		if ( clientAuth != null && !Boolean.FALSE.equals( clientAuth ) && !"required".equalsIgnoreCase( String.valueOf( clientAuth ) ) ) {
+		Object	clientAuth			= options.get( Key.clientAuth );
+		boolean	clientAuthRequired	= clientAuth != null && !Boolean.FALSE.equals( BooleanCaster.cast( clientAuth, false ) );
+		if ( clientAuthRequired && !"required".equalsIgnoreCase( StringCaster.cast( clientAuth ) ) ) {
 			throw SocketErrors.error( "The tls option clientAuth must be false or \"required\"" );
 		}
-		Object verify = options.get( Key.of( "verify" ) );
+		Object verify = options.get( Key.verify );
 		return new TlsOptions(
-		    verify == null || Boolean.parseBoolean( String.valueOf( verify ) ),
-		    text( options, "trust" ),
-		    text( options, "clientCert" ),
-		    text( options, "clientCertPassword" ),
-		    text( options, "serverName" ),
-		    clientAuth != null && !Boolean.FALSE.equals( clientAuth )
+		    verify == null || !Boolean.FALSE.equals( BooleanCaster.cast( verify, false ) ),
+		    text( options, Key.trust ),
+		    text( options, Key.clientCert ),
+		    text( options, Key.clientCertPassword ),
+		    text( options, Key.serverName ),
+		    clientAuthRequired
 		);
 	}
 
@@ -155,16 +160,17 @@ public final class TlsOptions {
 	 * Reads a setting as text.
 	 *
 	 * @param options The TLS struct.
-	 * @param name    The setting name.
+	 * @param key     The setting key.
 	 *
 	 * @return The value as text, or null when it is not set or empty.
 	 */
-	private static String text( IStruct options, String name ) {
-		Object value = options.get( Key.of( name ) );
-		if ( value == null || String.valueOf( value ).isEmpty() ) {
+	private static String text( IStruct options, Key key ) {
+		Object value = options.get( key );
+		if ( value == null ) {
 			return null;
 		}
-		return String.valueOf( value );
+		String text = StringCaster.cast( value );
+		return text.isEmpty() ? null : text;
 	}
 
 	/**

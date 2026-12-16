@@ -38,6 +38,7 @@ import javax.net.ssl.SSLServerSocket;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
+import ortus.boxlang.runtime.dynamic.casters.StringCaster;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.types.IStruct;
 import ortus.boxlang.runtime.types.Struct;
@@ -75,16 +76,6 @@ public class BoxSocket {
 		/** Closed for good. */
 		CLOSED
 	}
-
-	/**
-	 * The key of the received bytes in the struct <code>receive()</code> returns.
-	 */
-	private static final Key			DATA					= Key.of( "data" );
-
-	/**
-	 * The key of the sender in the struct <code>receive()</code> returns.
-	 */
-	private static final Key			ADDRESS					= Key.of( "address" );
 
 	/**
 	 * The longest line <code>readLine()</code> accepts, in bytes, so a peer cannot fill the memory.
@@ -686,14 +677,7 @@ public class BoxSocket {
 	 */
 	public BoxSocket write( Object data ) {
 		StreamConnection	current	= requireConnection( "write" );
-		byte[]				bytes;
-		if ( data instanceof byte[] binary ) {
-			bytes = binary;
-		} else if ( data instanceof CharSequence || data instanceof Number || data instanceof Boolean ) {
-			bytes = String.valueOf( data ).getBytes( this.charset );
-		} else {
-			throw SocketErrors.error( "write() takes a string or binary data" );
-		}
+		byte[]				bytes	= bytesOf( "write", data );
 		synchronized ( this.writeLock ) {
 			try {
 				current.write( bytes );
@@ -712,7 +696,7 @@ public class BoxSocket {
 	 * @return This socket.
 	 */
 	public BoxSocket writeLine( Object text ) {
-		return write( String.valueOf( text ) + "\n" );
+		return write( StringCaster.cast( text ) + "\n" );
 	}
 
 	/**
@@ -739,7 +723,7 @@ public class BoxSocket {
 	public BoxSocket send( Object data, String host, Number port ) {
 		requireType( "send", SocketType.UDP );
 		requireOpen( "send" );
-		byte[] bytes = data instanceof byte[] binary ? binary : String.valueOf( data ).getBytes( this.charset );
+		byte[] bytes = bytesOf( "send", data );
 		try {
 			datagramSocket().send( new DatagramPacket( bytes, bytes.length, InetAddress.getByName( host ), port.intValue() ) );
 		} catch ( IOException e ) {
@@ -788,11 +772,11 @@ public class BoxSocket {
 			socket.setSoTimeout( wait );
 			socket.receive( packet );
 			IStruct from = new Struct();
-			from.put( TcpConnection.HOST, packet.getAddress().getHostAddress() );
-			from.put( TcpConnection.PORT, packet.getPort() );
+			from.put( Key.host, packet.getAddress().getHostAddress() );
+			from.put( Key.port, packet.getPort() );
 			IStruct result = new Struct();
-			result.put( DATA, Arrays.copyOf( packet.getData(), packet.getLength() ) );
-			result.put( ADDRESS, from );
+			result.put( Key.data, Arrays.copyOf( packet.getData(), packet.getLength() ) );
+			result.put( Key.address, from );
 			return result;
 		} catch ( SocketTimeoutException e ) {
 			throw SocketErrors.timeout( "receive", wait );
@@ -880,7 +864,7 @@ public class BoxSocket {
 			return TcpConnection.address( this.datagram.getLocalSocketAddress() );
 		}
 		if ( this.bindPath != null ) {
-			result.put( UnixConnection.PATH, this.bindPath );
+			result.put( Key.path, this.bindPath );
 		}
 		return result;
 	}
@@ -995,6 +979,25 @@ public class BoxSocket {
 	 */
 	private int timeoutOf( Number override ) {
 		return override == null ? this.defaultTimeoutMs : nonNegative( override, "timeout" );
+	}
+
+	/**
+	 * Turns the data of <code>write()</code> or <code>send()</code> into bytes: binary data as it is, anything else as text in the socket character set.
+	 *
+	 * @param call The method name, for the error message.
+	 * @param data Binary data, or a value that casts to a string.
+	 *
+	 * @return The bytes to send.
+	 */
+	private byte[] bytesOf( String call, Object data ) {
+		if ( data instanceof byte[] binary ) {
+			return binary;
+		}
+		String text = StringCaster.cast( data, false );
+		if ( text == null ) {
+			throw SocketErrors.error( call + "() takes a string or binary data" );
+		}
+		return text.getBytes( this.charset );
 	}
 
 	/**

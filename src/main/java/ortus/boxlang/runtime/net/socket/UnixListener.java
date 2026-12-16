@@ -27,6 +27,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 
+import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.types.IStruct;
 import ortus.boxlang.runtime.types.Struct;
 
@@ -123,7 +124,7 @@ final class UnixListener implements StreamListener {
 	@Override
 	public IStruct localAddress() {
 		IStruct result = new Struct();
-		result.put( UnixConnection.PATH, this.path.toString() );
+		result.put( Key.path, this.path.toString() );
 		return result;
 	}
 
