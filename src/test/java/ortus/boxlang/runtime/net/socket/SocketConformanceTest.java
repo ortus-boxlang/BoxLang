@@ -23,6 +23,7 @@ import java.nio.file.Path;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.io.TempDir;
@@ -104,6 +105,9 @@ public class SocketConformanceTest {
 	@ParameterizedTest( name = "{0}" )
 	@MethodSource( "scripts" )
 	public void testScript( Path script ) throws IOException {
+		// The unix socket script sets POSIX permissions on the socket file, which Windows does not have
+		Assumptions.assumeFalse( script.getFileName().toString().startsWith( "02_unix" ) && System.getProperty( "os.name" ).toLowerCase().contains( "win" ),
+		    "unix sockets with file permissions are not tested on Windows" );
 		IBoxContext context = new ScriptingRequestBoxContext( instance.getRuntimeContext() );
 		instance.executeSource( Files.readString( script ), context );
 	}

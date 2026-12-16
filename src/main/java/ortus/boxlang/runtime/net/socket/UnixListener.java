@@ -66,7 +66,11 @@ final class UnixListener implements StreamListener {
 		try {
 			server.bind( UnixDomainSocketAddress.of( this.path ), backlog );
 			if ( mode != null ) {
-				Files.setPosixFilePermissions( this.path, PosixFilePermissions.fromString( permissionText( mode ) ) );
+				try {
+					Files.setPosixFilePermissions( this.path, PosixFilePermissions.fromString( permissionText( mode ) ) );
+				} catch ( UnsupportedOperationException e ) {
+					throw new IOException( "this platform has no POSIX file permissions, so mode() cannot be used", e );
+				}
 			}
 			server.configureBlocking( false );
 		} catch ( IOException | RuntimeException e ) {
