@@ -49,6 +49,7 @@ import ortus.boxlang.runtime.runnables.RunnableLoader;
 import ortus.boxlang.runtime.scopes.BaseScope;
 import ortus.boxlang.runtime.scopes.IScope;
 import ortus.boxlang.runtime.scopes.Key;
+import ortus.boxlang.runtime.scopes.ScopeNames;
 import ortus.boxlang.runtime.services.ComponentService;
 import ortus.boxlang.runtime.services.FunctionService;
 import ortus.boxlang.runtime.types.Function;
@@ -901,6 +902,11 @@ public class BaseBoxContext implements IBoxContext {
 	 * @return True if the key is visible in the current context, else false
 	 */
 	public boolean isKeyVisibleScope( Key key ) {
+		// A key that no scope or context ever registered as a scope name can not be a visible scope here, so skip the walk up the
+		// context chain, which visits every calling function context. Most unscoped variable names take this path.
+		if ( !ScopeNames.isPossibleScopeName( key ) ) {
+			return false;
+		}
 		return isKeyVisibleScope( key, true, false );
 	}
 

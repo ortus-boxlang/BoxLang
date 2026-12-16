@@ -78,6 +78,8 @@ public class BaseScope extends Struct implements IScope {
 		// setup props
 		super( type );
 		this.scopeName = scopeName;
+		// A scope's name may hide a same named variable in an unscoped lookup, so it must be known before any context reports it
+		ScopeNames.register( scopeName );
 	}
 
 	/**
