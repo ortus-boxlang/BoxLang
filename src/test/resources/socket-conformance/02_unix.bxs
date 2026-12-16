@@ -8,7 +8,8 @@ function expectThrows( fn, type, label ) {
 	if ( caught != type ) { throw( "#label# failed: expected #type#, got [#caught#]" ); }
 }
 
-dir = getTempDirectory() & "/bx-socket-" & createUUID();
+// a socket path is limited to about 100 bytes, and the temp folder on macOS is longer than that
+dir = "/tmp/bxs-" & left( createUUID(), 8 );
 directoryCreate( dir );
 path = dir & "/events.sock";
 
