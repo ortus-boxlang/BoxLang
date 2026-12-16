@@ -31,6 +31,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
@@ -63,37 +64,37 @@ public final class TlsOptions {
 	/**
 	 * The option names a TLS struct may hold.
 	 */
-	private static final Set<String>	KNOWN_KEYS	= Set.of( "verify", "trust", "clientcert", "clientcertpassword", "servername", "clientauth" );
+	private static final Set<Key>	KNOWN_KEYS	= Set.of( Key.verify, Key.trust, Key.clientCert, Key.clientCertPassword, Key.serverName, Key.clientAuth );
 
 	/**
 	 * Whether the certificate chain and the host name are checked.
 	 */
-	private final boolean				verify;
+	private final boolean			verify;
 
 	/**
 	 * The PEM file with extra certificate authorities, or null.
 	 */
-	private final String				trust;
+	private final String			trust;
 
 	/**
 	 * The PKCS12 file with the certificate and private key to present, or null.
 	 */
-	private final String				clientCert;
+	private final String			clientCert;
 
 	/**
 	 * The password of the PKCS12 file, or null.
 	 */
-	private final String				clientCertPassword;
+	private final String			clientCertPassword;
 
 	/**
 	 * The name to send and to check instead of the connected host, or null.
 	 */
-	private final String				serverName;
+	private final String			serverName;
 
 	/**
 	 * Whether a server demands a certificate from every client.
 	 */
-	private final boolean				clientAuthRequired;
+	private final boolean			clientAuthRequired;
 
 	/**
 	 * Creates the settings.
@@ -135,9 +136,9 @@ public final class TlsOptions {
 			throw SocketErrors.error( "The tls option must be true, false or a struct" );
 		}
 		for ( Key key : options.keySet() ) {
-			if ( !KNOWN_KEYS.contains( key.getName().toLowerCase() ) ) {
-				throw SocketErrors.error(
-				    "Unknown tls option [" + key.getName() + "]. Valid options are: verify, trust, clientCert, clientCertPassword, serverName, clientAuth" );
+			if ( !KNOWN_KEYS.contains( key ) ) {
+				throw SocketErrors.error( "Unknown tls option [" + key.getName() + "]. Valid options are: "
+				    + KNOWN_KEYS.stream().map( Key::getName ).sorted().collect( Collectors.joining( ", " ) ) );
 			}
 		}
 		Object	clientAuth			= options.get( Key.clientAuth );

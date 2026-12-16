@@ -25,9 +25,10 @@ import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
 
 import ortus.boxlang.runtime.scopes.Key;
+import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
+import ortus.boxlang.runtime.util.FileSystemUtil;
 import ortus.boxlang.runtime.types.IStruct;
 import ortus.boxlang.runtime.types.Struct;
 
@@ -68,9 +69,10 @@ final class UnixListener implements StreamListener {
 			server.bind( UnixDomainSocketAddress.of( this.path ), backlog );
 			if ( mode != null ) {
 				try {
-					Files.setPosixFilePermissions( this.path, PosixFilePermissions.fromString( permissionText( mode ) ) );
-				} catch ( UnsupportedOperationException e ) {
-					throw new IOException( "this platform has no POSIX file permissions, so mode() cannot be used", e );
+					// FileSystemUtil takes three octal digits, so 0600 becomes 600
+					FileSystemUtil.setPosixPermissions( this.path, mode.length() == 4 ? mode.substring( 1 ) : mode );
+				} catch ( BoxRuntimeException e ) {
+					throw SocketErrors.error( "Could not set the permissions [" + mode + "] on the socket file: " + e.getMessage(), e );
 				}
 			}
 			server.configureBlocking( false );
@@ -80,28 +82,6 @@ final class UnixListener implements StreamListener {
 		}
 		this.channel	= server;
 		this.selector	= new UnixSelector( server );
-	}
-
-	/**
-	 * Turns an octal mode such as <code>0600</code> into the <code>rw-------</code> form Java wants.
-	 *
-	 * @param mode Three or four octal digits.
-	 *
-	 * @return The permission text.
-	 *
-	 * @throws IllegalArgumentException when the mode is not octal digits.
-	 */
-	private static String permissionText( String mode ) {
-		String digits = mode.length() == 4 ? mode.substring( 1 ) : mode;
-		if ( !digits.matches( "[0-7]{3}" ) ) {
-			throw new IllegalArgumentException( "mode must be three or four octal digits such as 0600" );
-		}
-		StringBuilder text = new StringBuilder();
-		for ( char digit : digits.toCharArray() ) {
-			int bits = digit - '0';
-			text.append( ( bits & 4 ) != 0 ? 'r' : '-' ).append( ( bits & 2 ) != 0 ? 'w' : '-' ).append( ( bits & 1 ) != 0 ? 'x' : '-' );
-		}
-		return text.toString();
 	}
 
 	/**
