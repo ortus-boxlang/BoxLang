@@ -199,4 +199,45 @@ public class EqualsEqualsCollectionsTest {
 		assertThat( array.equals( Array.of( 1, "x" ) ) ).isFalse();
 		assertThat( array.equals( null ) ).isFalse();
 	}
+
+	/**
+	 * Equality stays symmetric for structs whose maps look keys up another way: a sorted struct with its own comparator, and a
+	 * wrapper of a Java map keyed by strings. Linked and weak structs give the same answer as default ones.
+	 */
+	@Test
+	@DisplayName( "Struct equals is symmetric across struct types" )
+	public void testStructEqualsSymmetric() {
+		IStruct	plain		= Struct.of( "a", 1 );
+		// Compares keys by the length of their names, so "a" and "b" are the same key to it
+		IStruct	byLength	= new Struct( ( Key x, Key y ) -> Integer.compare( x.getName().length(), y.getName().length() ) );
+		byLength.put( Key.of( "b" ), 1 );
+		assertThat( plain.equals( byLength ) ).isEqualTo( byLength.equals( plain ) );
+
+		java.util.Map<Object, Object> javaMap = new java.util.HashMap<>();
+		javaMap.put( "a", 1 );
+		IStruct wrapper = new ortus.boxlang.runtime.types.StructMapWrapper( javaMap );
+		assertThat( plain.equals( wrapper ) ).isEqualTo( wrapper.equals( plain ) );
+
+		IStruct	linked	= new Struct( IStruct.TYPES.LINKED );
+		IStruct	weak	= new Struct( IStruct.TYPES.WEAK );
+		linked.put( Key.of( "a" ), 1 );
+		weak.put( Key.of( "a" ), 1 );
+		assertThat( plain.equals( linked ) ).isTrue();
+		assertThat( linked.equals( plain ) ).isTrue();
+		assertThat( weak.equals( linked ) ).isTrue();
+	}
+
+	/**
+	 * Arrays of different sizes are unequal, whichever side is longer.
+	 */
+	@Test
+	@DisplayName( "Arrays of different sizes" )
+	public void testArraySizeMismatch() {
+		Array big = new Array();
+		for ( int i = 0; i < 1000; i++ ) {
+			big.add( i );
+		}
+		assertThat( big.equals( new Array() ) ).isFalse();
+		assertThat( new Array().equals( big ) ).isFalse();
+	}
 }

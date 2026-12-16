@@ -635,6 +635,10 @@ public class Array implements List<Object>, IType, IReferenceable, IListenable<A
 			return true;
 		}
 		if ( obj instanceof Array other ) {
+			if ( this.wrapped.size() != other.size() ) {
+				return false;
+			}
+			// Sizes can change between the check and the snapshots, so the snapshot lengths are compared too
 			Object[]	mine	= this.wrapped.toArray();
 			Object[]	theirs	= other.toArray();
 			if ( mine.length != theirs.length ) {

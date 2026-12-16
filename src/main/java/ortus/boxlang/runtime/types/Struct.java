@@ -833,8 +833,10 @@ public class Struct implements IStruct, IListenable<IStruct>, Serializable {
 	 * Verifies equality with the rules of {@link Map#equals(Object)}: the other object is a struct or a map with the same keys,
 	 * and each value is equal by {@link java.util.Objects#equals(Object, Object)}. A struct is compared with the map it wraps.
 	 * <p>
-	 * Two maps are compared in one pass over this struct's entries after a size check, where {@link ConcurrentHashMap#equals(Object)}
-	 * walks both maps and every bin of both tables.
+	 * Two hash-backed structs are compared in one pass over this struct's entries after a size check, where
+	 * {@link ConcurrentHashMap#equals(Object)} walks both maps and every bin of both tables. Other pairs (sorted, linked or weak
+	 * structs, and wrappers of Java maps) compare their maps with {@link Map#equals(Object)}, which keeps the result symmetric and
+	 * holds the lock of a synchronized map while it iterates.
 	 *
 	 * @param obj The object to compare
 	 *
@@ -845,9 +847,25 @@ public class Struct implements IStruct, IListenable<IStruct>, Serializable {
 		if ( obj == this ) {
 			return true;
 		}
+		if ( obj instanceof Struct other && isHashBacked( this.wrapped ) && isHashBacked( other.wrapped ) ) {
+			return entriesEqual( other.wrapped );
+		}
 		return obj instanceof IStruct struct
-		    ? entriesEqual( struct.getWrapped() )
+		    ? wrapped.equals( struct.getWrapped() )
 		    : wrapped.equals( obj );
+	}
+
+	/**
+	 * Tells whether a backing map looks keys up by hash and can be iterated without a lock, so {@link #entriesEqual(Map)} gives the
+	 * same answer as {@link Map#equals(Object)} in both directions.
+	 *
+	 * @param map The backing map of a struct
+	 *
+	 * @return True for a {@link HashMap} or a {@link ConcurrentHashMap}
+	 */
+	private static boolean isHashBacked( Map<?, ?> map ) {
+		Class<?> type = map.getClass();
+		return type == ConcurrentHashMap.class || type == HashMap.class;
 	}
 
 	/**
