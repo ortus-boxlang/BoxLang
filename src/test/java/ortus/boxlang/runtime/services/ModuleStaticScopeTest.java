@@ -32,6 +32,7 @@ import ortus.boxlang.runtime.BoxRuntime;
 import ortus.boxlang.runtime.context.IBoxContext;
 import ortus.boxlang.runtime.context.ScriptingRequestBoxContext;
 import ortus.boxlang.runtime.modules.ModuleRecord;
+import ortus.boxlang.runtime.runnables.IClassRunnable;
 import ortus.boxlang.runtime.scopes.IScope;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.scopes.VariablesScope;
@@ -124,6 +125,31 @@ class ModuleStaticScopeTest {
 		assertThat( this.variables.get( Key.of( "readFull" ) ) ).isEqualTo( 2 );
 		assertThat( this.variables.get( Key.of( "byStatic" ) ) ).isEqualTo( 3 );
 		assertThat( this.variables.get( Key.of( "readFull2" ) ) ).isEqualTo( 3 );
+	}
+
+	/**
+	 * Verifies that an instance created by the short name inside the module ({@code new Counter()}) and one created by
+	 * the full module name from outside are instances of the same Java class, and both report the full module name in
+	 * their metadata (BL-2872).
+	 */
+	@DisplayName( "new by short name inside a module and by full name outside give the same class" )
+	@Test
+	void testNewByShortAndFullNameGiveSameClass() {
+		this.runtime.executeSource(
+		    """
+		    byFull      = new bxModules.staticScopeModule.core.Counter();
+		    byShort     = bxModules.staticScopeModule.core.Counter::makeByShortName();
+		    nameFull    = getMetadata( byFull ).name;
+		    nameShort   = getMetadata( byShort ).name;
+		    """,
+		    this.context, BoxSourceType.BOXSCRIPT );
+
+		IClassRunnable	byFull	= ( IClassRunnable ) this.variables.get( Key.of( "byFull" ) );
+		IClassRunnable	byShort	= ( IClassRunnable ) this.variables.get( Key.of( "byShort" ) );
+
+		assertThat( byShort.getClass() ).isSameInstanceAs( byFull.getClass() );
+		assertThat( this.variables.getAsString( Key.of( "nameShort" ) ) ).isEqualTo( this.variables.getAsString( Key.of( "nameFull" ) ) );
+		assertThat( this.variables.getAsString( Key.of( "nameFull" ) ) ).isEqualTo( "bxModules.staticScopeModule.core.Counter" );
 	}
 
 }

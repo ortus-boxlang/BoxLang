@@ -19,4 +19,9 @@ class {
 		return static.count;
 	}
 
+	/** Creates an instance through the short name of the class, from inside the module. */
+	static function makeByShortName() {
+		return new Counter();
+	}
+
 }
