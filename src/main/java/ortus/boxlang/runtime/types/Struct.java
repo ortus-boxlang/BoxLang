@@ -830,15 +830,55 @@ public class Struct implements IStruct, IListenable<IStruct>, Serializable {
 	}
 
 	/**
-	 * Verifies equality with the following rules:
-	 * - Same object
-	 * - Super class
+	 * Verifies equality with the rules of {@link Map#equals(Object)}: the other object is a struct or a map with the same keys,
+	 * and each value is equal by {@link java.util.Objects#equals(Object, Object)}. A struct is compared with the map it wraps.
+	 * <p>
+	 * Two maps are compared in one pass over this struct's entries after a size check, where {@link ConcurrentHashMap#equals(Object)}
+	 * walks both maps and every bin of both tables.
+	 *
+	 * @param obj The object to compare
+	 *
+	 * @return Whether the objects are equal
 	 */
 	@Override
 	public boolean equals( Object obj ) {
+		if ( obj == this ) {
+			return true;
+		}
 		return obj instanceof IStruct struct
-		    ? wrapped.equals( struct.getWrapped() )
+		    ? entriesEqual( struct.getWrapped() )
 		    : wrapped.equals( obj );
+	}
+
+	/**
+	 * Compares this struct's entries with a map, with the semantics of {@link java.util.AbstractMap#equals(Object)}.
+	 *
+	 * @param theirs The map to compare with
+	 *
+	 * @return True if both have the same size and every entry of this struct has an equal value under the same key in the map
+	 */
+	private boolean entriesEqual( Map<?, ?> theirs ) {
+		if ( theirs == this.wrapped ) {
+			return true;
+		}
+		if ( theirs == null || theirs.size() != this.wrapped.size() ) {
+			return false;
+		}
+		for ( Map.Entry<Key, Object> entry : this.wrapped.entrySet() ) {
+			Object	mine	= entry.getValue();
+			Object	other	= theirs.get( entry.getKey() );
+			if ( mine == other ) {
+				// The same value, or no value here and none there: check that the key exists in the other map
+				if ( other == null && !theirs.containsKey( entry.getKey() ) ) {
+					return false;
+				}
+				continue;
+			}
+			if ( mine == null || !mine.equals( other ) ) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**
