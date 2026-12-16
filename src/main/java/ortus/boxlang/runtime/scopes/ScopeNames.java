@@ -41,6 +41,15 @@ public final class ScopeNames {
 	 */
 	private static final Set<Key> NAMES = ConcurrentHashMap.newKeySet();
 
+	static {
+		// The names of the scopes BoxLang and its web runtimes know, registered up front, so a scope that is restored without its
+		// constructor (a deserialized session, for one) is never hidden by a variable of the same name
+		for ( String name : new String[] { "variables", "local", "arguments", "this", "super", "thread", "request", "application",
+		    "session", "client", "server", "cluster", "url", "form", "cgi", "cookie" } ) {
+			NAMES.add( Key.of( name ) );
+		}
+	}
+
 	/**
 	 * Utility class, not to be instantiated.
 	 */

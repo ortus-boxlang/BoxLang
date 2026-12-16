@@ -216,4 +216,17 @@ public class ScopeNameVisibilityTest {
 		// @formatter:on
 		assertThat( this.variables.get( result ) ).isEqualTo( "bar" );
 	}
+
+	/**
+	 * The names of the built-in scopes are known before any scope object exists, so a scope restored without its constructor (a
+	 * deserialized session) is never hidden by a variable of the same name.
+	 */
+	@Test
+	@DisplayName( "Built-in scope names are registered up front" )
+	public void testBuiltInNamesSeeded() {
+		for ( String name : new String[] { "session", "application", "client", "request", "server", "cluster", "url", "form", "cgi",
+		    "cookie", "thread", "super", "local", "arguments", "variables", "this" } ) {
+			assertThat( ortus.boxlang.runtime.scopes.ScopeNames.isPossibleScopeName( Key.of( name ) ) ).isTrue();
+		}
+	}
 }

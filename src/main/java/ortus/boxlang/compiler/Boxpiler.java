@@ -70,13 +70,13 @@ public abstract class Boxpiler implements IBoxpiler {
 	/**
 	 * Logger Instance
 	 */
-	protected static final Logger						logger			= BoxRuntime.getInstance().getLoggingService()
+	protected static final Logger						logger					= BoxRuntime.getInstance().getLoggingService()
 	    .getLogger( Boxpiler.class.getSimpleName() );
 
 	/**
 	 * Keeps track of the classes we've compiled
 	 */
-	protected Map<String, Map<String, ClassInfo>>		classPools		= new HashMap<>();
+	protected Map<String, Map<String, ClassInfo>>		classPools				= new HashMap<>();
 
 	/**
 	 * The ClassInfo that {@link #compileClass(ResolvedFilePath)} last returned for each class file. Thread safe.
@@ -85,12 +85,17 @@ public abstract class Boxpiler implements IBoxpiler {
 	 * (unless the cache is trusted), which are the checks the full lookup makes. It saves the FQN parse and the pool lookups of
 	 * {@link #findClassInfo(ResolvedFilePath)} on every static call, {@code new} and static constant read.
 	 */
-	protected final Map<ResolvedFilePath, ClassInfo>	classInfoByPath	= new ConcurrentHashMap<>();
+	protected final Map<ResolvedFilePath, ClassInfo>	classInfoByPath			= new ConcurrentHashMap<>();
+
+	/**
+	 * The most entries {@link #classInfoByPath} holds before it is cleared.
+	 */
+	protected static final int							MAX_CLASS_INFO_BY_PATH	= 10_000;
 
 	/**
 	 * The transaction service used to track subtransactions
 	 */
-	protected FRTransService							frTransService	= FRTransService.getInstance( true );
+	protected FRTransService							frTransService			= FRTransService.getInstance( true );
 
 	/**
 	 * The disk class util
@@ -105,7 +110,7 @@ public abstract class Boxpiler implements IBoxpiler {
 	/**
 	 * The BoxRuntime instance
 	 */
-	protected BoxRuntime								runtime			= BoxRuntime.getInstance();
+	protected BoxRuntime								runtime					= BoxRuntime.getInstance();
 
 	/**
 	 * The constructor for the Boxpiler class. It initializes the class generation directory and
@@ -421,6 +426,11 @@ public abstract class Boxpiler implements IBoxpiler {
 			return known.getDiskClass();
 		}
 		ClassInfo classInfo = resolveClassInfo( resolvedFilePath );
+		// Each spelling of a path is its own entry, so cap the map rather than let spellings pile up; a cleared entry is found again
+		// through the class pool on its next use
+		if ( this.classInfoByPath.size() >= MAX_CLASS_INFO_BY_PATH ) {
+			this.classInfoByPath.clear();
+		}
 		this.classInfoByPath.put( resolvedFilePath, classInfo );
 		// This will block if the class info is still being compiled
 		return classInfo.getDiskClass();
