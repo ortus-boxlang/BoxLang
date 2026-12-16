@@ -37,13 +37,13 @@ sender.send( "0123456789", "127.0.0.1", port );
 expect( toString( receiver.receive( 4, 5000 ).data ), "0123", "a long datagram is cut to maxBytes" );
 
 // timeout
-expectThrows( () => receiver.receive( 1024, 100 ), "SocketTimeoutException", "receive timeout" );
+expectThrows( () => receiver.receive( 1024, 100 ), "BoxSocketTimeoutException", "receive timeout" );
 
 // stream methods do not apply
-expectThrows( () => receiver.readLine( 100 ), "SocketException", "readLine on udp" );
-expectThrows( () => receiver.listen(), "SocketException", "listen on udp" );
-expectThrows( () => receiver.accept(), "SocketException", "accept on udp" );
+expectThrows( () => receiver.readLine( 100 ), "BoxSocketException", "readLine on udp" );
+expectThrows( () => receiver.listen(), "BoxSocketException", "listen on udp" );
+expectThrows( () => receiver.accept(), "BoxSocketException", "accept on udp" );
 
 receiver.close();
 sender.close();
-expectThrows( () => receiver.receive( 1024, 100 ), "SocketException", "receive on a closed socket" );
+expectThrows( () => receiver.receive( 1024, 100 ), "BoxSocketException", "receive on a closed socket" );

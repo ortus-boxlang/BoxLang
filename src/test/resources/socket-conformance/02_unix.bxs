@@ -46,10 +46,10 @@ for ( f in accepting.get( 5000 ) ) {
 }
 
 // the path is taken while the server lives
-expectThrows( () => socketNew( "unix" ).bind( path ).listen(), "SocketException", "binding a taken path" );
+expectThrows( () => socketNew( "unix" ).bind( path ).listen(), "BoxSocketException", "binding a taken path" );
 // closing a listening unix socket removes its file
 listener.close();
 expect( fileExists( path ), false, "the socket file is removed on close" );
 // nobody listens there any more
-expectThrows( () => socketNew( "unix" ).connect( path ), "SocketException", "connecting to nothing" );
+expectThrows( () => socketNew( "unix" ).connect( path ), "BoxSocketException", "connecting to nothing" );
 directoryDelete( dir, true );

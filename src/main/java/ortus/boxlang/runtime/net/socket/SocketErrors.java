@@ -17,23 +17,14 @@
  */
 package ortus.boxlang.runtime.net.socket;
 
-import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
+import ortus.boxlang.runtime.types.exceptions.BoxSocketException;
+import ortus.boxlang.runtime.types.exceptions.BoxSocketTimeoutException;
 
 /**
- * Builds the exceptions the socket API throws: <code>SocketException</code> for every failure and
- * <code>SocketTimeoutException</code> when a call waited longer than its timeout.
+ * Builds the exceptions the socket API throws: {@link BoxSocketException} for every failure and {@link BoxSocketTimeoutException} when a call waited
+ * longer than its timeout.
  */
 public final class SocketErrors {
-
-	/**
-	 * The exception type of every socket failure.
-	 */
-	public static final String	SOCKET_EXCEPTION			= "SocketException";
-
-	/**
-	 * The exception type of a call that waited longer than its timeout.
-	 */
-	public static final String	SOCKET_TIMEOUT_EXCEPTION	= "SocketTimeoutException";
 
 	/**
 	 * Utility class, not instantiated.
@@ -42,38 +33,38 @@ public final class SocketErrors {
 	}
 
 	/**
-	 * Creates a <code>SocketException</code>.
+	 * Creates a {@link BoxSocketException}.
 	 *
 	 * @param message What went wrong, in a sentence.
 	 *
 	 * @return The exception to throw.
 	 */
-	public static BoxRuntimeException error( String message ) {
-		return new BoxRuntimeException( message, "", SOCKET_EXCEPTION, null, null );
+	public static BoxSocketException error( String message ) {
+		return new BoxSocketException( message );
 	}
 
 	/**
-	 * Creates a <code>SocketException</code> that keeps the Java exception that caused it.
+	 * Creates a {@link BoxSocketException} that keeps the Java exception that caused it.
 	 *
 	 * @param message What went wrong, in a sentence.
 	 * @param cause   The Java exception behind the failure.
 	 *
 	 * @return The exception to throw.
 	 */
-	public static BoxRuntimeException error( String message, Throwable cause ) {
-		return new BoxRuntimeException( message, cause.getMessage() == null ? "" : cause.getMessage(), SOCKET_EXCEPTION, null, cause );
+	public static BoxSocketException error( String message, Throwable cause ) {
+		return new BoxSocketException( message, cause );
 	}
 
 	/**
-	 * Creates a <code>SocketTimeoutException</code>.
+	 * Creates a {@link BoxSocketTimeoutException}.
 	 *
 	 * @param what The call that timed out, such as <code>readLine</code>.
-	 * @param ms   The timeout in milliseconds.
+	 * @param ms   How long it waited in milliseconds.
 	 *
 	 * @return The exception to throw.
 	 */
-	public static BoxRuntimeException timeout( String what, int ms ) {
-		return new BoxRuntimeException( what + "() timed out after " + ms + " ms", "", SOCKET_TIMEOUT_EXCEPTION, null, null );
+	public static BoxSocketTimeoutException timeout( String what, int ms ) {
+		return new BoxSocketTimeoutException( what, ms );
 	}
 
 }

@@ -45,7 +45,6 @@ import ortus.boxlang.runtime.dynamic.casters.StringCaster;
 import ortus.boxlang.runtime.dynamic.casters.StructCaster;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.types.IStruct;
-import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
 
 /**
  * The TLS settings of a socket: what the <code>tls</code> option of <code>socketNew()</code> and the argument of <code>startTls()</code> mean.
@@ -122,7 +121,7 @@ public final class TlsOptions {
 	 *
 	 * @return The settings, or null when TLS is off.
 	 *
-	 * @throws BoxRuntimeException of type <code>SocketException</code> for an unknown setting or a value of the wrong kind.
+	 * @throws BoxSocketException for an unknown setting or a value of the wrong kind.
 	 */
 	public static TlsOptions from( Object value ) {
 		if ( value == null ) {
@@ -206,7 +205,7 @@ public final class TlsOptions {
 	 *
 	 * @return A context that trusts the default roots plus the <code>trust</code> file, or everything when <code>verify</code> is false.
 	 *
-	 * @throws BoxRuntimeException of type <code>SocketException</code> when a certificate file cannot be read.
+	 * @throws BoxSocketException when a certificate file cannot be read.
 	 */
 	public SSLContext clientContext() {
 		return context( this.verify ? clientTrust() : new TrustManager[] { new TrustEverything() } );
@@ -217,8 +216,8 @@ public final class TlsOptions {
 	 *
 	 * @return A context that presents the <code>clientCert</code> identity and, for <code>clientAuth: "required"</code>, trusts only the <code>trust</code> file.
 	 *
-	 * @throws BoxRuntimeException of type <code>SocketException</code> when a certificate file cannot be read, when the server has no identity, or when client
-	 *                             certificates are required without a <code>trust</code> file.
+	 * @throws BoxSocketException when a certificate file cannot be read, when the server has no identity, or when client
+	 *                            certificates are required without a <code>trust</code> file.
 	 */
 	public SSLContext serverContext() {
 		if ( this.clientCert == null ) {

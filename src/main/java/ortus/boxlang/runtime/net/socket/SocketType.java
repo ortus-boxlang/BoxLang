@@ -62,7 +62,7 @@ public enum SocketType {
 	 *
 	 * @return The matching type.
 	 *
-	 * @throws ortus.boxlang.runtime.types.exceptions.BoxRuntimeException of type <code>SocketException</code> when the name is not a socket type.
+	 * @throws ortus.boxlang.runtime.types.exceptions.BoxSocketException when the name is not a socket type.
 	 */
 	public static SocketType parse( String name ) {
 		try {

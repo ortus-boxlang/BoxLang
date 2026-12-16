@@ -71,7 +71,7 @@ listener.close();
 listener = tlsServer( { clientCert: identity, clientCertPassword: password } );
 port = listener.address().port;
 serving = serveOnce( listener );
-expectThrows( () => socketNew( "tcp", { tls: true } ).connect( "localhost", port ), "SocketException", "an unknown CA is refused" );
+expectThrows( () => socketNew( "tcp", { tls: true } ).connect( "localhost", port ), "BoxSocketException", "an unknown CA is refused" );
 serving.get( 5000 );
 listener.close();
 
@@ -79,7 +79,7 @@ listener.close();
 listener = tlsServer( { clientCert: identity, clientCertPassword: password } );
 port = listener.address().port;
 serving = serveOnce( listener );
-expectThrows( () => socketNew( "tcp", { tls: { trust: ca, serverName: "other.example" } } ).connect( "127.0.0.1", port ), "SocketException", "a wrong host name is refused" );
+expectThrows( () => socketNew( "tcp", { tls: { trust: ca, serverName: "other.example" } } ).connect( "127.0.0.1", port ), "BoxSocketException", "a wrong host name is refused" );
 serving.get( 5000 );
 listener.close();
 
@@ -112,7 +112,7 @@ serving = serveOnce( listener );
 expectThrows( () => {
 	var anonymous = socketNew( "tcp", { tls: { trust: ca } } ).connect( "localhost", port );
 	ask( anonymous, "without certificate" );
-}, "SocketException", "mutual TLS refuses a client without a certificate" );
+}, "BoxSocketException", "mutual TLS refuses a client without a certificate" );
 expect( serving.get( 5000 ), "failed", "the server side saw the refusal" );
 listener.close();
 
@@ -155,7 +155,7 @@ chatty = asyncRun( () => {
 client = socketNew( "tcp" ).connect( "localhost", port );
 client.readLine( 5000 );
 sleep( 100 );
-expectThrows( () => client.startTls( { trust: ca } ), "SocketException", "startTls with unread bytes" );
+expectThrows( () => client.startTls( { trust: ca } ), "BoxSocketException", "startTls with unread bytes" );
 chatty.get( 5000 );
 client.close();
 listener.close();

@@ -42,7 +42,7 @@ import ortus.boxlang.runtime.dynamic.casters.StringCaster;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.types.IStruct;
 import ortus.boxlang.runtime.types.Struct;
-import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
+import ortus.boxlang.runtime.types.exceptions.BoxSocketException;
 
 /**
  * The object <code>socketNew()</code> returns: one fluent socket of type <code>unix</code>, <code>tcp</code> or <code>udp</code>.
@@ -1023,7 +1023,7 @@ public class BoxSocket {
 	 *
 	 * @return The exception to throw.
 	 */
-	private BoxRuntimeException failure( String call, Exception cause ) {
+	private BoxSocketException failure( String call, Exception cause ) {
 		if ( this.state == State.CLOSED || cause instanceof ClosedChannelException || cause instanceof java.nio.channels.ClosedSelectorException ) {
 			return SocketErrors.error( call + "() failed, the socket is closed", cause );
 		}
