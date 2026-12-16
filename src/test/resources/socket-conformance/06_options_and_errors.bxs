@@ -1,0 +1,80 @@
+// socketNew() arguments and options, the struct shortcut, and the errors of a socket used in the wrong state.
+function expect( actual, expected, label ) {
+	if ( actual != expected ) { throw( "#label# failed: expected [#expected#], got [#actual#]" ); }
+}
+function expectThrows( fn, type, label ) {
+	var caught = "";
+	try { fn(); } catch ( any e ) { caught = e.type; }
+	if ( caught != type ) { throw( "#label# failed: expected #type#, got [#caught#]" ); }
+}
+
+// the type is a string, or a struct that also holds the options
+expect( socketNew( "tcp" ).type(), "tcp", "string form" );
+expect( socketNew( "TCP" ).type(), "tcp", "the type ignores case" );
+expect( socketNew( "udp" ).type(), "udp", "udp" );
+expect( socketNew( "unix" ).type(), "unix", "unix" );
+expect( socketNew( { type: "udp" } ).type(), "udp", "struct form" );
+expect( socketNew( "tcp", { timeout: 50 } ).type(), "tcp", "string and options" );
+expect( socketNew( { type: "tcp", timeout: 50, charset: "UTF-8" } ).type(), "tcp", "struct with options" );
+
+expectThrows( () => socketNew( "carrier-pigeon" ), "SocketException", "an unknown type" );
+expectThrows( () => socketNew( {} ), "SocketException", "a struct without a type" );
+expectThrows( () => socketNew( { type: "tcp" }, { timeout: 1 } ), "SocketException", "a struct and options together" );
+expectThrows( () => socketNew( "tcp", { colour: "red" } ), "SocketException", "an unknown option" );
+expectThrows( () => socketNew( "tcp", { timeout: -1 } ), "SocketException", "a negative timeout" );
+expectThrows( () => socketNew( "tcp", { charset: "no-such-charset" } ), "SocketException", "an unknown charset" );
+expectThrows( () => socketNew( "tcp", { tls: { verfy: false } } ), "SocketException", "an unknown tls option" );
+expectThrows( () => socketNew( "tcp", { tls: "yes" } ), "SocketException", "tls of the wrong kind" );
+expectThrows( () => socketNew( "udp", { tls: true } ), "SocketException", "tls with udp" );
+expectThrows( () => socketNew( "unix", { tls: true } ), "SocketException", "tls with unix" );
+expectThrows( () => socketNew( "tcp", { tls: { clientAuth: "maybe" } } ).bind( "127.0.0.1", 0 ).listen(), "SocketException", "an unknown clientAuth" );
+expectThrows( () => socketNew( "tcp", { tls: true } ).bind( "127.0.0.1", 0 ).listen(), "SocketException", "a TLS server without a certificate" );
+
+// a character set other than UTF-8
+listener = socketNew( { type: "tcp", charset: "ISO-8859-1" } ).bind( "127.0.0.1", 0 ).listen();
+port = listener.address().port;
+reader = asyncRun( () => {
+	var peer = listener.accept( 5000 );
+	var bytes = peer.read( 16, 5000 );
+	peer.close();
+	return binaryEncode( bytes, "hex" );
+} );
+latin = socketNew( { type: "tcp", charset: "ISO-8859-1" } ).connect( "127.0.0.1", port );
+latin.write( "é" );
+expect( reader.get( 5000 ), "e9", "ISO-8859-1 writes one byte" );
+latin.close();
+listener.close();
+
+// methods in the wrong state or on the wrong type
+fresh = socketNew( "tcp" );
+expect( fresh.isOpen(), true, "a new socket is open" );
+expect( fresh.isConnected(), false, "a new socket is not connected" );
+expect( fresh.isListening(), false, "a new socket is not listening" );
+expectThrows( () => fresh.listen(), "SocketException", "listen before bind" );
+expectThrows( () => fresh.accept( 10 ), "SocketException", "accept before listen" );
+expectThrows( () => fresh.readLine( 10 ), "SocketException", "readLine before connect" );
+expectThrows( () => fresh.write( "x" ), "SocketException", "write before connect" );
+expectThrows( () => fresh.startTls(), "SocketException", "startTls before connect" );
+expectThrows( () => fresh.send( "x", "127.0.0.1", 9 ), "SocketException", "send on tcp" );
+expectThrows( () => fresh.bind( "/tmp/x.sock" ), "SocketException", "bind a path on tcp" );
+expectThrows( () => fresh.mode( "0600" ), "SocketException", "mode on tcp" );
+expectThrows( () => socketNew( "unix" ).bind( "127.0.0.1", 80 ), "SocketException", "bind host and port on unix" );
+expectThrows( () => socketNew( "unix" ).connect( "127.0.0.1", 80 ), "SocketException", "connect host and port on unix" );
+
+bound = socketNew( "tcp" ).bind( "127.0.0.1", 0 );
+expectThrows( () => bound.bind( "127.0.0.1", 0 ), "SocketException", "bind twice" );
+expectThrows( () => bound.connect( "127.0.0.1", 80 ), "SocketException", "connect after bind" );
+bound.listen();
+expectThrows( () => bound.listen(), "SocketException", "listen twice" );
+expectThrows( () => bound.readLine( 10 ), "SocketException", "readLine on a listener" );
+bound.close();
+
+// the port is in use while a server listens on it
+first = socketNew( "tcp" ).bind( "127.0.0.1", 0 ).listen();
+expectThrows( () => socketNew( "tcp" ).bind( "127.0.0.1", first.address().port ).listen(), "SocketException", "address in use" );
+first.close();
+
+// fluent calls return the socket
+chain = socketNew( "tcp" ).timeout( 100 ).bind( "127.0.0.1", 0 ).listen();
+expect( chain.isListening(), true, "a chain of setup calls" );
+chain.close();

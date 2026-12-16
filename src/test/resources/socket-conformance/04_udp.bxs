@@ -1,0 +1,49 @@
+// socketNew( "udp" ): datagrams in both directions, with senders, binary data and timeouts.
+function expect( actual, expected, label ) {
+	if ( actual != expected ) { throw( "#label# failed: expected [#expected#], got [#actual#]" ); }
+}
+function expectThrows( fn, type, label ) {
+	var caught = "";
+	try { fn(); } catch ( any e ) { caught = e.type; }
+	if ( caught != type ) { throw( "#label# failed: expected #type#, got [#caught#]" ); }
+}
+
+receiver = socketNew( "udp" ).bind( "127.0.0.1", 0 );
+port = receiver.address().port;
+expect( receiver.type(), "udp", "type" );
+expect( receiver.isOpen(), true, "open" );
+expect( port > 0, true, "an ephemeral port was chosen" );
+
+// a socket that was never bound sends from any free port
+sender = socketNew( "udp" );
+sender.send( "ping", "127.0.0.1", port );
+message = receiver.receive( 1024, 5000 );
+expect( toString( message.data ), "ping", "datagram text" );
+expect( message.address.host, "127.0.0.1", "sender host" );
+expect( message.address.port > 0, true, "sender port" );
+
+// answer to the sender's address
+receiver.send( "pong", message.address.host, message.address.port );
+reply = sender.receive( 1024, 5000 );
+expect( toString( reply.data ), "pong", "reply" );
+expect( reply.address.port, port, "the reply comes from the receiver" );
+
+// binary datagrams
+sender.send( binaryDecode( "00ff7f80", "hex" ), "127.0.0.1", port );
+expect( binaryEncode( receiver.receive( 1024, 5000 ).data, "hex" ), "00ff7f80", "binary datagram" );
+
+// a datagram longer than the limit is cut
+sender.send( "0123456789", "127.0.0.1", port );
+expect( toString( receiver.receive( 4, 5000 ).data ), "0123", "a long datagram is cut to maxBytes" );
+
+// timeout
+expectThrows( () => receiver.receive( 1024, 100 ), "SocketTimeoutException", "receive timeout" );
+
+// stream methods do not apply
+expectThrows( () => receiver.readLine( 100 ), "SocketException", "readLine on udp" );
+expectThrows( () => receiver.listen(), "SocketException", "listen on udp" );
+expectThrows( () => receiver.accept(), "SocketException", "accept on udp" );
+
+receiver.close();
+sender.close();
+expectThrows( () => receiver.receive( 1024, 100 ), "SocketException", "receive on a closed socket" );
