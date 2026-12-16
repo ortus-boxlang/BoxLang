@@ -19,6 +19,8 @@ package ortus.boxlang.runtime.net.socket;
 
 import java.util.Locale;
 
+import ortus.boxlang.runtime.scopes.Key;
+
 /**
  * The kinds of socket <code>socketNew()</code> can create.
  */
@@ -27,17 +29,31 @@ public enum SocketType {
 	/**
 	 * A Unix domain stream socket, addressed by a file path.
 	 */
-	UNIX,
+	UNIX( "unix" ),
 
 	/**
 	 * A TCP stream socket, addressed by a host and a port.
 	 */
-	TCP,
+	TCP( "tcp" ),
 
 	/**
 	 * A UDP datagram socket, addressed by a host and a port.
 	 */
-	UDP;
+	UDP( "udp" );
+
+	/**
+	 * The key of the type, as BoxLang code writes it.
+	 */
+	private final Key key;
+
+	/**
+	 * Creates a type.
+	 *
+	 * @param name The lowercase name BoxLang code uses for the type.
+	 */
+	SocketType( String name ) {
+		this.key = Key.of( name );
+	}
 
 	/**
 	 * Reads a type name, ignoring case.
@@ -62,7 +78,16 @@ public enum SocketType {
 	 * @return <code>unix</code>, <code>tcp</code> or <code>udp</code>.
 	 */
 	public String boxName() {
-		return name().toLowerCase( Locale.ROOT );
+		return this.key.getName();
+	}
+
+	/**
+	 * The key of the type, as BoxLang code writes it.
+	 *
+	 * @return The key <code>unix</code>, <code>tcp</code> or <code>udp</code>.
+	 */
+	public Key getKey() {
+		return this.key;
 	}
 
 }
