@@ -40,6 +40,7 @@ import javax.net.ssl.SSLSocketFactory;
 
 import ortus.boxlang.runtime.dynamic.casters.StringCaster;
 import ortus.boxlang.runtime.scopes.Key;
+import ortus.boxlang.runtime.types.Function;
 import ortus.boxlang.runtime.types.IStruct;
 import ortus.boxlang.runtime.types.Struct;
 import ortus.boxlang.runtime.types.exceptions.BoxSocketException;
@@ -186,6 +187,11 @@ public class BoxSocket {
 	 * Guards the read side of a connection.
 	 */
 	private final Object				readLock				= new Object();
+
+	/**
+	 * The event handlers of this socket and the threads that run them.
+	 */
+	private final SocketEvents			events					= new SocketEvents( this );
 
 	/**
 	 * Guards the write side of a connection.
@@ -340,7 +346,20 @@ public class BoxSocket {
 		} catch ( IOException e ) {
 			throw SocketErrors.error( "Could not listen on " + describeBinding() + ": " + e.getMessage(), e );
 		}
+		this.events.listening();
 		return this;
+	}
+
+	/**
+	 * Starts listening with the default backlog and gives each client to a function, on a thread of its own.
+	 *
+	 * @param onAccept The function, called with the client socket.
+	 *
+	 * @return This socket.
+	 */
+	public BoxSocket listen( Function onAccept ) {
+		this.events.accept( onAccept );
+		return listen();
 	}
 
 	/**
@@ -529,6 +548,7 @@ public class BoxSocket {
 	 * @return A new connected socket for the client.
 	 */
 	public BoxSocket accept( Number timeoutMs ) {
+		requireNoHandlers( "accept" );
 		requireState( "accept", State.LISTENING );
 		int				wait	= timeoutOf( timeoutMs );
 		StreamListener	current	= this.listener;
@@ -562,6 +582,7 @@ public class BoxSocket {
 	 * @return The line without its line ending, or null at the end of the stream.
 	 */
 	public String readLine( Number timeoutMs ) {
+		requireNoHandlers( "readLine" );
 		StreamConnection	current	= requireConnection( "readLine" );
 		int					wait	= timeoutOf( timeoutMs );
 		synchronized ( this.readLock ) {
@@ -645,6 +666,7 @@ public class BoxSocket {
 	 * @return The bytes read, at least one, or null at the end of the stream.
 	 */
 	public byte[] read( Number maxBytes, Number timeoutMs ) {
+		requireNoHandlers( "read" );
 		StreamConnection	current	= requireConnection( "read" );
 		int					wait	= timeoutOf( timeoutMs );
 		int					limit	= nonNegative( maxBytes, "maxBytes" );
@@ -761,6 +783,7 @@ public class BoxSocket {
 	 * @return A struct with <code>data</code> (binary) and <code>address</code> (the sender's <code>host</code> and <code>port</code>).
 	 */
 	public IStruct receive( Number maxBytes, Number timeoutMs ) {
+		requireNoHandlers( "receive" );
 		requireType( "receive", SocketType.UDP );
 		requireOpen( "receive" );
 		int	wait	= timeoutOf( timeoutMs );
@@ -898,7 +921,105 @@ public class BoxSocket {
 		if ( currentDatagram != null ) {
 			currentDatagram.close();
 		}
+		this.events.closed();
 		return this;
+	}
+
+	// ---- event handlers ----
+
+	/**
+	 * Sets a function that runs once when the read loop starts. Attach it before the data handler, because attaching that starts the loop.
+	 *
+	 * @param handler The function, called with the socket.
+	 *
+	 * @return This socket.
+	 */
+	public BoxSocket onOpen( Function handler ) {
+		this.events.open( handler );
+		return this;
+	}
+
+	/**
+	 * Sets a function that runs once when the socket closes, whoever closes it.
+	 *
+	 * @param handler The function, called with the socket.
+	 *
+	 * @return This socket.
+	 */
+	public BoxSocket onClose( Function handler ) {
+		this.events.close( handler );
+		return this;
+	}
+
+	/**
+	 * Sets a function that runs for an error in a handler or in the socket. Without one, the error is logged and the socket is closed.
+	 *
+	 * @param handler The function, called with the error and the socket.
+	 *
+	 * @return This socket.
+	 */
+	public BoxSocket onError( Function handler ) {
+		this.events.error( handler );
+		return this;
+	}
+
+	/**
+	 * Sets a function that runs for each line, and starts reading on a thread of its own. After this the blocking read calls are not available.
+	 *
+	 * @param handler The function, called with the line and the socket.
+	 *
+	 * @return This socket.
+	 */
+	public BoxSocket onLine( Function handler ) {
+		this.events.line( handler );
+		return this;
+	}
+
+	/**
+	 * Sets a function that runs for each chunk of bytes that arrives, and starts reading on a thread of its own.
+	 *
+	 * @param handler The function, called with the bytes and the socket.
+	 *
+	 * @return This socket.
+	 */
+	public BoxSocket onData( Function handler ) {
+		this.events.data( handler );
+		return this;
+	}
+
+	/**
+	 * Sets a function that runs for each UDP datagram, and starts receiving on a thread of its own.
+	 *
+	 * @param handler The function, called with a struct of <code>data</code> and <code>address</code>, and the socket.
+	 *
+	 * @return This socket.
+	 */
+	public BoxSocket onDatagram( Function handler ) {
+		this.events.datagram( handler );
+		return this;
+	}
+
+	/**
+	 * Sets a function that runs for each client of a listening socket, on a thread of its own.
+	 *
+	 * @param handler The function, called with the client socket.
+	 *
+	 * @return This socket.
+	 */
+	public BoxSocket onAccept( Function handler ) {
+		this.events.accept( handler );
+		return this;
+	}
+
+	/**
+	 * Fails when handlers own the incoming data, because a blocking read would take bytes away from them.
+	 *
+	 * @param call The name of the method, for the error message.
+	 */
+	private void requireNoHandlers( String call ) {
+		if ( this.events.ownsInput() && !this.events.onLoopThread() ) {
+			throw SocketErrors.error( call + "() cannot be used on a socket with handlers, they read it" );
+		}
 	}
 
 	/**

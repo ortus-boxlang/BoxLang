@@ -1,0 +1,123 @@
+// Event handlers: listen( fn ), onOpen, onClose, onError, onLine, onData and onDatagram.
+// Handlers run on threads of their own, so results go back to the script through futures and a shared struct.
+function expect( actual, expected, label ) {
+	if ( actual != expected ) { throw( "#label# failed: expected [#expected#], got [#actual#]" ); }
+}
+function expectThrows( fn, type, label ) {
+	var caught = "";
+	try { fn(); } catch ( any e ) { caught = e.type; }
+	if ( caught != type ) { throw( "#label# failed: expected #type#, got [#caught#]" ); }
+}
+
+// 1. listen( fn ) gives each client to the function; onLine answers each line
+listener = socketNew( "tcp" ).bind( "127.0.0.1", 0 ).listen( ( client ) => {
+	client.onLine( ( line, socket ) => {
+		socket.writeLine( "echo: " & line );
+	} );
+} );
+port = listener.address().port;
+expect( listener.isListening(), true, "listen( fn ) listens" );
+
+a = socketNew( "tcp" ).connect( "127.0.0.1", port );
+b = socketNew( "tcp" ).connect( "127.0.0.1", port );
+a.writeLine( "from a" );
+b.writeLine( "from b" );
+expect( b.readLine( 5000 ), "echo: from b", "client b is served" );
+expect( a.readLine( 5000 ), "echo: from a", "client a is served at the same time" );
+a.writeLine( "again" );
+expect( a.readLine( 5000 ), "echo: again", "the same client keeps being served" );
+a.close();
+b.close();
+listener.close();
+
+// 2. onOpen runs first, onClose runs once when the peer hangs up
+opened = futureNew();
+closed = futureNew();
+seen = { lines: [] };
+listener = socketNew( "tcp" ).bind( "127.0.0.1", 0 ).listen( ( client ) => {
+	client.onOpen( ( socket ) => { opened.complete( true ); } )
+		.onClose( ( socket ) => { closed.complete( socket.isOpen() ); } )
+		.onLine( ( line ) => { seen.lines.append( line ); } );
+} );
+client = socketNew( "tcp" ).connect( "127.0.0.1", listener.address().port );
+expect( opened.get( 5000 ), true, "onOpen ran" );
+client.writeLine( "one" ).writeLine( "two" );
+client.close();
+expect( closed.get( 5000 ), false, "onClose ran after the peer hung up, and the socket was closed" );
+expect( seen.lines.len(), 2, "both lines arrived" );
+expect( seen.lines[ 1 ] & "," & seen.lines[ 2 ], "one,two", "lines arrive in order" );
+listener.close();
+
+// 3. close() from the script runs onClose once
+closedHere = futureNew();
+listener = socketNew( "tcp" ).bind( "127.0.0.1", 0 ).listen();
+accepting = asyncRun( () => listener.accept( 5000 ) );
+mine = socketNew( "tcp" ).connect( "127.0.0.1", listener.address().port );
+mine.onClose( ( socket ) => { closedHere.complete( "closed" ); } ).onLine( ( line ) => {} );
+peer = accepting.get( 5000 );
+mine.close();
+expect( closedHere.get( 5000 ), "closed", "close() runs onClose" );
+peer.close();
+listener.close();
+
+// 4. blocking reads are not available on a socket with handlers, and a socket gets one kind of data handler
+expectThrows( () => mine.readLine( 10 ), "BoxSocketException", "readLine with a handler" );
+expectThrows( () => mine.read( 10, 10 ), "BoxSocketException", "read with a handler" );
+expectThrows( () => mine.onData( () => {} ), "BoxSocketException", "onData after onLine" );
+expectThrows( () => socketNew( "tcp" ).onLine( () => {} ), "BoxSocketException", "a handler needs a connected socket" );
+
+// 5. an error in a handler goes to onError and reading goes on
+errors = futureNew();
+second = futureNew();
+listener = socketNew( "tcp" ).bind( "127.0.0.1", 0 ).listen( ( client ) => {
+	client.onError( ( error, socket ) => { errors.complete( error.message ); } )
+		.onLine( ( line ) => {
+			if ( line == "boom" ) { throw( "bad line" ); }
+			second.complete( line );
+		} );
+} );
+client = socketNew( "tcp" ).connect( "127.0.0.1", listener.address().port );
+client.writeLine( "boom" );
+expect( errors.get( 5000 ), "bad line", "onError got the error" );
+client.writeLine( "after" );
+expect( second.get( 5000 ), "after", "reading went on after the error" );
+client.close();
+listener.close();
+
+// 6. without onError an error closes the socket
+listener = socketNew( "tcp" ).bind( "127.0.0.1", 0 ).listen( ( client ) => {
+	client.onLine( ( line ) => { throw( "no handler for errors" ); } );
+} );
+client = socketNew( "tcp" ).connect( "127.0.0.1", listener.address().port );
+client.writeLine( "boom" );
+expect( isNull( client.readLine( 5000 ) ), true, "the socket was closed after the error" );
+client.close();
+listener.close();
+
+// 7. onData gets bytes, in whatever pieces they arrive
+got = futureNew();
+chunks = { hex: "" };
+listener = socketNew( "tcp" ).bind( "127.0.0.1", 0 ).listen( ( client ) => {
+	client.onData( ( bytes ) => {
+		chunks.hex = chunks.hex & binaryEncode( bytes, "hex" );
+		if ( len( chunks.hex ) >= 8 ) { got.complete( chunks.hex ); }
+	} );
+} );
+client = socketNew( "tcp" ).connect( "127.0.0.1", listener.address().port );
+client.write( binaryDecode( "00ff", "hex" ) );
+sleep( 50 );
+client.write( binaryDecode( "7f80", "hex" ) );
+expect( got.get( 5000 ), "00ff7f80", "binary data arrives whole" );
+client.close();
+listener.close();
+
+// 8. onDatagram handles datagrams, and the handler can answer the sender
+udp = socketNew( "udp" ).bind( "127.0.0.1", 0 ).onDatagram( ( message, socket ) => {
+	socket.send( "pong " & toString( message.data ), message.address.host, message.address.port );
+} );
+caller = socketNew( "udp" );
+caller.send( "ping", "127.0.0.1", udp.address().port );
+expect( toString( caller.receive( 1024, 5000 ).data ), "pong ping", "the datagram handler answered" );
+expectThrows( () => udp.receive( 1024, 10 ), "BoxSocketException", "receive with a handler" );
+udp.close();
+caller.close();
