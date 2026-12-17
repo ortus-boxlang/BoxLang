@@ -706,8 +706,9 @@
 				"importCertsFromHosts": []
 			},
 			// Install the SSL context as the JVM-wide default, so libraries BoxLang does not drive have a
-			// chance to pick it up. Replaces the whole default context, not just its trust side. Turn off
-			// when BoxLang shares a JVM with other applications.
+			// chance to pick it up. Replaces the whole default context, not just its trust side. Embedded
+			// setups (Spring Boot, CommandBox, JSR-223) should set this to false, so the host application's
+			// trust settings are left alone.
 			"setJVMDefaultSSLContext": true
 		}
 	},

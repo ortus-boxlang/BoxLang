@@ -98,9 +98,6 @@ public class CertificateUtil {
 	/**
 	 * Builds the keystore alias used for a certificate. Keying on the SHA-256 fingerprint makes a
 	 * repeat install of the same certificate overwrite its own entry instead of adding a second.
-	 * <p>
-	 * The alias is rendered straight from the digest, rather than by reformatting a fingerprint, so
-	 * aliasing costs one digest and no intermediate string.
 	 *
 	 * @param certificate The certificate to alias.
 	 *
@@ -109,6 +106,20 @@ public class CertificateUtil {
 	 * @throws BoxRuntimeException If the certificate cannot be encoded or the digest is unavailable.
 	 */
 	public static String alias( X509Certificate certificate ) {
+		return fingerprintSha256Compact( certificate );
+	}
+
+	/**
+	 * Computes the SHA-256 fingerprint of a certificate in compact form: lowercase hexadecimal without
+	 * separators, which is the form used for the keystore alias and for logs.
+	 *
+	 * @param certificate The certificate to fingerprint.
+	 *
+	 * @return The lowercase, unseparated SHA-256 fingerprint.
+	 *
+	 * @throws BoxRuntimeException If the certificate cannot be encoded or the digest is unavailable.
+	 */
+	public static String fingerprintSha256Compact( X509Certificate certificate ) {
 		return toCompactHex( digest( certificate, SHA256 ) );
 	}
 

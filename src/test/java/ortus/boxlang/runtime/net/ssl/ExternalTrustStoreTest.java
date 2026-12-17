@@ -303,6 +303,143 @@ public class ExternalTrustStoreTest {
 	}
 
 	/**
+	 * Verifies that a certificate can be removed by the alias it is stored under, that the certificate is
+	 * returned, and that the store is written back without it yet remains a readable store.
+	 *
+	 * @param tempDir The directory for the store.
+	 *
+	 * @throws Exception If the store cannot be read back.
+	 */
+	@Test
+	@DisplayName( "Removing by alias deletes the certificate and returns it" )
+	public void testRemoveByAlias( @TempDir Path tempDir ) throws Exception {
+		assumeCertificates();
+
+		Path	path	= tempDir.resolve( "remove-alias.p12" );
+		String	alias	= CertificateUtil.alias( realCertificates[ 0 ] );
+		ExternalTrustStore.add( path, "changeit", Map.of( alias, realCertificates[ 0 ] ) );
+
+		ExternalTrustStore.Entry removed = ExternalTrustStore.remove( path, "changeit", alias );
+
+		assertThat( removed ).isNotNull();
+		assertThat( removed.alias() ).ignoringCase().isEqualTo( alias );
+		assertThat( removed.certificate() ).isEqualTo( realCertificates[ 0 ] );
+		assertThat( ExternalTrustStore.list( path, "changeit" ) ).isEmpty();
+		// An emptied store is still a store, not a missing file.
+		assertThat( ExternalTrustStore.load( path, "changeit" ).existed() ).isTrue();
+	}
+
+	/**
+	 * Verifies that a certificate can be removed by any of its fingerprints: SHA-256 or SHA-1, in upper or
+	 * lower case, with the spaces or colons fingerprints are usually displayed with, or with none. This is
+	 * what lets a caller remove a certificate using whatever the listing reported.
+	 *
+	 * @param tempDir The directory for the stores.
+	 */
+	@Test
+	@DisplayName( "Removing by fingerprint accepts SHA-256 or SHA-1 in any case and separator style" )
+	public void testRemoveByFingerprint( @TempDir Path tempDir ) {
+		assumeCertificates();
+
+		X509Certificate	certificate	= realCertificates[ 0 ];
+		String			alias		= CertificateUtil.alias( certificate );
+		String			sha256		= CertificateUtil.fingerprintSha256( certificate );
+		String			sha256Bare	= sha256.replace( " ", "" );
+		String			sha1Bare	= CertificateUtil.fingerprintSha1( certificate ).replace( " ", "" ).toLowerCase();
+
+		// The SHA-1 fingerprint in a mixed-case, colon-separated style, as other tools display it.
+		StringBuilder	sha1Colons	= new StringBuilder();
+		for ( int i = 0; i < sha1Bare.length(); i += 2 ) {
+			if ( sha1Colons.length() > 0 ) {
+				sha1Colons.append( ':' );
+			}
+			String pair = sha1Bare.substring( i, i + 2 );
+			sha1Colons.append( ( i / 2 ) % 2 == 0 ? pair.toUpperCase() : pair );
+		}
+
+		List<String> variants = List.of(
+		    alias,
+		    alias.toUpperCase(),
+		    sha256,
+		    sha256Bare.toLowerCase(),
+		    sha1Bare,
+		    sha1Bare.toUpperCase(),
+		    sha1Colons.toString()
+		);
+
+		for ( int i = 0; i < variants.size(); i++ ) {
+			Path	path	= tempDir.resolve( "fingerprint-" + i + ".p12" );
+			String	variant	= variants.get( i );
+			ExternalTrustStore.add( path, "changeit", Map.of( alias, certificate ) );
+
+			ExternalTrustStore.Entry removed = ExternalTrustStore.remove( path, "changeit", variant );
+
+			assertThat( removed ).isNotNull();
+			assertThat( removed.certificate() ).isEqualTo( certificate );
+			assertThat( ExternalTrustStore.list( path, "changeit" ) ).isEmpty();
+		}
+	}
+
+	/**
+	 * Verifies that removing something the store does not hold reports nothing removed and leaves the
+	 * store exactly as it was. Also covers a store that does not exist.
+	 *
+	 * @param tempDir The directory for the store.
+	 */
+	@Test
+	@DisplayName( "Removing an unknown alias returns null and leaves the store untouched" )
+	public void testRemoveUnknownAlias( @TempDir Path tempDir ) {
+		assumeCertificates();
+
+		// A store that does not exist: nothing to remove, nothing created.
+		Path missing = tempDir.resolve( "missing.p12" );
+		assertThat( ExternalTrustStore.remove( missing, "changeit", "anything" ) ).isNull();
+		assertThat( Files.notExists( missing ) ).isTrue();
+
+		Path	path	= tempDir.resolve( "untouched.p12" );
+		String	alias	= CertificateUtil.alias( realCertificates[ 0 ] );
+		byte[]	before	= null;
+		ExternalTrustStore.add( path, "changeit", Map.of( alias, realCertificates[ 0 ] ) );
+		try {
+			before = Files.readAllBytes( path );
+		} catch ( Exception e ) {
+			throw new AssertionError( "Unable to read the store back", e );
+		}
+
+		assertThat( ExternalTrustStore.remove( path, "changeit", "no-such-alias" ) ).isNull();
+
+		try {
+			assertThat( Files.readAllBytes( path ) ).isEqualTo( before );
+		} catch ( Exception e ) {
+			throw new AssertionError( "Unable to read the store back", e );
+		}
+		assertThat( ExternalTrustStore.list( path, "changeit" ) ).hasSize( 1 );
+	}
+
+	/**
+	 * Verifies that removing from a certificate file is refused and the file is untouched, for the same
+	 * reason adding to one is: writing a keystore over it would replace the operator's certificate.
+	 *
+	 * @param tempDir The directory for the certificate file.
+	 *
+	 * @throws Exception If the file cannot be read back.
+	 */
+	@Test
+	@DisplayName( "Removing from a certificate file is refused and leaves it untouched" )
+	public void testRemoveFromCertificateFileRefused( @TempDir Path tempDir ) throws Exception {
+		Path				pem			= TestCertificates.exportPem( tempDir.resolve( "corp-ca.cer" ), "remove-refused-probe" );
+		String				original	= Files.readString( pem );
+
+		BoxRuntimeException	thrown		= assertThrows(
+		    BoxRuntimeException.class,
+		    () -> ExternalTrustStore.remove( pem, "changeit", CertificateUtil.alias( jvmDefaultCertificate() ) )
+		);
+
+		assertThat( thrown.getMessage() ).contains( "holds a certificate rather than a trust store" );
+		assertThat( Files.readString( pem ) ).isEqualTo( original );
+	}
+
+	/**
 	 * Skips a test when the JVM default trust store yielded no certificates to work with.
 	 */
 	private static void assumeCertificates() {

@@ -77,6 +77,16 @@ public class OSTrustStore {
 	private static final Pattern	HASHED_CERTIFICATE	= Pattern.compile( "[0-9a-f]{8}\\.[0-9]+" );
 
 	/**
+	 * An operating system trust store that was read, together with where it came from.
+	 *
+	 * @param keyStore The store holding the platform's trusted root certificates.
+	 * @param path     The file or directory it was read from, or null when the platform exposes no file
+	 *                 (Windows and macOS are read through providers).
+	 */
+	public record Source( KeyStore keyStore, String path ) {
+	}
+
+	/**
 	 * Utility class; not instantiable.
 	 */
 	private OSTrustStore() {
@@ -89,13 +99,24 @@ public class OSTrustStore {
 	 * @return The OS trust store, or null when the platform has none or it cannot be read.
 	 */
 	public static KeyStore load() {
+		Source source = loadSource();
+		return source == null ? null : source.keyStore();
+	}
+
+	/**
+	 * Loads the operating system trust store for the current platform, along with the location it was read
+	 * from, so a listing can report where a certificate came from.
+	 *
+	 * @return The store and its location, or null when the platform has none or it cannot be read.
+	 */
+	public static Source loadSource() {
 		String os = System.getProperty( "os.name", "" ).toLowerCase( Locale.ROOT );
 		try {
 			if ( os.contains( "win" ) ) {
-				return fromProvider( WINDOWS_STORE );
+				return new Source( fromProvider( WINDOWS_STORE ), null );
 			}
 			if ( os.contains( "mac" ) || os.contains( "darwin" ) ) {
-				return fromProvider( MAC_STORE );
+				return new Source( fromProvider( MAC_STORE ), null );
 			}
 			return fromLinuxBundle();
 		} catch ( Exception e ) {
@@ -124,16 +145,17 @@ public class OSTrustStore {
 	 * Builds an in-memory store from the distribution's CA bundle, falling back to its directory
 	 * of individual certificates.
 	 *
-	 * @return The store, or null when no bundle or directory could be read.
+	 * @return The store and the bundle or directory path it was read from, or null when no bundle or
+	 *         directory could be read.
 	 *
 	 * @throws Exception If the certificate factory is unavailable.
 	 */
-	private static KeyStore fromLinuxBundle() throws Exception {
+	private static Source fromLinuxBundle() throws Exception {
 		for ( Path bundle : LINUX_BUNDLES ) {
 			if ( Files.isRegularFile( bundle ) ) {
 				KeyStore store = newMemoryStore();
 				if ( ingest( store, bundle ) ) {
-					return store;
+					return new Source( store, bundle.toString() );
 				}
 			}
 		}
@@ -141,7 +163,7 @@ public class OSTrustStore {
 		if ( Files.isDirectory( LINUX_CERT_DIR ) ) {
 			KeyStore store = newMemoryStore();
 			if ( loadCertificateDirectory( store, LINUX_CERT_DIR ) ) {
-				return store;
+				return new Source( store, LINUX_CERT_DIR.toString() );
 			}
 		}
 

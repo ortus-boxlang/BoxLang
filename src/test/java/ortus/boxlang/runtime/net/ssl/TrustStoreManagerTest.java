@@ -34,6 +34,8 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import javax.net.ssl.KeyManagerFactory;
@@ -247,33 +249,39 @@ public class TrustStoreManagerTest {
 	}
 
 	/**
-	 * Verifies that listing without a host reports both stores BoxLang adds to trust, the supplied one
-	 * and the managed one, and that a certificate present in both is reported once.
+	 * Verifies that listing without a host reports every store in the trust chain — the supplied store,
+	 * the managed store, the JVM default and, when enabled, the OS store — with each row carrying its
+	 * type and the path behind it. A certificate present in two stores is reported once per store, so
+	 * both origins are visible.
 	 */
 	@Test
-	@DisplayName( "Listing without a host reports both stores, with duplicates collapsed" )
-	public void testListCombinesBothStores( @TempDir Path tempDir ) {
+	@DisplayName( "Listing without a host reports every store, with type and path on each row" )
+	public void testListReportsEveryStore( @TempDir Path tempDir ) {
 		List<X509Certificate> certificates = jvmDefaultCertificates( 3 );
 		Assumptions.assumeTrue( certificates.size() >= 3, "The JVM default trust store has too few certificates" );
 
 		TrustStoreManager	manager		= instance.getHttpService().getTrustStoreManager();
+		Path				managedPath	= manager.getManagedStorePath();
 
 		// The supplied store holds two of them, the managed store shares one and adds a third.
 		Path				supplied	= tempDir.resolve( "supplied.p12" );
+		String				alias0		= CertificateUtil.alias( certificates.get( 0 ) );
+		String				alias1		= CertificateUtil.alias( certificates.get( 1 ) );
+		String				alias2		= CertificateUtil.alias( certificates.get( 2 ) );
 		ExternalTrustStore.add(
 		    supplied,
 		    "changeit",
 		    Map.of(
-		        CertificateUtil.alias( certificates.get( 0 ) ), certificates.get( 0 ),
-		        CertificateUtil.alias( certificates.get( 1 ) ), certificates.get( 1 )
+		        alias0, certificates.get( 0 ),
+		        alias1, certificates.get( 1 )
 		    )
 		);
 		ExternalTrustStore.add(
-		    manager.getManagedStorePath(),
+		    managedPath,
 		    "changeit",
 		    Map.of(
-		        CertificateUtil.alias( certificates.get( 1 ) ), certificates.get( 1 ),
-		        CertificateUtil.alias( certificates.get( 2 ) ), certificates.get( 2 )
+		        alias1, certificates.get( 1 ),
+		        alias2, certificates.get( 2 )
 		    )
 		);
 
@@ -281,33 +289,185 @@ public class TrustStoreManagerTest {
 		security.externalStorePath		= supplied.toString();
 		security.externalStorePassword	= "changeit";
 		security.storePassword			= "changeit";
+		security.includeOSStore			= false;
 		manager.invalidate();
 
-		List<ExternalTrustStore.Entry> entries = manager.list( null, null );
+		List<TrustStoreManager.ListedCertificate>	entries			= manager.list( null, null );
 
-		// Three distinct certificates, even though one of them is in both stores. The order within a store
-		// is not defined, so only the set is asserted.
-		assertThat( entries ).hasSize( 3 );
-		assertThat( entries.stream().map( entry -> CertificateUtil.alias( entry.certificate() ) ).toList() )
-		    .containsExactly(
-		        CertificateUtil.alias( certificates.get( 0 ) ),
-		        CertificateUtil.alias( certificates.get( 1 ) ),
-		        CertificateUtil.alias( certificates.get( 2 ) )
-		    );
+		List<TrustStoreManager.ListedCertificate>	externalRows	= entries.stream().filter( e -> "external".equals( e.type() ) ).toList();
+		List<TrustStoreManager.ListedCertificate>	managedRows		= entries.stream().filter( e -> "managed".equals( e.type() ) ).toList();
+		List<TrustStoreManager.ListedCertificate>	jvmRows			= entries.stream().filter( e -> "jvm".equals( e.type() ) ).toList();
+
+		// The supplied store: its two certificates, its type, its path.
+		assertThat( externalRows ).hasSize( 2 );
+		assertThat( externalRows.stream().map( e -> e.alias() ).toList() ).containsExactly( alias0, alias1 );
+		assertThat( externalRows.stream().map( e -> e.path() ).distinct().toList() ).containsExactly( supplied.toString() );
+
+		// The managed store: its two certificates, its type, its path.
+		assertThat( managedRows ).hasSize( 2 );
+		assertThat( managedRows.stream().map( e -> e.alias() ).toList() ).containsExactly( alias1, alias2 );
+		assertThat( managedRows.stream().map( e -> e.path() ).distinct().toList() ).containsExactly( managedPath.toString() );
+
+		// The shared certificate appears once per store it is in, so both origins are visible.
+		assertThat( alias1 ).isIn( externalRows.stream().map( e -> e.alias() ).toList() );
+		assertThat( alias1 ).isIn( managedRows.stream().map( e -> e.alias() ).toList() );
+
+		// The JVM default is listed too, with its own type and a path, and has no keystore alias.
+		assertThat( jvmRows ).isNotEmpty();
+		assertThat( jvmRows.stream().allMatch( e -> e.alias() == null ) ).isTrue();
+		assertThat( jvmRows.stream().allMatch( e -> e.path() != null && !e.path().isEmpty() ) ).isTrue();
+
+		// The OS layer is switched off for this test, so it contributes nothing.
+		assertThat( entries.stream().filter( e -> "os".equals( e.type() ) ).toList() ).isEmpty();
 	}
 
 	/**
-	 * Verifies that listing without a host is not an error when there is nothing to list, which is the
-	 * state of a runtime that has never installed a certificate and has no supplied store.
+	 * Verifies that listing without a host still reports the JVM default trust store when BoxLang has no
+	 * store of its own, since the JVM default is always part of the lookup chain. The rows are all the
+	 * JVM's, and the OS layer is off for this test.
 	 */
 	@Test
-	@DisplayName( "Listing without a host and without any store reports nothing" )
-	public void testListWithNoStoresReportsNothing() {
-		TrustStoreManager manager = instance.getHttpService().getTrustStoreManager();
-		instance.getConfiguration().security.externalStorePath = null;
+	@DisplayName( "Listing without a host still lists the JVM default when no BoxLang store exists" )
+	public void testListWithNoBoxLangStoreStillListsJvmDefault() {
+		TrustStoreManager	manager		= instance.getHttpService().getTrustStoreManager();
+		SecurityConfig		security	= instance.getConfiguration().security;
+		security.externalStorePath	= null;
+		security.includeOSStore		= false;
 		manager.invalidate();
 
-		assertThat( manager.list( null, null ) ).isEmpty();
+		List<TrustStoreManager.ListedCertificate> entries = manager.list( null, null );
+
+		assertThat( entries ).isNotEmpty();
+		assertThat( entries.stream().allMatch( e -> "jvm".equals( e.type() ) ) ).isTrue();
+	}
+
+	/**
+	 * Verifies that the OS store is listed when its layer is enabled, with its own type and — on
+	 * platforms that read a file — the path it was read from. Skipped when the platform has no readable OS
+	 * trust store, since there is then nothing to list.
+	 */
+	@Test
+	@DisplayName( "Listing includes the OS store when its layer is enabled" )
+	public void testListIncludesOsStoreWhenEnabled() {
+		OSTrustStore.Source source = OSTrustStore.loadSource();
+		Assumptions.assumeTrue( source != null, "No operating system trust store is available on this platform" );
+
+		TrustStoreManager	manager		= instance.getHttpService().getTrustStoreManager();
+		SecurityConfig		security	= instance.getConfiguration().security;
+		security.externalStorePath	= null;
+		security.includeOSStore		= true;
+		manager.invalidate();
+
+		List<TrustStoreManager.ListedCertificate>	entries	= manager.list( null, null );
+		List<TrustStoreManager.ListedCertificate>	osRows	= entries.stream().filter( e -> "os".equals( e.type() ) ).toList();
+
+		assertThat( osRows ).isNotEmpty();
+		String expectedPath = source.path() == null ? "" : source.path();
+		assertThat( osRows.stream().allMatch( e -> expectedPath.equals( e.path() ) ) ).isTrue();
+		assertThat( osRows.stream().allMatch( e -> e.alias() == null ) ).isTrue();
+	}
+
+	/**
+	 * Verifies that a TRACE-level report says, in plain words, what the server presented and that a store
+	 * trusted it. The report is one log event naming the certificate details and the store that said yes.
+	 *
+	 * @throws Exception If the certificate cannot be checked.
+	 */
+	@Test
+	@DisplayName( "A TRACE report explains which store trusted a certificate" )
+	public void testTraceReportOnTrustedCertificate() throws Exception {
+		List<X509Certificate> certificates = jvmDefaultCertificates( 1 );
+		Assumptions.assumeTrue( !certificates.isEmpty(), "The JVM default trust store is empty" );
+
+		TrustStoreManager	manager		= instance.getHttpService().getTrustStoreManager();
+		SecurityConfig		security	= instance.getConfiguration().security;
+		security.externalStorePath	= null;
+		security.includeOSStore		= false;
+		manager.invalidate();
+
+		Logger						httpLogback	= instance.getLoggingService().getLoggerContext().getLogger( instance.getHttpService().getLogger().getName() );
+		Level						original	= httpLogback.getLevel();
+		ListAppender<ILoggingEvent>	appender	= new ListAppender<>();
+		appender.setContext( instance.getLoggingService().getLoggerContext() );
+		appender.start();
+		instance.getLoggingService().HTTP_LOGGER.addAppender( appender );
+		httpLogback.setLevel( Level.TRACE );
+
+		try {
+			manager.getTrustManager().checkServerTrusted( new X509Certificate[] { certificates.get( 0 ) }, "RSA" );
+
+			String report = appender.list.stream()
+			    .map( ILoggingEvent::getFormattedMessage )
+			    .filter( message -> message.startsWith( "SSL: checking the certificate the server presented" ) )
+			    .findFirst()
+			    .orElseThrow( () -> new AssertionError( "No TRACE report was logged" ) );
+
+			assertThat( report ).contains( "Server's own certificate (self-signed)" );
+			assertThat( report ).contains( "Valid for" );
+			assertThat( report ).contains( "Expiry" );
+			assertThat( report ).doesNotContain( "Valid          :" );
+			assertThat( report ).containsMatch( "    Fingerprint    : [0-9a-f]{64}\\n" );
+			assertThat( report ).doesNotContain( "SHA-256" );
+			// Only stores that actually took part are listed. No external store is configured and the
+			// managed store has no file yet, so Java's own store is the only one named.
+			assertThat( report ).contains( "Trusted by Java's own trust store [" );
+			assertThat( report ).doesNotContain( "Not trusted by" );
+			assertThat( report ).doesNotContain( "Your external store" );
+			assertThat( report ).doesNotContain( "BoxLang's managed store" );
+			assertThat( report ).contains( "Result: TRUSTED by Java's own trust store" );
+		} finally {
+			instance.getLoggingService().HTTP_LOGGER.detachAppender( appender );
+			appender.stop();
+			httpLogback.setLevel( original );
+		}
+	}
+
+	/**
+	 * Verifies that a TRACE-level report on a rejected certificate says plainly why it is not trusted —
+	 * here that it is self-signed and is in no store — and ends with the raw JDK message for a
+	 * support case, without leading with jargon.
+	 *
+	 * @throws Exception If the report cannot be read.
+	 */
+	@Test
+	@DisplayName( "A TRACE report explains why a certificate is not trusted, plainly, then gives the raw message" )
+	public void testTraceReportOnUntrustedCertificate() throws Exception {
+		TrustStoreManager	manager		= instance.getHttpService().getTrustStoreManager();
+		SecurityConfig		security	= instance.getConfiguration().security;
+		security.externalStorePath	= null;
+		security.includeOSStore		= false;
+		manager.invalidate();
+
+		Logger						httpLogback	= instance.getLoggingService().getLoggerContext().getLogger( instance.getHttpService().getLogger().getName() );
+		Level						original	= httpLogback.getLevel();
+		ListAppender<ILoggingEvent>	appender	= new ListAppender<>();
+		appender.setContext( instance.getLoggingService().getLoggerContext() );
+		appender.start();
+		instance.getLoggingService().HTTP_LOGGER.addAppender( appender );
+		httpLogback.setLevel( Level.TRACE );
+
+		try {
+			X509Certificate untrusted = TestCertificates.selfSigned( "trace-probe.invalid" );
+			assertThrows( CertificateException.class,
+			    () -> manager.getTrustManager().checkServerTrusted( new X509Certificate[] { untrusted }, "RSA" ) );
+
+			String report = appender.list.stream()
+			    .map( ILoggingEvent::getFormattedMessage )
+			    .filter( message -> message.startsWith( "SSL: checking the certificate the server presented" ) )
+			    .findFirst()
+			    .orElseThrow( () -> new AssertionError( "No TRACE report was logged" ) );
+
+			assertThat( report ).contains( "Result: NOT TRUSTED" );
+			assertThat( report ).contains( "Why: it is self-signed, and it is not in any of the trust stores" );
+			assertThat( report ).contains( "Not trusted by Java's own trust store [" );
+			assertThat( report ).contains( "Java's message: " );
+			// The plain reason is the first "Why" line, before the raw message.
+			assertThat( report.indexOf( "Why:" ) ).isLessThan( report.indexOf( "Java's message:" ) );
+		} finally {
+			instance.getLoggingService().HTTP_LOGGER.detachAppender( appender );
+			appender.stop();
+			httpLogback.setLevel( original );
+		}
 	}
 
 	/**
@@ -767,6 +927,63 @@ public class TrustStoreManagerTest {
 	}
 
 	/**
+	 * Verifies that a store which cannot be opened is reported again after a refresh, not only the first
+	 * time. A cache clear is the operator asking for the trust store to be read afresh, so a problem that
+	 * is still there has to show up again rather than being hidden by the once-only log flag.
+	 */
+	@Test
+	@DisplayName( "A refresh reports a still-unreadable store again" )
+	public void testPersistentStoreFailureIsReportedAgainAfterRefresh( @TempDir Path tempDir ) throws Exception {
+		List<X509Certificate> jvmCertificates = jvmDefaultCertificates( 1 );
+		Assumptions.assumeTrue( !jvmCertificates.isEmpty(), "The JVM default trust store is empty" );
+
+		// A valid store, read with the wrong password, so it cannot be opened.
+		Path store = tempDir.resolve( "locked.p12" );
+		ExternalTrustStore.add( store, "correctpass", Map.of( CertificateUtil.alias( jvmCertificates.get( 0 ) ), jvmCertificates.get( 0 ) ) );
+
+		SecurityConfig security = instance.getConfiguration().security;
+		security.externalStorePath			= store.toString();
+		security.externalStorePassword		= "wrongpass";
+		security.includeOSStore				= false;
+		security.setJVMDefaultSSLContext	= false;
+		security.importCertsFromHosts		= List.of();
+
+		ListAppender<ILoggingEvent> appender = new ListAppender<>();
+		appender.setContext( instance.getLoggingService().getLoggerContext() );
+		appender.start();
+		instance.getLoggingService().HTTP_LOGGER.addAppender( appender );
+
+		try {
+			TrustStoreManager manager = instance.getHttpService().getTrustStoreManager();
+
+			manager.invalidate();
+			// Make sure a composite exists, so the refresh below is a genuine rebuild of the bad store.
+			manager.getTrustManager();
+			assertThat( countStoreReadFailures( appender ) ).isEqualTo( 1 );
+
+			// The store is still broken, and a second refresh reports it again rather than staying silent.
+			manager.invalidate();
+			assertThat( countStoreReadFailures( appender ) ).isEqualTo( 2 );
+		} finally {
+			instance.getLoggingService().HTTP_LOGGER.detachAppender( appender );
+		}
+	}
+
+	/**
+	 * Counts log events saying the supplied trust store could not be read.
+	 *
+	 * @param appender The appender capturing the HTTP logger.
+	 *
+	 * @return How many such events were captured.
+	 */
+	private static long countStoreReadFailures( ListAppender<ILoggingEvent> appender ) {
+		return appender.list.stream()
+		    .map( event -> event.getFormattedMessage() )
+		    .filter( text -> text.startsWith( "The supplied trust store" ) )
+		    .count();
+	}
+
+	/**
 	 * Verifies that a server which accepts the connection but never completes the handshake does not hang
 	 * the fetch. The caller must still give up on its deadline, which is the case the single deadline
 	 * exists for: nothing inside can cancel a stalled peer.
@@ -896,6 +1113,62 @@ public class TrustStoreManagerTest {
 		acceptor.setDaemon( true );
 		acceptor.start();
 		return server;
+	}
+
+	/**
+	 * Verifies that a failure while gathering data for the TRACE report, or a missing certificate in
+	 * the chain, cannot change the trust decision or stop the report. The trust manager accepts the
+	 * chain, its {@code getAcceptedIssuers()} throws, and the chain contains a null certificate.
+	 *
+	 * @throws Exception If the chain check unexpectedly throws.
+	 */
+	@Test
+	@DisplayName( "TRACE reporting is best-effort and never breaks a trusted handshake" )
+	public void testTraceReportingFailureDoesNotAffectHandshake() throws Exception {
+		X509Certificate[]			chain		= new X509Certificate[] { TestCertificates.selfSigned( "trace-hostile.invalid" ), null };
+		X509TrustManager			hostile		= new X509TrustManager() {
+
+													@Override
+													public void checkClientTrusted( X509Certificate[] certs, String authType ) {
+													}
+
+													@Override
+													public void checkServerTrusted( X509Certificate[] certs, String authType ) {
+													}
+
+													@Override
+													public X509Certificate[] getAcceptedIssuers() {
+														throw new IllegalStateException( "accepted issuers unavailable" );
+													}
+												};
+		CompositeX509TrustManager	composite	= new CompositeX509TrustManager( hostile, null, null, null,
+		    instance.getLoggingService().HTTP_LOGGER );
+
+		Logger						httpLogback	= instance.getLoggingService().getLoggerContext().getLogger( instance.getHttpService().getLogger().getName() );
+		Level						original	= httpLogback.getLevel();
+		ListAppender<ILoggingEvent>	appender	= new ListAppender<>();
+		appender.setContext( instance.getLoggingService().getLoggerContext() );
+		appender.start();
+		instance.getLoggingService().HTTP_LOGGER.addAppender( appender );
+		httpLogback.setLevel( Level.TRACE );
+
+		try {
+			composite.checkServerTrusted( chain, "RSA" );
+
+			String report = appender.list.stream()
+			    .map( ILoggingEvent::getFormattedMessage )
+			    .filter( message -> message.startsWith( "SSL: checking the" ) )
+			    .findFirst()
+			    .orElseThrow( () -> new AssertionError( "No TRACE report was logged" ) );
+
+			assertThat( report ).contains( "Certificate 2 is missing" );
+			assertThat( report ).contains( "Trusted by Your external store" );
+			assertThat( report ).contains( "Result: TRUSTED by your external store" );
+		} finally {
+			instance.getLoggingService().HTTP_LOGGER.detachAppender( appender );
+			appender.stop();
+			httpLogback.setLevel( original );
+		}
 	}
 
 	/**

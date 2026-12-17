@@ -26,7 +26,6 @@ import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -71,6 +70,26 @@ public class TrustStoreManager {
 	public static final int						IMPORT_TIMEOUT_MILLIS	= 2000;
 
 	/**
+	 * The {@code type} reported for certificates read from the store an operator supplied.
+	 */
+	public static final String					TYPE_EXTERNAL			= "external";
+
+	/**
+	 * The {@code type} reported for certificates read from the store BoxLang manages.
+	 */
+	public static final String					TYPE_MANAGED			= "managed";
+
+	/**
+	 * The {@code type} reported for certificates read from the JVM default trust store.
+	 */
+	public static final String					TYPE_JVM				= "jvm";
+
+	/**
+	 * The {@code type} reported for certificates read from the operating system trust store.
+	 */
+	public static final String					TYPE_OS					= "os";
+
+	/**
 	 * Key usage bit names, in the order the certificate encodes them.
 	 */
 	private static final String[]				KEY_USAGE_NAMES			= {
@@ -87,6 +106,12 @@ public class TrustStoreManager {
 	 * The live composite trust manager, built once and refreshed in place from then on.
 	 */
 	private volatile CompositeX509TrustManager	composite;
+
+	/**
+	 * Where the OS trust store lives, as last read, for the TRACE report. Null when the platform exposes
+	 * no file (Windows, macOS) or nothing has been read yet.
+	 */
+	private volatile String						osStorePath;
 
 	/**
 	 * Guards the configured imports, which are the only part of a build that touches the network. Kept
@@ -163,10 +188,10 @@ public class TrustStoreManager {
 	 * The store BoxLang manages, at a fixed location under the runtime home. Everything BoxLang adds
 	 * goes here. The file is created on the first write, so it does not exist until something is added.
 	 * <p>
-	 * The path is returned exactly as it is spelled for I/O. It is never normalized or case-folded, since
-	 * that would move the file on a case-sensitive volume.
+	 * The path is the real absolute path: the runtime home, resolved to its real location even when it was
+	 * configured as a relative path, with the security directory and store file under it.
 	 *
-	 * @return The path of the managed store.
+	 * @return The real absolute path of the managed store.
 	 */
 	public Path getManagedStorePath() {
 		return getSecurityDirectory().resolve( DEFAULT_STORE_FILE );
@@ -304,7 +329,17 @@ public class TrustStoreManager {
 				    buildExternalManager(),
 				    buildManagedManager(),
 				    buildJreDefaultManager(),
-				    isIncludeOSStore() ? this::buildOSManager : null
+				    isIncludeOSStore() ? this::buildOSManager : null,
+				    logger(),
+				    new CompositeX509TrustManager.StoreLocations(
+				        () -> {
+					        Path external = getExternalStorePath();
+					        return external == null ? null : external.toString();
+				        },
+				        () -> getManagedStorePath().toString(),
+				        TrustStoreManager::getJvmDefaultStorePath,
+				        () -> isIncludeOSStore() ? this.osStorePath : null
+				    )
 				);
 			}
 			return this.composite;
@@ -360,8 +395,8 @@ public class TrustStoreManager {
 	 *                             store is named, or a password is given for the managed store that is not
 	 *                             its own.
 	 */
-	public List<ExternalTrustStore.Entry> install( CertImportTarget target, String pathOverride, String passwordOverride ) {
-		InstallDestination				destination	= resolveInstallDestination( pathOverride, passwordOverride );
+	public List<ListedCertificate> install( CertImportTarget target, String pathOverride, String passwordOverride ) {
+		StoreDestination				destination	= resolveStoreDestination( pathOverride, passwordOverride );
 		List<ExternalTrustStore.Entry>	stored		= install( target, destination.path(), destination.password() );
 
 		// An install into the managed store must reach the trust managers already in use, so the new
@@ -371,7 +406,55 @@ public class TrustStoreManager {
 			refreshManaged();
 		}
 
-		return stored;
+		// The result says where the certificates went. A file named per call is not one of the chain's
+		// stores, so it carries the path but no type.
+		return toListed( stored, destination.managed() ? TYPE_MANAGED : "", destination.path().toString() );
+	}
+
+	/**
+	 * Removes a certificate from the store BoxLang manages, or from the store the caller names.
+	 * <p>
+	 * The certificate is named by its alias or by any of its fingerprints — SHA-256 or SHA-1, in any
+	 * case, with or without separators — so a caller can remove one using whichever the listing gave
+	 * them. Like {@link #install(CertImportTarget, String, String)}, the default target is the store
+	 * BoxLang manages and a per-call path and password reach a file of the caller's own; the supplied
+	 * store stays read-only and is refused.
+	 * <p>
+	 * Removing from the store BoxLang manages refreshes the live trust manager, so trust is withdrawn
+	 * immediately, with no restart.
+	 *
+	 * @param aliasOrFingerprint The alias, or a SHA-256 or SHA-1 fingerprint, of the certificate to remove.
+	 * @param pathOverride       A per-call store path, or null to use the managed store.
+	 * @param passwordOverride   A per-call store password, honoured only for a file BoxLang does not manage.
+	 *
+	 * @return True when a certificate was removed, false when the store does not exist or nothing matched.
+	 *
+	 * @throws BoxRuntimeException If no identifier is given, the store cannot be written, the supplied
+	 *                             store is named, or a password is given for the managed store that is not
+	 *                             its own.
+	 */
+	public boolean remove( String aliasOrFingerprint, String pathOverride, String passwordOverride ) {
+		StoreDestination			destination	= resolveStoreDestination( pathOverride, passwordOverride );
+		ExternalTrustStore.Entry	removed		= ExternalTrustStore.remove( destination.path(), destination.password(), aliasOrFingerprint );
+
+		if ( removed == null ) {
+			return false;
+		}
+
+		logger().info(
+		    "Removed trusted certificate [{}] with alias [{}], SHA-256 fingerprint [{}]",
+		    removed.certificate().getSubjectX500Principal().getName(),
+		    removed.alias(),
+		    CertificateUtil.fingerprintSha256( removed.certificate() )
+		);
+
+		// A removal from the managed store must reach the trust managers already in use, so the
+		// certificate stops being trusted without a restart.
+		if ( destination.managed() ) {
+			refreshManaged();
+		}
+
+		return true;
 	}
 
 	/**
@@ -410,19 +493,19 @@ public class TrustStoreManager {
 	}
 
 	/**
-	 * Where an install writes: the store file, the password that opens it, and whether it is the store
-	 * BoxLang manages, which is the one that is part of the live trust chain.
+	 * Where an install or a removal targets: the store file, the password that opens it, and whether it is
+	 * the store BoxLang manages, which is the one that is part of the live trust chain.
 	 *
-	 * @param path     The store file to write.
+	 * @param path     The store file to write or read.
 	 * @param password The password that opens it.
 	 * @param managed  True when it is the store BoxLang manages.
 	 */
-	private record InstallDestination( Path path, String password, boolean managed ) {
+	private record StoreDestination( Path path, String password, boolean managed ) {
 	}
 
 	/**
-	 * Decides which store an install writes to and with which password, and enforces the rules that go
-	 * with that choice. This is the only place that knows one store from another:
+	 * Decides which store an install or a removal targets and with which password, and enforces the rules
+	 * that go with that choice. This is the only place that knows one store from another:
 	 * <ul>
 	 * <li>The default is the store BoxLang manages, opened with its configured password. A different
 	 * password is refused with the wrong-password error the store itself gives, whether or not it has been
@@ -430,19 +513,19 @@ public class TrustStoreManager {
 	 * <li>Naming the managed store explicitly, or through an alias of it, is treated exactly as omitting
 	 * the path.</li>
 	 * <li>The store the operator supplied is read-only and is refused, however it is spelled.</li>
-	 * <li>Any other file is written with the password given, or the managed store's password when none is
+	 * <li>Any other file is used with the password given, or the managed store's password when none is
 	 * given.</li>
 	 * </ul>
 	 *
 	 * @param pathOverride     A per-call store path, or null to use the managed store.
 	 * @param passwordOverride A per-call store password, or null to use the managed store's password.
 	 *
-	 * @return The store to write and the password to open it with.
+	 * @return The store to use and the password to open it with.
 	 *
 	 * @throws BoxRuntimeException If the supplied store is named, or a password is given for the managed
 	 *                             store that is not its own.
 	 */
-	private InstallDestination resolveInstallDestination( String pathOverride, String passwordOverride ) {
+	private StoreDestination resolveStoreDestination( String pathOverride, String passwordOverride ) {
 		Path	managedPath			= getManagedStorePath();
 		Path	externalPath		= getExternalStorePath();
 		String	managedPassword		= getManagedStorePassword();
@@ -468,23 +551,58 @@ public class TrustStoreManager {
 				    ExternalTrustStore.unreadableMessage( managedPath, "keystore password was incorrect" )
 				);
 			}
-			return new InstallDestination( managedPath, managedPassword, true );
+			return new StoreDestination( managedPath, managedPassword, true );
 		}
 
 		if ( sameStore( path, externalPath ) ) {
 			throw new BoxRuntimeException(
-			    "The trust store you supplied [" + externalPath + "] is read-only, so nothing is installed into it. "
-			        + "Certificates BoxLang adds go in the store it manages [" + managedPath + "]. To have this "
-			        + "certificate in the supplied store, add it there yourself, or pass a per-call path to write it elsewhere."
+			    "The trust store you supplied [" + externalPath + "] is read-only, so BoxLang does not change it. "
+			        + "Certificates BoxLang adds go in the store it manages [" + managedPath + "]. To change the supplied "
+			        + "store, edit it yourself, or pass a per-call path to work on another file."
 			);
 		}
 
-		return new InstallDestination( path, explicitPassword ? passwordOverride : managedPassword, false );
+		return new StoreDestination( path, explicitPassword ? passwordOverride : managedPassword, false );
 	}
 
 	/**
-	 * Reads certificates, either the chain a host presents or everything BoxLang trusts beyond the JVM
-	 * default.
+	 * One certificate in a listing, together with where it came from.
+	 *
+	 * @param alias       The keystore alias, or null when the source has no alias for it (a live chain, the
+	 *                    JVM default store or the OS store).
+	 * @param type        The kind of source: {@link #TYPE_EXTERNAL}, {@link #TYPE_MANAGED}, {@link #TYPE_JVM}
+	 *                    or {@link #TYPE_OS}; null for a certificate read from a live chain.
+	 * @param path        The file or directory the store was read from, or null when there is none (a live
+	 *                    chain, or a platform store with no file behind it).
+	 * @param certificate The certificate.
+	 */
+	public record ListedCertificate( String alias, String type, String path, X509Certificate certificate ) {
+	}
+
+	/**
+	 * Turns stored entries into listed rows carrying the store they belong to.
+	 *
+	 * @param entries The stored certificates.
+	 * @param type    The store type to report, or an empty string when it is not one of the chain's stores.
+	 * @param path    The store file the certificates were written to.
+	 *
+	 * @return The listed rows.
+	 */
+	private static List<ListedCertificate> toListed( List<ExternalTrustStore.Entry> entries, String type, String path ) {
+		List<ListedCertificate> listed = new ArrayList<>( entries.size() );
+		for ( ExternalTrustStore.Entry entry : entries ) {
+			listed.add( new ListedCertificate( entry.alias(), type, path, entry.certificate() ) );
+		}
+		return listed;
+	}
+
+	/**
+	 * Reads certificates, either the chain a host presents or every store that takes part in trust.
+	 * <p>
+	 * Without a host, every source in the lookup chain is listed, each row carrying the kind of source it
+	 * came from and, where there is one, the file or directory behind it: the supplied store (if
+	 * configured), the store BoxLang manages, the JVM default trust store, and the OS trust store (when
+	 * enabled). A certificate present in more than one store is reported once per store.
 	 *
 	 * @param host The host to read a chain from, or null or blank to read the stores. The same forms the
 	 *             configuration accepts are allowed, such as {@code https://internal.corp:8443}.
@@ -495,52 +613,110 @@ public class TrustStoreManager {
 	 * @throws BoxRuntimeException If a host was given and its chain cannot be read, or a store
 	 *                             cannot be read.
 	 */
-	public List<ExternalTrustStore.Entry> list( String host, Integer port ) {
+	public List<ListedCertificate> list( String host, Integer port ) {
 		if ( host == null || host.trim().isEmpty() ) {
 			return listStores();
 		}
 
-		CertImportTarget				target	= CertImportTarget.parse( host, port );
-		X509Certificate[]				chain	= CertificateFetcher.fetch( target.host(), target.port() );
+		CertImportTarget		target	= CertImportTarget.parse( host, port );
+		X509Certificate[]		chain	= CertificateFetcher.fetch( target.host(), target.port() );
 
-		List<ExternalTrustStore.Entry>	entries	= new ArrayList<>( chain.length );
+		List<ListedCertificate>	entries	= new ArrayList<>( chain.length );
 		for ( X509Certificate certificate : chain ) {
-			// A certificate read from a live chain is not in the store, so it has no alias.
-			entries.add( new ExternalTrustStore.Entry( null, certificate ) );
+			// A certificate read from a live chain is not in a store, so it has no alias, type or path.
+			entries.add( new ListedCertificate( null, null, null, certificate ) );
 		}
 		return entries;
 	}
 
 	/**
-	 * Collects the certificates from both stores BoxLang adds to trust, the supplied one and the managed
-	 * one. A certificate present in both is reported once, since it is the same certificate.
+	 * Collects the certificates from every store in the lookup chain: the supplied store, the managed
+	 * store, the JVM default and, when enabled, the OS store. Each row records its type and, where there
+	 * is one, the file or directory the store lives in.
 	 *
-	 * @return The certificates, as entries.
+	 * @return The certificates, as entries carrying their provenance.
 	 *
 	 * @throws BoxRuntimeException If a store cannot be read.
 	 */
-	private List<ExternalTrustStore.Entry> listStores() {
-		List<ExternalTrustStore.Entry>	entries		= new ArrayList<>();
-		Set<String>						seen		= new LinkedHashSet<>();
+	private List<ListedCertificate> listStores() {
+		List<ListedCertificate>	entries		= new ArrayList<>();
 
-		Path							external	= getExternalStorePath();
+		Path					external	= getExternalStorePath();
 		if ( external != null ) {
 			for ( ExternalTrustStore.Entry entry : ExternalTrustStore.list( external, getExternalStorePassword() ) ) {
-				if ( seen.add( CertificateUtil.alias( entry.certificate() ) ) ) {
-					entries.add( entry );
-				}
+				entries.add( new ListedCertificate( entry.alias(), TYPE_EXTERNAL, external.toString(), entry.certificate() ) );
 			}
 		}
 
-		// The managed store is always read, even when it does not exist yet, since that simply yields
-		// nothing. Reading it is also how a caller finds out there is nothing installed yet.
-		for ( ExternalTrustStore.Entry entry : ExternalTrustStore.list( getManagedStorePath(), getManagedStorePassword() ) ) {
-			if ( seen.add( CertificateUtil.alias( entry.certificate() ) ) ) {
-				entries.add( entry );
-			}
+		// The managed store is always read, even when it does not exist yet, since that simply yields nothing.
+		Path managed = getManagedStorePath();
+		for ( ExternalTrustStore.Entry entry : ExternalTrustStore.list( managed, getManagedStorePassword() ) ) {
+			entries.add( new ListedCertificate( entry.alias(), TYPE_MANAGED, managed.toString(), entry.certificate() ) );
 		}
+
+		addJvmDefaultStoreEntries( entries );
+		addOsStoreEntries( entries );
 
 		return entries;
+	}
+
+	/**
+	 * Adds the certificates of the JVM default trust store to a listing, tagged with its type and the path
+	 * of the store it is reading. These come from the trust manager, which carries no keystore aliases, so
+	 * those rows have none.
+	 *
+	 * @param entries The listing being built.
+	 */
+	private void addJvmDefaultStoreEntries( List<ListedCertificate> entries ) {
+		X509TrustManager manager = buildJreDefaultManager();
+		if ( manager == null ) {
+			return;
+		}
+		String path = getJvmDefaultStorePath();
+		for ( X509Certificate certificate : manager.getAcceptedIssuers() ) {
+			entries.add( new ListedCertificate( null, TYPE_JVM, path, certificate ) );
+		}
+	}
+
+	/**
+	 * The path of the effective JVM default trust store, so a listing can say where its certificates came
+	 * from. The {@code javax.net.ssl.trustStore} property wins when set; otherwise it is the JDK's own
+	 * {@code cacerts} file. Empty when neither can be named.
+	 *
+	 * @return The path, or an empty string when there is none to report.
+	 */
+	private static String getJvmDefaultStorePath() {
+		String configured = System.getProperty( "javax.net.ssl.trustStore" );
+		if ( configured != null && !configured.isEmpty() ) {
+			return configured;
+		}
+		Path cacerts = Path.of( System.getProperty( "java.home", "" ), "lib", "security", "cacerts" );
+		return Files.exists( cacerts ) ? cacerts.toString() : "";
+	}
+
+	/**
+	 * Adds the certificates of the OS trust store to a listing, when the layer is enabled and the platform
+	 * has one. Only Linux-backed stores have a path to report; Windows and macOS are read through providers
+	 * and their rows carry no path.
+	 *
+	 * @param entries The listing being built.
+	 */
+	private void addOsStoreEntries( List<ListedCertificate> entries ) {
+		if ( !isIncludeOSStore() ) {
+			return;
+		}
+		OSTrustStore.Source source = OSTrustStore.loadSource();
+		if ( source == null ) {
+			return;
+		}
+		X509TrustManager manager = toTrustManager( source.keyStore() );
+		if ( manager == null ) {
+			return;
+		}
+		String path = source.path() == null ? "" : source.path();
+		for ( X509Certificate certificate : manager.getAcceptedIssuers() ) {
+			entries.add( new ListedCertificate( null, TYPE_OS, path, certificate ) );
+		}
 	}
 
 	/**
@@ -552,7 +728,7 @@ public class TrustStoreManager {
 	 *
 	 * @return A query with one row per certificate.
 	 */
-	public Query describe( List<ExternalTrustStore.Entry> entries ) {
+	public Query describe( List<ListedCertificate> entries ) {
 		return toQuery( entries );
 	}
 
@@ -565,6 +741,10 @@ public class TrustStoreManager {
 	 * built earlier still hold the instance they were handed, so dropping it would strand them on stale
 	 * trust — a certificate installed after this point would never reach them. One shared instance means
 	 * every install reaches every client.
+	 * <p>
+	 * The once-only log flags are cleared here too, so a refresh reports a problem that is still present.
+	 * Otherwise a misconfigured store would stay silent after having been reported once, and a cache clear
+	 * — the operator asking for things to be read afresh — would not show that it is still broken.
 	 */
 	public void invalidate() {
 		CompositeX509TrustManager existing = this.composite;
@@ -577,6 +757,12 @@ public class TrustStoreManager {
 		runConfiguredImports();
 
 		synchronized ( this ) {
+			// A refresh reports every problem again, even one that was already reported before it.
+			this.storeFailureLogged.set( false );
+			this.jreDefaultFailureLogged.set( false );
+			this.certificateFileLogged.set( false );
+			this.managedFailureLogged.set( false );
+
 			existing.swapExternal( buildExternalManager() );
 			existing.swapManaged( buildManagedManager() );
 			existing.swapJreDefault( buildJreDefaultManager() );
@@ -766,7 +952,14 @@ public class TrustStoreManager {
 	 * @return The security directory.
 	 */
 	private Path getSecurityDirectory() {
-		return this.runtime.getRuntimeHome().resolve( "security" );
+		Path home = this.runtime.getRuntimeHome();
+		try {
+			// The runtime home always exists, so this resolves a relative home to its real absolute location.
+			home = home.toRealPath();
+		} catch ( IOException e ) {
+			home = home.toAbsolutePath().normalize();
+		}
+		return home.resolve( "security" );
 	}
 
 	/**
@@ -790,9 +983,9 @@ public class TrustStoreManager {
 	 * <p>
 	 * A store that cannot be read — a wrong password, a corrupt file, or a file that is neither a
 	 * keystore nor a certificate — does not stop anything. It is reported once, clearly, and this source
-	 * then contributes nothing, so the other sources still apply. The message is logged once rather than
-	 * on every build, since a misconfigured store would otherwise flood the log for the life of the
-	 * process.
+	 * then contributes nothing, so the other sources still apply. The message is logged once per build
+	 * rather than on every check, since a misconfigured store would otherwise flood the log; a refresh
+	 * clears that flag so the problem is reported again after a cache clear.
 	 *
 	 * @return The trust manager, or null when no store is supplied or it could not be read.
 	 */
@@ -945,13 +1138,20 @@ public class TrustStoreManager {
 	 * @return The trust manager, or null when the platform has no usable store.
 	 */
 	private X509TrustManager buildOSManager() {
-		KeyStore keyStore = OSTrustStore.load();
+		OSTrustStore.Source	source		= OSTrustStore.loadSource();
+		KeyStore			keyStore	= source == null ? null : source.keyStore();
+		// Remembered for the TRACE report, which names the file or directory the store was read from.
+		this.osStorePath = ( source == null || source.path() == null ) ? null : source.path();
 		if ( keyStore == null ) {
 			logger().debug( "No operating system trust store is available on this platform" );
 			return null;
 		}
 		X509TrustManager manager = toTrustManager( keyStore );
-		logger().debug( "Loaded the operating system trust store for boxlang trust lookups: {}", manager != null );
+		if ( manager != null ) {
+			logger().debug( "Loaded the operating system trust store" );
+		} else {
+			logger().debug( "The operating system trust store was read but has no usable certificates, so it is skipped" );
+		}
 		return manager;
 	}
 
@@ -1010,10 +1210,12 @@ public class TrustStoreManager {
 	 *
 	 * @return A query with one row per certificate.
 	 */
-	private Query toQuery( List<ExternalTrustStore.Entry> entries ) {
+	private Query toQuery( List<ListedCertificate> entries ) {
 		Query query = new Query();
 		query
 		    .addColumn( Key.alias, QueryColumnType.VARCHAR )
+		    .addColumn( Key.type, QueryColumnType.VARCHAR )
+		    .addColumn( Key.path, QueryColumnType.VARCHAR )
 		    .addColumn( Key.subject, QueryColumnType.VARCHAR )
 		    .addColumn( Key.issuer, QueryColumnType.VARCHAR )
 		    .addColumn( Key.serialNumber, QueryColumnType.VARCHAR )
@@ -1030,10 +1232,12 @@ public class TrustStoreManager {
 		    .addColumn( Key.fingerprintSHA1, QueryColumnType.VARCHAR )
 		    .addColumn( Key.certificate, QueryColumnType.OBJECT );
 
-		for ( ExternalTrustStore.Entry entry : entries ) {
+		for ( ListedCertificate entry : entries ) {
 			X509Certificate certificate = entry.certificate();
 			query.addRow( new Object[] {
 			    entry.alias() == null ? "" : entry.alias(),
+			    entry.type() == null ? "" : entry.type(),
+			    entry.path() == null ? "" : entry.path(),
 			    certificate.getSubjectX500Principal().getName(),
 			    certificate.getIssuerX500Principal().getName(),
 			    CertificateUtil.serialNumber( certificate ),

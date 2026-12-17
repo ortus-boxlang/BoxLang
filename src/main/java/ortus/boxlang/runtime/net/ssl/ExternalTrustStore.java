@@ -33,6 +33,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Enumeration;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
@@ -236,6 +237,151 @@ public class ExternalTrustStore {
 			}
 			save( path, password, loaded );
 		}
+	}
+
+	/**
+	 * Removes the certificate matching a caller-supplied alias or fingerprint from the store, and writes
+	 * the store back out.
+	 * <p>
+	 * The identifier may be the exact alias the certificate is stored under, or any of its fingerprints:
+	 * SHA-256 or SHA-1, in either case, with or without the spaces or colons that fingerprint displays
+	 * usually contain. A fingerprint match is what lets a caller remove a certificate without knowing
+	 * the alias it happens to be stored under.
+	 * <p>
+	 * A file that holds a certificate rather than a store is refused, for the same reason {@link #add}
+	 * refuses one: writing a keystore over it would destroy the operator's certificate.
+	 *
+	 * @param path               The store file.
+	 * @param password           The store password; the default is used when null or empty.
+	 * @param aliasOrFingerprint The alias, or a SHA-256 or SHA-1 fingerprint, of the certificate to remove.
+	 *
+	 * @return The certificate that was removed, or null when the store does not exist or nothing matches.
+	 *
+	 * @throws BoxRuntimeException If no identifier is given, the path holds a certificate rather than a
+	 *                             store, or the store cannot be read or written.
+	 */
+	public static Entry remove( Path path, String password, String aliasOrFingerprint ) {
+		if ( aliasOrFingerprint == null || aliasOrFingerprint.trim().isEmpty() ) {
+			throw new BoxRuntimeException( "An alias or fingerprint is required to remove a certificate" );
+		}
+		String	wantedAlias			= aliasOrFingerprint.trim();
+		String	wantedFingerprint	= normalizeFingerprint( wantedAlias );
+
+		// Locked for the whole read-modify-write, for the same reason add() is.
+		synchronized ( WRITE_LOCK ) {
+			Loaded loaded = load( path, password );
+			if ( !loaded.existed() ) {
+				return null;
+			}
+			if ( loaded.certificateFile() ) {
+				throw new BoxRuntimeException(
+				    "Unable to remove a certificate from [" + path + "]: it holds a certificate rather than a trust store, "
+				        + "and writing to it would replace that certificate with a keystore. Point this at a keystore "
+				        + "(such as a .p12 or .jks)."
+				);
+			}
+			Entry match = find( loaded.keyStore(), wantedAlias, wantedFingerprint );
+			if ( match == null ) {
+				return null;
+			}
+			try {
+				loaded.keyStore().deleteEntry( match.alias() );
+			} catch ( GeneralSecurityException e ) {
+				throw new BoxRuntimeException( "Unable to remove the certificate [" + match.alias() + "] from [" + path + "]", e );
+			}
+			save( path, password, loaded );
+			return match;
+		}
+	}
+
+	/**
+	 * Finds the certificate in a keystore that matches an alias or a fingerprint. An exact alias match
+	 * wins over a fingerprint match, so a caller naming a specific entry always gets that entry.
+	 *
+	 * @param keyStore          The keystore to search.
+	 * @param wantedAlias       The trimmed alias to match exactly.
+	 * @param wantedFingerprint The normalized fingerprint to match, or null when the identifier is not a
+	 *                          fingerprint.
+	 *
+	 * @return The matching entry, or null when nothing matches.
+	 *
+	 * @throws BoxRuntimeException If the keystore cannot be enumerated.
+	 */
+	private static Entry find( KeyStore keyStore, String wantedAlias, String wantedFingerprint ) {
+		Entry				fingerprintMatch	= null;
+		Enumeration<String>	aliases;
+		try {
+			aliases = keyStore.aliases();
+		} catch ( GeneralSecurityException e ) {
+			throw new BoxRuntimeException( "Unable to enumerate the trust store", e );
+		}
+
+		while ( aliases.hasMoreElements() ) {
+			String		alias	= aliases.nextElement();
+			Certificate	certificate;
+			try {
+				certificate = keyStore.getCertificate( alias );
+			} catch ( GeneralSecurityException e ) {
+				// A single unreadable entry must not hide the rest of the store.
+				continue;
+			}
+			if ( ! ( certificate instanceof X509Certificate x509 ) ) {
+				continue;
+			}
+			if ( alias.equals( wantedAlias ) ) {
+				return new Entry( alias, x509 );
+			}
+			// Keep looking for an exact alias match, but remember a fingerprint match in case there is none.
+			if ( fingerprintMatch == null && wantedFingerprint != null && fingerprintMatches( x509, wantedFingerprint ) ) {
+				fingerprintMatch = new Entry( alias, x509 );
+			}
+		}
+		return fingerprintMatch;
+	}
+
+	/**
+	 * Reports whether a certificate has the given normalized fingerprint, either SHA-256 or SHA-1.
+	 *
+	 * @param certificate       The certificate to test.
+	 * @param wantedFingerprint The normalized fingerprint: lowercase hexadecimal, no separators.
+	 *
+	 * @return True when the certificate's SHA-256 (for 64 digits) or SHA-1 (for 40 digits) matches.
+	 */
+	private static boolean fingerprintMatches( X509Certificate certificate, String wantedFingerprint ) {
+		if ( wantedFingerprint.length() == 64 ) {
+			return CertificateUtil.alias( certificate ).equals( wantedFingerprint );
+		}
+		if ( wantedFingerprint.length() == 40 ) {
+			return CertificateUtil.fingerprint( certificate, CertificateUtil.SHA1 ).replace( " ", "" ).toLowerCase( Locale.ROOT )
+			    .equals( wantedFingerprint );
+		}
+		return false;
+	}
+
+	/**
+	 * Normalizes a caller-supplied fingerprint so the same certificate can be named in any spelling. Case
+	 * is folded, and spaces, tabs, colons and hyphens — the separators fingerprints are usually displayed
+	 * with — are dropped.
+	 *
+	 * @param value The fingerprint as supplied.
+	 *
+	 * @return The lowercase, unseparated hexadecimal, or null when the value is not a SHA-256 (64 digits)
+	 *         or SHA-1 (40 digits) fingerprint.
+	 */
+	private static String normalizeFingerprint( String value ) {
+		StringBuilder hex = new StringBuilder( value.length() );
+		for ( int i = 0; i < value.length(); i++ ) {
+			char c = Character.toLowerCase( value.charAt( i ) );
+			if ( c == ' ' || c == '\t' || c == ':' || c == '-' ) {
+				continue;
+			}
+			if ( ( c >= '0' && c <= '9' ) || ( c >= 'a' && c <= 'f' ) ) {
+				hex.append( c );
+			} else {
+				return null;
+			}
+		}
+		return ( hex.length() == 40 || hex.length() == 64 ) ? hex.toString() : null;
 	}
 
 	/**

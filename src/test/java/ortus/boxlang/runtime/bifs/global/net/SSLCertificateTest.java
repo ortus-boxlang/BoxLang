@@ -18,6 +18,7 @@
 package ortus.boxlang.runtime.bifs.global.net;
 
 import static com.google.common.truth.Truth.assertThat;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.IOException;
@@ -30,11 +31,14 @@ import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLServerSocket;
 import javax.net.ssl.SSLSocket;
 
@@ -47,6 +51,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 
@@ -57,11 +63,13 @@ import ortus.boxlang.runtime.context.ScriptingRequestBoxContext;
 import ortus.boxlang.runtime.net.ssl.ExternalTrustStore;
 import ortus.boxlang.runtime.net.ssl.CertificateUtil;
 import ortus.boxlang.runtime.net.ssl.CompositeX509TrustManager;
+import ortus.boxlang.runtime.net.ssl.TestCertificates;
 import ortus.boxlang.runtime.net.ssl.TrustStoreManager;
 import ortus.boxlang.runtime.scopes.IScope;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.scopes.VariablesScope;
 import ortus.boxlang.runtime.types.DateTime;
+import ortus.boxlang.runtime.types.IStruct;
 import ortus.boxlang.runtime.types.Query;
 import ortus.boxlang.runtime.types.exceptions.BoxIOException;
 import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
@@ -239,11 +247,11 @@ public class SSLCertificateTest {
 	}
 
 	/**
-	 * Verifies the documented column set of the listing BIF, and that an empty store lists nothing
-	 * rather than failing.
+	 * Verifies the documented column set, including the provenance columns, and that with no BoxLang store
+	 * configured the listing reports only the JVM default store rather than failing.
 	 */
 	@Test
-	@DisplayName( "sslCertificateList on an empty store returns an empty query with every column" )
+	@DisplayName( "sslCertificateList with no BoxLang store lists only the JVM default, with every column" )
 	public void testListEmptyStore( @TempDir Path tempDir ) {
 		pointAtManagedStore();
 
@@ -253,11 +261,146 @@ public class SSLCertificateTest {
 		assertThat( raw ).isInstanceOf( Query.class );
 
 		Query query = ( Query ) raw;
-		assertThat( query.size() ).isEqualTo( 0 );
 		assertThat( query.getColumnList() ).isEqualTo(
-		    "alias,subject,issuer,serialNumber,notBefore,notAfter,sigAlgName,version,isCA,"
+		    "alias,type,path,subject,issuer,serialNumber,notBefore,notAfter,sigAlgName,version,isCA,"
 		        + "keyUsage,extendedKeyUsage,subjectAltNames,publicKeyAlgorithm,fingerprintSHA256,fingerprintSHA1,certificate"
 		);
+		// No external, managed or OS rows; the JVM default is always the last store in the chain.
+		assertThat( rowsOfType( query, "external" ) ).isEmpty();
+		assertThat( rowsOfType( query, "managed" ) ).isEmpty();
+		assertThat( rowsOfType( query, "os" ) ).isEmpty();
+		assertThat( query.size() ).isGreaterThan( 0 );
+		assertThat( query.getCell( Key.type, 0 ).toString() ).isEqualTo( "jvm" );
+	}
+
+	/**
+	 * Verifies that a plain {@code http()} call to a public HTTPS site still works with the default
+	 * configuration. The composite trust manager layers BoxLang's stores on top of the JVM default and the
+	 * OS store; this guards against a regression that layers them in a way that loses trust in publicly
+	 * trusted chains.
+	 * <p>
+	 * No internet connection is ignored (skipped), since the site is public. A trust failure is never
+	 * ignored: it means a publicly trusted chain was refused with the default configuration.
+	 */
+	@Test
+	@DisplayName( "A plain http() call to a public HTTPS site works with the default config" )
+	public void testPublicHttpsSiteWithDefaultConfig() {
+		SecurityConfig		security	= instance.getConfiguration().security;
+		TrustStoreManager	manager		= instance.getHttpService().getTrustStoreManager();
+
+		// The documented defaults: no supplied store, the managed store, the JVM default and the OS store
+		// all in play, and an empty managed store.
+		security.externalStorePath			= null;
+		security.externalStorePassword		= "changeit";
+		security.storePassword				= "changeit";
+		security.includeOSStore				= true;
+		security.setJVMDefaultSSLContext	= true;
+		security.importCertsFromHosts		= new ArrayList<>();
+		this.managedStorePath				= manager.getManagedStorePath();
+		deleteManagedStore();
+		instance.getHttpService().clearAllClients();
+		manager.invalidate();
+
+		try {
+			// HTTP/1.1 and HEAD are deliberate: the JDK's HTTP client has a latent internal AssertionError on
+			// some response bodies when assertions are enabled (as tests run), unrelated to TLS trust. A
+			// HEAD request still performs the TLS handshake the test is about, without a body to trip it.
+			instance.executeSource(
+			    "result = http( url = \"https://www.google.com/\", httpVersion = \"HTTP/1.1\" ).head().timeout( 15 ).send();",
+			    this.context
+			);
+		} catch ( Exception e ) {
+			String detail = messageChain( e );
+			// A connectivity failure is ignored. Anything else, in particular a trust failure, is not.
+			if ( !isTrustFailure( detail ) && isConnectivityFailure( detail ) ) {
+				Assumptions.assumeTrue( false, "No internet connection, so the public HTTPS site could not be reached: " + detail );
+			}
+			throw new AssertionError( "The default configuration failed on a public HTTPS request: " + detail, e );
+		}
+
+		Object raw = this.variables.get( Key.of( "result" ) );
+		assertThat( raw ).isInstanceOf( IStruct.class );
+
+		IStruct	result		= ( IStruct ) raw;
+		int		statusCode	= result.get( Key.statusCode ) instanceof Number number ? number.intValue() : 0;
+		String	detail		= result.getAsString( Key.errorDetail );
+
+		if ( statusCode == 200 ) {
+			// A HEAD request has no body; a 200 is the proof that the TLS trust check passed.
+			return;
+		}
+
+		// A trust failure is exactly what this test exists to catch, so it is never skipped.
+		if ( isTrustFailure( detail ) ) {
+			throw new AssertionError(
+			    "The default configuration refused a publicly trusted certificate: HTTP " + statusCode + " " + detail );
+		}
+
+		// The only excuse for not getting a response is the network. Anything else is a failure to surface.
+		if ( isConnectivityFailure( detail ) ) {
+			Assumptions.assumeTrue( false, "No internet connection, so the public HTTPS site could not be reached: HTTP " + statusCode + " " + detail );
+		}
+		throw new AssertionError(
+		    "Unexpected failure calling a public HTTPS site with the default configuration: HTTP " + statusCode + " " + detail );
+	}
+
+	/**
+	 * Verifies that a certificate the composite trust manager accepts is still rejected when the server
+	 * presents it for a different hostname. A trust manager only judges the chain; hostname checking is
+	 * the SSL engine's job, switched on by HTTPS endpoint identification. So this drives a real handshake
+	 * with the production context, against a certificate trusted by the managed store but issued for
+	 * another host.
+	 */
+	@Test
+	@DisplayName( "A trusted certificate presented for the wrong hostname is rejected" )
+	public void testTrustedCertificateForWrongHostnameIsRejected() throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+
+		// A self-signed certificate whose subject names a different host, together with the private key so
+		// a TLS server can present it.
+		KeyStore		wrongHostKeyStore		= TestCertificates.selfSignedKeyStore( "not-the-requested-host.invalid" );
+		X509Certificate	wrongHostCertificate	= ( X509Certificate ) wrongHostKeyStore.getCertificate( wrongHostKeyStore.aliases().nextElement() );
+		startTlsServer( wrongHostKeyStore );
+
+		// Install it as usual, so the managed store trusts this certificate.
+		instance.executeSource( "sslCertificateInstall( \"localhost\", " + this.tlsPort + " );", this.context );
+
+		TrustStoreManager			trustStoreManager	= instance.getHttpService().getTrustStoreManager();
+		CompositeX509TrustManager	trustManager		= trustStoreManager.getTrustManager();
+
+		// The composite trusts the certificate itself: checking the chain directly succeeds, so the hostname
+		// is the only thing left that can reject the handshake.
+		assertThat( ExternalTrustStore.list( this.managedStorePath, "changeit" ) ).hasSize( 1 );
+		assertDoesNotThrow( () -> trustManager.checkServerTrusted( new X509Certificate[] { wrongHostCertificate }, "RSA" ) );
+
+		// A real handshake as "localhost" against a certificate issued for another host. Endpoint
+		// identification is what enables hostname verification, as an HTTPS client does.
+		SSLContext clientContext = trustStoreManager.createSSLContext( null );
+
+		// Without hostname verification the handshake succeeds, which confirms the chain is trusted and
+		// the server is presenting the certificate; the rejection below can only be the hostname.
+		try ( SSLSocket socket = ( SSLSocket ) clientContext.getSocketFactory().createSocket( "localhost", this.tlsPort ) ) {
+			socket.startHandshake();
+			assertThat( socket.getSession().getPeerCertificates() ).hasLength( 1 );
+		}
+
+		try ( SSLSocket socket = ( SSLSocket ) clientContext.getSocketFactory().createSocket( "localhost", this.tlsPort ) ) {
+			SSLParameters parameters = socket.getSSLParameters();
+			parameters.setEndpointIdentificationAlgorithm( "HTTPS" );
+			socket.setSSLParameters( parameters );
+
+			SSLHandshakeException	thrown							= assertThrows( SSLHandshakeException.class, socket::startHandshake );
+			// The refusal is a certificate validation failure; the chain itself was trusted, so this can
+			// only be the hostname check.
+			boolean					certificateValidationFailure	= false;
+			for ( Throwable cause = thrown; cause != null; cause = cause.getCause() ) {
+				if ( cause instanceof java.security.cert.CertificateException ) {
+					certificateValidationFailure = true;
+				}
+			}
+			assertThat( certificateValidationFailure ).isTrue();
+		}
 	}
 
 	/**
@@ -278,16 +421,21 @@ public class SSLCertificateTest {
 		assertThat( stored ).hasSize( 1 );
 		assertThat( stored.get( 0 ).certificate().getSubjectX500Principal().getName() ).contains( "CN=localhost" );
 
-		// The listing BIF describes what was just installed.
+		// The listing BIF describes what was just installed, alongside every other store in the chain. The
+		// managed store's row carries its type and path.
 		instance.executeSource( "result = sslCertificateList();", this.context );
-		Query query = ( Query ) this.variables.get( Key.of( "result" ) );
-		assertThat( query.size() ).isEqualTo( 1 );
+		Query			query		= ( Query ) this.variables.get( Key.of( "result" ) );
+		List<Integer>	managedRows	= rowsOfType( query, "managed" );
+		assertThat( managedRows ).hasSize( 1 );
 		// getCell uses a 0-based row index.
-		assertThat( query.getCell( Key.subject, 0 ).toString() ).contains( "CN=localhost" );
-		assertThat( query.getCell( Key.fingerprintSHA256, 0 ).toString() ).matches( "(?:[0-9A-F]{2} )+[0-9A-F]{2}" );
-		assertThat( query.getCell( Key.fingerprintSHA1, 0 ).toString() ).isNotEmpty();
-		assertThat( query.getCell( Key.certificate, 0 ) ).isInstanceOf( X509Certificate.class );
-		assertThat( query.getCell( Key.alias, 0 ).toString() ).hasLength( 64 );
+		int row = managedRows.get( 0 );
+		assertThat( query.getCell( Key.type, row ).toString() ).isEqualTo( "managed" );
+		assertThat( query.getCell( Key.path, row ).toString() ).isEqualTo( this.managedStorePath.toString() );
+		assertThat( query.getCell( Key.subject, row ).toString() ).contains( "CN=localhost" );
+		assertThat( query.getCell( Key.fingerprintSHA256, row ).toString() ).matches( "(?:[0-9A-F]{2} )+[0-9A-F]{2}" );
+		assertThat( query.getCell( Key.fingerprintSHA1, row ).toString() ).isNotEmpty();
+		assertThat( query.getCell( Key.certificate, row ) ).isInstanceOf( X509Certificate.class );
+		assertThat( query.getCell( Key.alias, row ).toString() ).hasLength( 64 );
 	}
 
 	/**
@@ -308,6 +456,9 @@ public class SSLCertificateTest {
 		X509Certificate certificate = ( X509Certificate ) query.getCell( Key.certificate, 0 );
 
 		assertThat( query.getCell( Key.subject, 0 ) ).isEqualTo( certificate.getSubjectX500Principal().getName() );
+		// A host listing is not reading a store, so there is no store type or path to report.
+		assertThat( query.getCell( Key.type, 0 ).toString() ).isEmpty();
+		assertThat( query.getCell( Key.path, 0 ).toString() ).isEmpty();
 		assertThat( query.getCell( Key.issuer, 0 ) ).isEqualTo( certificate.getIssuerX500Principal().getName() );
 		assertThat( query.getCell( Key.sigAlgName, 0 ) ).isEqualTo( certificate.getSigAlgName() );
 		assertThat( query.getCell( Key.version, 0 ) ).isEqualTo( certificate.getVersion() );
@@ -368,12 +519,135 @@ public class SSLCertificateTest {
 		assertThat( query.size() ).isEqualTo( 1 );
 		// Same columns as the listing BIF.
 		assertThat( query.getColumnList() ).isEqualTo(
-		    "alias,subject,issuer,serialNumber,notBefore,notAfter,sigAlgName,version,isCA,"
+		    "alias,type,path,subject,issuer,serialNumber,notBefore,notAfter,sigAlgName,version,isCA,"
 		        + "keyUsage,extendedKeyUsage,subjectAltNames,publicKeyAlgorithm,fingerprintSHA256,fingerprintSHA1,certificate"
 		);
+		assertThat( query.getCell( Key.type, 0 ).toString() ).isEqualTo( "managed" );
+		assertThat( query.getCell( Key.path, 0 ).toString() ).isEqualTo( this.managedStorePath.toString() );
 		assertThat( query.getCell( Key.subject, 0 ).toString() ).contains( "CN=localhost" );
 		assertThat( query.getCell( Key.certificate, 0 ) ).isInstanceOf( X509Certificate.class );
 		assertThat( query.getCell( Key.alias, 0 ).toString() ).hasLength( 64 );
+	}
+
+	/**
+	 * Verifies that sslCertificateRemove removes a certificate from the managed store by its alias,
+	 * returns true, and withdraws trust from the live trust manager at once. A second removal of the same
+	 * certificate reports false, since nothing matches any more.
+	 */
+	@Test
+	@DisplayName( "sslCertificateRemove removes an installed certificate and withdraws its trust" )
+	public void testRemoveInstalledCertificate() throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		instance.executeSource( "installed = sslCertificateInstall( \"localhost\", " + this.tlsPort + " );", this.context );
+		Query	installed	= ( Query ) this.variables.get( Key.of( "installed" ) );
+		String	alias		= installed.getCell( Key.alias, 0 ).toString();
+		var		live		= instance.getHttpService().getTrustStoreManager().getTrustManager();
+		assertThat( holdsTestCertificate( live.getAcceptedIssuers() ) ).isTrue();
+
+		instance.executeSource( "removed = sslCertificateRemove( \"" + alias + "\" );", this.context );
+		assertThat( this.variables.getAsBoolean( Key.of( "removed" ) ) ).isTrue();
+		assertThat( ExternalTrustStore.list( this.managedStorePath, "changeit" ) ).isEmpty();
+		// The live trust manager was refreshed, so the certificate is no longer trusted.
+		assertThat( holdsTestCertificate( live.getAcceptedIssuers() ) ).isFalse();
+
+		// Nothing matches a second time, so nothing is removed.
+		instance.executeSource( "removedAgain = sslCertificateRemove( \"" + alias + "\" );", this.context );
+		assertThat( this.variables.getAsBoolean( Key.of( "removedAgain" ) ) ).isFalse();
+	}
+
+	/**
+	 * Verifies that the remove BIF accepts the fingerprints as sslCertificateList reports them — SHA-256
+	 * spaced and uppercase, and SHA-1 — so a caller does not have to know the internal alias.
+	 */
+	@Test
+	@DisplayName( "sslCertificateRemove accepts a SHA-256 or SHA-1 fingerprint as reported by the listing" )
+	public void testRemoveByFingerprint() throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		instance.executeSource( "sslCertificateInstall( \"localhost\", " + this.tlsPort + " );", this.context );
+		instance.executeSource( "listed = sslCertificateList();", this.context );
+		Query	listed		= ( Query ) this.variables.get( Key.of( "listed" ) );
+		// The listing also includes the JVM default, so pick the managed store's row by its type.
+		int		managedRow	= rowsOfType( listed, "managed" ).get( 0 );
+		String	sha256		= listed.getCell( Key.fingerprintSHA256, managedRow ).toString();
+		String	sha1		= listed.getCell( Key.fingerprintSHA1, managedRow ).toString();
+
+		// SHA-256 with the spaces and case the listing displays.
+		instance.executeSource( "removed = sslCertificateRemove( \"" + sha256 + "\" );", this.context );
+		assertThat( this.variables.getAsBoolean( Key.of( "removed" ) ) ).isTrue();
+		assertThat( ExternalTrustStore.list( this.managedStorePath, "changeit" ) ).isEmpty();
+
+		// Reinstall and remove by the SHA-1 fingerprint instead, in lower case.
+		instance.executeSource( "sslCertificateInstall( \"localhost\", " + this.tlsPort + " );", this.context );
+		instance.executeSource( "removedBySha1 = sslCertificateRemove( \"" + sha1.toLowerCase() + "\" );", this.context );
+		assertThat( this.variables.getAsBoolean( Key.of( "removedBySha1" ) ) ).isTrue();
+		assertThat( ExternalTrustStore.list( this.managedStorePath, "changeit" ) ).isEmpty();
+	}
+
+	/**
+	 * Verifies that the remove BIF takes the same path and password override as the install BIF: a
+	 * certificate installed into a file of the caller's own is removed from that file, and the managed
+	 * store is untouched.
+	 */
+	@Test
+	@DisplayName( "sslCertificateRemove accepts a path and password override" )
+	public void testRemoveFromOtherStore( @TempDir Path tempDir ) throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		Path other = tempDir.resolve( "other.p12" );
+		instance.executeSource(
+		    "sslCertificateInstall( \"localhost\", " + this.tlsPort + ", \"" + slash( other ) + "\", \"custompass\" );",
+		    this.context );
+
+		// The alias is the fingerprint, so it is known without listing the other store.
+		X509Certificate	certificate	= ExternalTrustStore.list( other, "custompass" ).get( 0 ).certificate();
+		String			alias		= CertificateUtil.alias( certificate );
+
+		instance.executeSource(
+		    "removed = sslCertificateRemove( \"" + alias + "\", \"" + slash( other ) + "\", \"custompass\" );",
+		    this.context );
+
+		assertThat( this.variables.getAsBoolean( Key.of( "removed" ) ) ).isTrue();
+		assertThat( ExternalTrustStore.list( other, "custompass" ) ).isEmpty();
+		// The managed store was not the target and is untouched.
+		assertThat( Files.notExists( this.managedStorePath ) ).isTrue();
+	}
+
+	/**
+	 * Verifies that the store the operator supplied stays read-only for removal as well: naming it is
+	 * refused and its contents are untouched.
+	 */
+	@Test
+	@DisplayName( "Removing from the supplied store is refused" )
+	public void testRemoveFromSuppliedStoreRefused( @TempDir Path tempDir ) throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startTlsServer();
+
+		Path			supplied	= tempDir.resolve( "supplied.p12" );
+		X509Certificate	original	= jvmDefaultCertificate();
+		ExternalTrustStore.add( supplied, "changeit", java.util.Map.of( CertificateUtil.alias( original ), original ) );
+
+		SecurityConfig security = instance.getConfiguration().security;
+		security.externalStorePath		= supplied.toString();
+		security.externalStorePassword	= "changeit";
+		instance.getHttpService().getTrustStoreManager().invalidate();
+
+		BoxRuntimeException thrown = assertThrows(
+		    BoxRuntimeException.class,
+		    () -> instance.executeSource(
+		        "sslCertificateRemove( \"" + CertificateUtil.alias( original ) + "\", \"" + slash( supplied ) + "\", \"changeit\" );",
+		        this.context )
+		);
+		assertThat( thrown.getMessage() ).contains( "read-only" );
+		assertThat( ExternalTrustStore.list( supplied, "changeit" ) ).hasSize( 1 );
 	}
 
 	/**
@@ -607,6 +881,58 @@ public class SSLCertificateTest {
 		instance.executeSource( "sslCertificateInstall( \"localhost\", " + this.httpsPort + " );", this.context );
 
 		assertThat( FileSystemUtil.getRemoteFileContentType( url ) ).isEqualTo( "text/plain" );
+	}
+
+	/**
+	 * Verifies that an HTTPS call made with no trusted store produces, at TRACE on the HTTP logger, one
+	 * plain-language report saying why the certificate the server presented is not trusted.
+	 */
+	@Test
+	@DisplayName( "A TRACE log explains why a certificate is not trusted" )
+	public void testTraceLogsTrustReport() throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startHttpsServer( "text/plain", "hello" );
+
+		Logger						httpLogback	= instance.getLoggingService().getLoggerContext().getLogger( instance.getHttpService().getLogger().getName() );
+		Level						original	= httpLogback.getLevel();
+		ListAppender<ILoggingEvent>	appender	= new ListAppender<>();
+		appender.setContext( instance.getLoggingService().getLoggerContext() );
+		appender.start();
+		instance.getLoggingService().HTTP_LOGGER.addAppender( appender );
+		httpLogback.setLevel( Level.TRACE );
+
+		try {
+			String url = "https://localhost:" + this.httpsPort + "/values.txt";
+			instance.executeSource( "http( \"" + url + "\" ).get().timeout( 5 ).send();", this.context );
+
+			List<String>	messages	= appender.list.stream().map( ILoggingEvent::getFormattedMessage ).toList();
+
+			// The trust manager reports what the server presented and why it was refused, in one event.
+			String			report		= messages.stream()
+			    .filter( message -> message.startsWith( "SSL: checking the certificate the server presented" ) )
+			    .findFirst()
+			    .orElseThrow( () -> new AssertionError( "No SSL TRACE report was logged" ) );
+
+			assertThat( report ).contains( "Server's own certificate" );
+			// The generated certificate is self-signed and is not a CA, so the report says so on the
+			// certificate's own line rather than calling it a root.
+			assertThat( report ).contains( "Valid for      : localhost (self-signed, not a CA)" );
+			assertThat( report ).doesNotContain( "Root Certificate" );
+			assertThat( report ).containsMatch( "    Fingerprint    : [0-9a-f]{64}\\n" );
+			// The certificate's only other name is its own common name, so it is listed once on the
+			// combined "Valid for" line and there is no separate "Also valid for" row.
+			assertThat( report ).doesNotContain( "Also valid for" );
+			// The managed store has no file yet, so Java's own store is the only one listed.
+			assertThat( report ).contains( "Not trusted by Java's own trust store [" );
+			assertThat( report ).doesNotContain( "BoxLang's managed store" );
+			assertThat( report ).contains( "Result: NOT TRUSTED" );
+			assertThat( report ).contains( "Java's message: " );
+		} finally {
+			instance.getLoggingService().HTTP_LOGGER.detachAppender( appender );
+			appender.stop();
+			httpLogback.setLevel( original );
+		}
 	}
 
 	/**
@@ -1308,6 +1634,91 @@ public class SSLCertificateTest {
 	}
 
 	/**
+	 * Finds the rows of a listing whose {@code type} column matches, so a test can pick one store's rows
+	 * out from the others.
+	 *
+	 * @param query The listing query.
+	 * @param type  The store type to match.
+	 *
+	 * @return The 0-based row indexes of the matching rows.
+	 */
+	private static List<Integer> rowsOfType( Query query, String type ) {
+		List<Integer> rows = new ArrayList<>();
+		for ( int i = 0; i < query.size(); i++ ) {
+			if ( type.equals( String.valueOf( query.getCell( Key.type, i ) ) ) ) {
+				rows.add( i );
+			}
+		}
+		return rows;
+	}
+
+	/**
+	 * Joins the messages of an exception and its causes, so a failure wrapped by the runtime is still
+	 * recognized for what it is.
+	 *
+	 * @param throwable The exception to describe.
+	 *
+	 * @return The combined message chain.
+	 */
+	private static String messageChain( Throwable throwable ) {
+		StringBuilder	builder	= new StringBuilder();
+		Throwable		current	= throwable;
+		while ( current != null ) {
+			if ( builder.length() > 0 ) {
+				builder.append( " | " );
+			}
+			builder.append( current.getClass().getName() ).append( ": " ).append( current.getMessage() );
+			current = current.getCause();
+		}
+		return builder.toString();
+	}
+
+	/**
+	 * Reports whether an error message describes a TLS trust failure. This is what the public HTTPS test
+	 * exists to catch, so such a message is never treated as a skip.
+	 *
+	 * @param detail The error text, which may be null.
+	 *
+	 * @return True when the text names a TLS or certificate validation failure.
+	 */
+	private static boolean isTrustFailure( String detail ) {
+		if ( detail == null ) {
+			return false;
+		}
+		String lower = detail.toLowerCase( Locale.ROOT );
+		for ( String marker : List.of( "pkix", "ssl", "certificat", "trustanchor", "trust anchor", "certpath" ) ) {
+			if ( lower.contains( marker ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Reports whether an error message describes a failure to reach the network at all, which is the only
+	 * failure the public HTTPS test ignores.
+	 *
+	 * @param detail The error text, which may be null.
+	 *
+	 * @return True when the text names a DNS, connection or timeout failure.
+	 */
+	private static boolean isConnectivityFailure( String detail ) {
+		if ( detail == null ) {
+			return false;
+		}
+		String lower = detail.toLowerCase( Locale.ROOT );
+		for ( String marker : List.of( "unknown host", "unknownhostexception", "connection failure", "connection refused",
+		    "connectexception", "no route to host", "network is unreachable", "unreachable", "timed out", "timeout",
+		    "name or service not known", "temporary failure in name resolution", "nodename nor servname", "failed to connect",
+		    "could not resolve", "unable to resolve", "connection reset", "offline" ) ) {
+			if ( lower.contains( marker ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * Fails a test when the server certificate could not be generated, which means keytool is unavailable
 	 * or unusable. It fails rather than skips on purpose: a skipped test looks like a passing suite, and a
 	 * keytool-dependent test that never ran is worse than one that goes red.
@@ -1333,6 +1744,7 @@ public class SSLCertificateTest {
 		this.managedStorePath = manager.getManagedStorePath();
 		deleteManagedStore();
 
+		security.externalStorePath			= null;
 		security.storePassword				= "changeit";
 		security.includeOSStore				= false;
 		security.setJVMDefaultSSLContext	= false;
@@ -1404,8 +1816,20 @@ public class SSLCertificateTest {
 		try ( InputStream input = Files.newInputStream( serverKeyStore ) ) {
 			keyStore.load( input, password );
 		}
+		startTlsServer( keyStore );
+	}
 
-		KeyManagerFactory keyManagerFactory = KeyManagerFactory.getInstance( KeyManagerFactory.getDefaultAlgorithm() );
+	/**
+	 * Starts a TLS server on a loopback port that completes handshakes with the key and certificate from
+	 * the given keystore. The server is assigned to the per-test field so it is closed in tearDown.
+	 *
+	 * @param keyStore The keystore holding the server key and certificate under the test alias.
+	 *
+	 * @throws Exception If the server cannot be started.
+	 */
+	private void startTlsServer( KeyStore keyStore ) throws Exception {
+		char[]				password			= "changeit".toCharArray();
+		KeyManagerFactory	keyManagerFactory	= KeyManagerFactory.getInstance( KeyManagerFactory.getDefaultAlgorithm() );
 		keyManagerFactory.init( keyStore, password );
 
 		SSLContext sslContext = SSLContext.getInstance( "TLS" );
@@ -1424,7 +1848,8 @@ public class SSLCertificateTest {
 					client.startHandshake();
 					captureServerName( client.getSession() );
 				} catch ( Exception e ) {
-					return;
+					// A client that aborts its handshake, for example after rejecting the certificate, ends
+					// this connection only; the server keeps listening for the next one.
 				}
 			}
 		}, "bx-ssl-test-server" );
@@ -1477,7 +1902,7 @@ public class SSLCertificateTest {
 			    "-dname", "CN=localhost, OU=BoxLang automated test, O=TEMPORARY TEST CERTIFICATE - SAFE TO DELETE",
 			    // A DNS name and the loopback address, so a real HTTPS request to localhost can complete hostname
 			    // verification rather than only passing a chain check.
-			    "-ext", "san=dns:localhost,ip:127.0.0.1",
+			    "-ext", "san=dns:localhost",
 			    "-validity", "1",
 			    "-storetype", "PKCS12",
 			    "-keystore", keyStore.toString(),
