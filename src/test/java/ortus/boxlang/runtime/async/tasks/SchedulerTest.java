@@ -271,13 +271,10 @@ class SchedulerTest {
 			assertThat( record.future ).isNull();
 			assertThat( record.scheduledAt ).isNull();
 
-			IStruct stats = scheduler.getTaskStats();
+			// The task runs asynchronously, so wait for its first run instead of assuming it already happened
+			IStruct stats = awaitTaskRan( scheduler, "test1", 10_000L );
 
 			System.out.println( stats );
-
-			if ( isWindows() ) {
-				Thread.sleep( 2000 );
-			}
 
 			assertThat( ( Boolean ) ( ( IStruct ) stats.get( "test1" ) ).get( "neverRun" ) ).isFalse();
 			assertThat( ( Boolean ) ( ( IStruct ) stats.get( "test3" ) ).get( "neverRun" ) ).isTrue();
@@ -311,8 +308,26 @@ class SchedulerTest {
 	// assertThat( scheduler.hasStarted() ).isFalse();
 	// }
 
-	private static boolean isWindows() {
-		return System.getProperty( "os.name" ).toLowerCase().contains( "win" );
+	/**
+	 * Polls the scheduler's task stats until the named task has run at least once, or the timeout elapses.
+	 * Scheduled tasks run on executor threads, so their stats are not guaranteed to be updated right after startup.
+	 *
+	 * @param theScheduler The started scheduler to read stats from.
+	 * @param taskName     The name of the task whose first run is awaited.
+	 * @param timeoutMs    The maximum time to wait, in milliseconds.
+	 *
+	 * @return The latest stats of all tasks, whether or not the task ran before the timeout.
+	 *
+	 * @throws InterruptedException If the polling sleep is interrupted.
+	 */
+	private static IStruct awaitTaskRan( BaseScheduler theScheduler, String taskName, long timeoutMs ) throws InterruptedException {
+		long	deadline	= System.nanoTime() + timeoutMs * 1_000_000L;
+		IStruct	stats		= theScheduler.getTaskStats();
+		while ( ( Boolean ) ( ( IStruct ) stats.get( taskName ) ).get( "neverRun" ) && System.nanoTime() < deadline ) {
+			Thread.sleep( 50 );
+			stats = theScheduler.getTaskStats();
+		}
+		return stats;
 	}
 
 }
