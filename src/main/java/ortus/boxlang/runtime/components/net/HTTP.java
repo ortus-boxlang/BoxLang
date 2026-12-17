@@ -613,7 +613,7 @@ public class HTTP extends Component {
 		    .send();
 
 		httpService.getLogger().debug(
-		    "HTTP REQUEST {} completed  {Status Code={} ,Time taken={}ms}",
+		    "HTTP REQUEST {} completed {Status Code={}, Time taken={}ms}",
 		    requestId,
 		    result.getAsInteger( Key.statusCode ),
 		    ( System.nanoTime() - requestStartedAt ) / 1_000_000

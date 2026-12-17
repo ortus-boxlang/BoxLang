@@ -280,6 +280,59 @@ BoxLang has a collection of domain-specific agent skills located in `.agents/ski
 
 - **VSCode Extension:** See [marketplace](https://marketplace.visualstudio.com/items?itemName=ortus-solutions.vscode-boxlang) for IDE integration.
 
+## Outbound HTTP Must Go Through `HttpService`
+
+**Never open a raw connection to make an HTTP or HTTPS request from runtime code.** This is a hard
+rule, not a preference.
+
+Runtime code must never use:
+
+- `new URL(...).openConnection()`, `HttpURLConnection`, `HttpsURLConnection`
+- `new Socket(...)`, `SSLSocketFactory` used directly to speak HTTP
+- a JDK `HttpClient.newHttpClient()` / `HttpClient.newBuilder()` built outside the service
+
+All of those consult **only the JVM-wide default** trust configuration. They do not see the BoxLang
+trust store, so a certificate a user installed with `sslCertificateInstall()` — or that was imported
+from `importCertsFromHosts` — is silently **not** trusted for that request. On a network with an internal
+CA or a TLS-inspecting appliance, that shows up as a bare handshake failure on one code path while the
+rest of the runtime works, which is a miserable bug to track down. Raw connections also bypass proxy
+configuration, redirect handling, timeouts, the client cache and HTTP event logging.
+
+Always get a client from the service, which injects the SSL context built from the trust store:
+
+```java
+BoxHttpClient httpClient = runtime.getHttpService().getOrBuildClient(
+    "HTTP/1.1",                              // or "HTTP/2"
+    true,                                    // follow redirects
+    BoxHttpClient.DEFAULT_CONNECTION_TIMEOUT,
+    null, null, null, null,                  // no proxy
+    null, null                               // no client certificate
+);
+
+IStruct result = ( IStruct ) httpClient
+    .newRequest( url, context )
+    .get()                                   // .post(), .head(), .method( "PUT" ), ...
+    .timeout( BoxHttpClient.DEFAULT_READ_TIMEOUT )
+    .send();
+```
+
+When no `IBoxContext` is at hand, use `BoxRuntime.getInstance().getRuntimeContext()`.
+
+Reading the response: the result is a struct keyed by `Key.statusCode`, `Key.statusText`,
+`Key.fileContent` (the body), `Key.mimetype`, and `Key.responseHeader`, whose values are read with
+`HttpResponseHelper.extractFirstHeaderByName( result.getAsStruct( Key.responseHeader ), Key.contentType )`.
+To make a failure loud, check `Key.statusCode` for a 4xx/5xx value yourself, or use the request's
+`throwOnError` behaviour.
+
+**In review: a raw connection for an HTTP(S) request is a defect.** Both of the following were real bugs
+of exactly this kind, and both broke trust for internal hosts under `setJVMDefaultSSLContext=false`:
+
+- the WSDL document fetch in `net/soap/WsdlParser.java` (now on `HttpService`)
+- the remote content-type `HEAD` request in `util/FileSystemUtil.getRemoteFileContentType()` (now on `HttpService`)
+
+See [docs/ssl-trust-store.md](docs/ssl-trust-store.md) for the trust model itself: the supplied store,
+the managed store, the JVM default and the OS store, and which of them BoxLang writes.
+
 ## CLI and REPL Architecture
 
 BoxLang includes a sophisticated command-line interface (CLI) and Read-Eval-Print-Loop (REPL) implementation for interactive development.

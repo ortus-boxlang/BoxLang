@@ -554,6 +554,11 @@ public class BoxRuntime implements java.io.Closeable {
 		this.httpService.onConfigurationLoad();
 		this.codeProfilerService.onConfigurationLoad();
 
+		// Install the BoxLang trust store as the JVM default before any module loads, so a bundled
+		// library that asks for the default context still has a chance to pick it up. This is a
+		// no-op when security.ssl.setJVMDefaultSSLContext is false.
+		this.httpService.getTrustStoreManager().applyJvmDefault();
+
 		// Seed Mathematical Precision for the runtime
 		MathUtil.setHighPrecisionMath( getConfiguration().useHighPrecisionMath );
 

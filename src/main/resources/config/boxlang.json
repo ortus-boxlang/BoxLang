@@ -699,7 +699,38 @@
 		// An explicit whitelist of file extensions that are allowed to be uploaded - overrides any values in the disallowedWriteExtensions
 		"allowedFileOperationExtensions": [],
 		// The list of file extensions that are not allowed to be uploaded. Also enforced by file relocation operations ( e.g. copy/move )
-		"disallowedFileOperationExtensions": []
+		"disallowedFileOperationExtensions": [],
+		// Certificates BoxLang trusts in addition to the JVM default.
+		// Everything that shapes the TLS trust chain lives under "ssl", and nowhere else in this block.
+		"ssl": {
+			"trust": {
+				// An optional store file you supply. Read-only: BoxLang never writes to it. It accepts a
+				// keystore (.p12, .jks) or a single certificate (.cer, .crt, .pem). Leave it out and only the
+				// managed store, the JVM default and the OS store are used. Example:
+				// "externalStore": {
+				//     "path": "/etc/boxlang/corp-ca.p12",
+				//     // A trust store holds only public certificates, so this guards against tampering rather
+				//     // than disclosure. Unused when the path holds a plain certificate.
+				//     "password": "changeit"
+				// },
+				// The password of the store BoxLang manages, at <boxlang-home>/security/boxlang-truststore.p12.
+				// Everything BoxLang adds goes there, whether installed or imported, so a file you supply is
+				// never written to. The store is created on the first write, so it does not exist until then.
+				"storePassword": "changeit",
+				// Add the operating system trust store to the lookup chain. Its contents are read only when a
+				// certificate is not found in the stores above or the JVM default.
+				"includeOSStore": true,
+				// Hosts whose certificate chains are imported on first use, into the managed store.
+				// Trust-on-first-use: whatever the host presents at that moment is what gets trusted.
+				// A port may be given, as in "internal.corp:8443".
+				"importCertsFromHosts": []
+			},
+			// Install the SSL context as the JVM-wide default, so libraries BoxLang does not drive have a
+			// chance to pick it up. Replaces the whole default context, not just its trust side. Embedded
+			// setups (Spring Boot, CommandBox, JSR-223) should set this to false, so the host application's
+			// trust settings are left alone.
+			"setJVMDefaultSSLContext": true
+		}
 	},
 	/**
 	 * Your own global named settings. Values can be any type: strings, numbers, booleans, structs, arrays.
