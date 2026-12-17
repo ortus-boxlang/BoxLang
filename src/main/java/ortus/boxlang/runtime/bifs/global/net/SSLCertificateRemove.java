@@ -51,8 +51,9 @@ public class SSLCertificateRemove extends BIF {
 	 * fingerprint itself works too. SHA-256 and SHA-1 fingerprints are both accepted, in any case, with or
 	 * without the spaces or colons they are usually displayed with.
 	 * <p>
-	 * Removing from the store BoxLang manages takes effect immediately: the running trust managers are
-	 * refreshed, so no restart is needed.
+	 * Removing from the store BoxLang manages takes effect immediately: the running trust manager is
+	 * refreshed and cached HTTP clients are cleared, so the very next HTTP call builds a fresh client
+	 * that no longer trusts the certificate. No JVM restart is needed.
 	 *
 	 * <pre>
 	 * // Remove a certificate BoxLang installed, by its alias or fingerprint

@@ -27,7 +27,7 @@ import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.services.HttpService;
 import ortus.boxlang.runtime.types.Argument;
 
-@BoxBIF( description = "Lists the certificates a host presents, or every certificate BoxLang trusts beyond the JVM default" )
+@BoxBIF( description = "Lists the certificate chain a host presents, or every certificate in the trust stores BoxLang uses" )
 public class SSLCertificateList extends BIF {
 
 	private static final HttpService httpService = BoxRuntime.getInstance().getHttpService();
@@ -44,9 +44,12 @@ public class SSLCertificateList extends BIF {
 	}
 
 	/**
-	 * Returns one row per certificate. With a host, the rows describe the chain that host presents.
-	 * Without a host, they describe every certificate BoxLang trusts beyond the JVM default, which is
-	 * both of its stores: the one supplied and the one it manages.
+	 * Returns one row per certificate. With a host, the rows describe the chain that host presents,
+	 * whether or not it is trusted. Without a host, they describe every certificate in every trust store
+	 * consulted: the store you supply (when configured), the store BoxLang manages, Java's default trust
+	 * store, and the operating system trust store (when enabled). A certificate present in more than one
+	 * store appears once per store; the {@code type} and {@code path} columns say where each row came
+	 * from.
 	 *
 	 * <pre>
 	 * // Every certificate BoxLang trusts beyond the JVM default
@@ -62,11 +65,16 @@ public class SSLCertificateList extends BIF {
 	 *
 	 * @argument.host The host to read the certificate chain from. A scheme, a path and an explicit
 	 *                port are accepted and reduced to the endpoint, so a URL may be pasted directly.
-	 *                When omitted, the certificates in both of BoxLang's trust stores are listed instead.
+	 *                When omitted, the certificates in every trust store consulted are listed instead.
 	 *
 	 * @argument.port The TLS port. Ignored when the host names one. The default is 443.
 	 *
-	 * @return A query with a row per certificate
+	 * @return A query with one row per certificate, with the columns {@code alias}, {@code type},
+	 *         {@code path}, {@code subject}, {@code issuer}, {@code serialNumber}, {@code notBefore},
+	 *         {@code notAfter}, {@code sigAlgName}, {@code version}, {@code isCA}, {@code keyUsage},
+	 *         {@code extendedKeyUsage}, {@code subjectAltNames}, {@code publicKeyAlgorithm},
+	 *         {@code fingerprintSHA256}, {@code fingerprintSHA1} and {@code certificate}. For a host
+	 *         chain, {@code type} and {@code path} are empty.
 	 */
 	public Object _invoke( IBoxContext context, ArgumentsScope arguments ) {
 		// The manager reads the certificates; this BIF turns them into the returned query.

@@ -707,12 +707,12 @@
 				// An optional store file you supply. Read-only: BoxLang never writes to it. It accepts a
 				// keystore (.p12, .jks) or a single certificate (.cer, .crt, .pem). Leave it out and only the
 				// managed store, the JVM default and the OS store are used. Example:
-				// "externalStore": {
-				//     "path": "/etc/boxlang/corp-ca.p12",
-				//     // A trust store holds only public certificates, so this guards against tampering rather
-				//     // than disclosure. Unused when the path holds a plain certificate.
-				//     "password": "changeit"
-				// },
+				"externalStore": {
+					"path": "",
+					//     // A trust store holds only public certificates, so this guards against tampering rather
+					//     // than disclosure. Unused when the path holds a plain certificate.
+					"password": "changeit"
+				},
 				// The password of the store BoxLang manages, at <boxlang-home>/security/boxlang-truststore.p12.
 				// Everything BoxLang adds goes there, whether installed or imported, so a file you supply is
 				// never written to. The store is created on the first write, so it does not exist until then.

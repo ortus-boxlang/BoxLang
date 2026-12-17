@@ -963,7 +963,8 @@ public class TrustStoreManager {
 	}
 
 	/**
-	 * Rebuilds the managed store trust manager and swaps it into the live composite.
+	 * Rebuilds the managed store trust manager, swaps it into the live composite, and clears the cached
+	 * HTTP clients so the next request builds a fresh client that uses the updated store.
 	 * <p>
 	 * Taken under the same monitor {@link #invalidate()} uses, so an install racing a refresh cannot lose
 	 * to it: whichever runs second reads the store after the other finished, so the certificate is in the
@@ -976,6 +977,10 @@ public class TrustStoreManager {
 				existing.swapManaged( buildManagedManager() );
 			}
 		}
+
+		// A cached client can hold connections and TLS state established before the change. Drop the
+		// cached clients so the next HTTP call builds a new one and cannot keep using the old trust.
+		this.runtime.getHttpService().clearAllClients();
 	}
 
 	/**

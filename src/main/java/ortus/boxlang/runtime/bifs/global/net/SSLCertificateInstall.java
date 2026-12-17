@@ -49,9 +49,10 @@ public class SSLCertificateInstall extends BIF {
 	 * Connects to the host, reads the certificate chain it presents, and writes the whole chain into the
 	 * store BoxLang manages. A store you supply is read, never written.
 	 * <p>
-	 * An install into the managed store takes effect immediately: the running trust managers
-	 * are rebuilt, so no restart is needed. A repeat install of the same certificate overwrites its
-	 * own entry, since the alias is the certificate fingerprint.
+	 * An install into the managed store takes effect immediately: the running trust manager is refreshed
+	 * and cached HTTP clients are cleared, so the very next HTTP call builds a fresh client that trusts
+	 * the new certificate. No JVM restart is needed. A repeat install of the same certificate overwrites
+	 * its own entry, since the alias is the certificate fingerprint.
 	 *
 	 * <pre>
 	 * // Trust the chain an intranet host presents
@@ -82,7 +83,12 @@ public class SSLCertificateInstall extends BIF {
 	 * @argument.password The password of the trust store named by path. Only used for a file other than the
 	 *                    store BoxLang manages, which always uses security.ssl.trust.storePassword.
 	 *
-	 * @return A query describing the certificates that were stored, with the same columns the listing BIF returns.
+	 * @return A query with one row per certificate that was stored, with the same columns the listing BIF
+	 *         returns: alias, type, path, subject, issuer, serialNumber, notBefore, notAfter, sigAlgName,
+	 *         version, isCA, keyUsage, extendedKeyUsage, subjectAltNames, publicKeyAlgorithm,
+	 *         fingerprintSHA256, fingerprintSHA1 and certificate. {@code type} is {@code managed} for
+	 *         the managed store and empty for a per-call file, and {@code path} is the file it was stored
+	 *         in.
 	 */
 	public Object _invoke( IBoxContext context, ArgumentsScope arguments ) {
 		CertImportTarget target = CertImportTarget.parse(

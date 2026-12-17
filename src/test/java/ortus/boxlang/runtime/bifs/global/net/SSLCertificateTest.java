@@ -547,11 +547,17 @@ public class SSLCertificateTest {
 		var		live		= instance.getHttpService().getTrustStoreManager().getTrustManager();
 		assertThat( holdsTestCertificate( live.getAcceptedIssuers() ) ).isTrue();
 
+		// Cache an HTTP client, so the removal has one to drop.
+		instance.getHttpService().getOrBuildClient( "HTTP/1.1", true, 30, null, null, null, null, null, null );
+		assertThat( instance.getHttpService().getClientCount() ).isGreaterThan( 0 );
+
 		instance.executeSource( "removed = sslCertificateRemove( \"" + alias + "\" );", this.context );
 		assertThat( this.variables.getAsBoolean( Key.of( "removed" ) ) ).isTrue();
 		assertThat( ExternalTrustStore.list( this.managedStorePath, "changeit" ) ).isEmpty();
 		// The live trust manager was refreshed, so the certificate is no longer trusted.
 		assertThat( holdsTestCertificate( live.getAcceptedIssuers() ) ).isFalse();
+		// The cached HTTP clients were cleared, so nothing can keep using the old trust.
+		assertThat( instance.getHttpService().getClientCount() ).isEqualTo( 0 );
 
 		// Nothing matches a second time, so nothing is removed.
 		instance.executeSource( "removedAgain = sslCertificateRemove( \"" + alias + "\" );", this.context );
@@ -717,6 +723,37 @@ public class SSLCertificateTest {
 
 		// The composite swapped in a rebuilt managed store, so the live manager now carries it.
 		assertThat( holdsTestCertificate( trustManager.getAcceptedIssuers() ) ).isTrue();
+	}
+
+	/**
+	 * Verifies that an install clears the cached HTTP clients, so a client cached before the install
+	 * cannot keep using the old trust: the very next HTTP call builds a fresh client and succeeds at
+	 * once, with no retry and no manual cache clear.
+	 */
+	@Test
+	@DisplayName( "An install clears cached HTTP clients so the next request succeeds at once" )
+	public void testInstallClearsCachedClients() throws Exception {
+		requireServerCertificate();
+		pointAtManagedStore();
+		startHttpsServer( "text/plain", "hello" );
+
+		String url = "https://localhost:" + this.httpsPort + "/values.txt";
+
+		// Cache a client by making a request that fails the handshake: nothing trusts this certificate yet.
+		instance.executeSource( "http( url = \"" + url + "\", httpVersion = \"HTTP/1.1\" ).get().timeout( 5 ).send();", this.context );
+		assertThat( instance.getHttpService().getClientCount() ).isGreaterThan( 0 );
+
+		instance.executeSource( "sslCertificateInstall( \"localhost\", " + this.httpsPort + " );", this.context );
+
+		// The cached clients are gone, and the very next call builds a fresh one with the new trust.
+		assertThat( instance.getHttpService().getClientCount() ).isEqualTo( 0 );
+		instance.executeSource( "result = http( url = \"" + url + "\", httpVersion = \"HTTP/1.1\" ).get().timeout( 5 ).send();", this.context );
+
+		IStruct result = ( IStruct ) this.variables.get( Key.of( "result" ) );
+		assertThat( result.get( Key.statusCode ) instanceof Number code ? code.intValue() : 0 ).isEqualTo( 200 );
+		assertThat( result.getAsString( Key.fileContent ) ).isEqualTo( "hello" );
+
+		instance.getHttpService().clearAllClients();
 	}
 
 	/**
