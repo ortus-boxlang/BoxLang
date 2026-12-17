@@ -65,6 +65,18 @@ public class BoxIOException extends BoxRuntimeException {
 	}
 
 	/**
+	 * Constructor for exceptions that are an I/O failure of their own kind, such as a socket failure. The subclass names its own type.
+	 *
+	 * @param message The message
+	 * @param detail  The detail, such as the message of the Java exception behind it
+	 * @param type    The exception type, as <code>catch</code> matches it
+	 * @param cause   The Java exception behind the failure, or null
+	 */
+	protected BoxIOException( String message, String detail, String type, Throwable cause ) {
+		super( message, detail, type, null, cause );
+	}
+
+	/**
 	 * Parses the exception message
 	 *
 	 * @param exception The exception

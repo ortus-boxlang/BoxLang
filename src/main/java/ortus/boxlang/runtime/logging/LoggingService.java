@@ -107,6 +107,7 @@ public class LoggingService {
 	public BoxLangLogger							MODULES_LOGGER		= null;
 	public BoxLangLogger							RUNTIME_LOGGER		= null;
 	public BoxLangLogger							SCHEDULER_LOGGER	= null;
+	public BoxLangLogger							SOCKET_LOGGER		= null;
 	public BoxLangLogger							WATCHER_LOGGER		= null;
 	public BoxLangLogger							BLACKHOLE_LOGGER	= null;
 	/**
@@ -415,6 +416,7 @@ public class LoggingService {
 		this.MODULES_LOGGER		= getLogger( "modules" );
 		this.RUNTIME_LOGGER		= getLogger( "runtime" );
 		this.SCHEDULER_LOGGER	= getLogger( "scheduler" );
+		this.SOCKET_LOGGER		= getLogger( "socket" );
 		this.WATCHER_LOGGER		= getLogger( "watcher" );
 		this.HTTP_LOGGER		= getLogger( "http" );
 		this.BLACKHOLE_LOGGER	= getLogger( "blackhole" );
