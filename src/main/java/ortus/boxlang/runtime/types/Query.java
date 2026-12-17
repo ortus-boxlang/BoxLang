@@ -90,16 +90,16 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 	 * -----------------------------------------------------------
 	 */
 
-	private static final InterceptorService	interceptorService				= BoxRuntime.getInstance().getInterceptorService();
+	private static final InterceptorService	interceptorService							= BoxRuntime.getInstance().getInterceptorService();
 
-	private static final FunctionService	functionService					= BoxRuntime.getInstance().getFunctionService();
+	private static final FunctionService	functionService								= BoxRuntime.getInstance().getFunctionService();
 
-	private static final long				serialVersionUID				= 1L;
+	private static final long				serialVersionUID							= 1L;
 
 	/**
 	 * Flag to allow compat to influence the empty-string-to-null coercion when setting cell values to an empty string on a non-string-typed column.
 	 */
-	public static boolean					queryNullToEmpty				= false;
+	public static boolean					queryNullToEmpty							= false;
 
 	/**
 	 * Flag to allow compat to permit reading from row indexes beyond the current record count,
@@ -108,7 +108,21 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 	 * 
 	 * TODO: Disable this and enable with compat, but we have bugs related to safe access that need fixed first
 	 */
-	public static boolean					allowAccessToNonExistentRows	= true;
+	public static boolean					allowAccessToNonExistentRows				= true;
+
+	/**
+	 * This is usedin the compat module. We don't enforce this when building a query from JDBC since we already have a JSON interceptor in the
+	 * compat module that takes care of that. But we also need to enforce this when getting a query row as a struct and I don't want to fire a potentially
+	 * large number of interceptor calls, so adding this flag here specifically for that. This behavior is very specific to Adobe's handling of JDBC queries.
+	 * It affects
+	 * - row to struct logic
+	 * - only on Adobe
+	 * - only when compat’s transpiler.upperCaseKeys module setting is true  (this is what drives the JSON serialization interceptor logic)
+	 * - only when the query was populated from JDBC
+	 * 
+	 * The compat module is responsible for flipping this flag when the conditions described above are met.
+	 */
+	public static boolean					upperCaseColumnNamesInStructForJDBCQueries	= false;
 
 	/**
 	 * -----------------------------------------------------------
@@ -126,19 +140,19 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 	 * This is an AtomicInteger so that it can be modified from multiple threads
 	 * safely.
 	 */
-	protected AtomicInteger					size							= new AtomicInteger( 0 );
+	protected AtomicInteger					size										= new AtomicInteger( 0 );
 
 	/**
 	 * Actual size of the data list, used to track how many rows have been added
 	 * This is volatile so that it can be updated from multiple threads
 	 * safely.
 	 */
-	private volatile int					actualSize						= 0;
+	private volatile int					actualSize									= 0;
 
 	/**
 	 * Map of column definitions
 	 */
-	private volatile Map<Key, QueryColumn>	columns							= Collections.synchronizedMap( new LinkedHashMap<Key, QueryColumn>() );
+	private volatile Map<Key, QueryColumn>	columns										= Collections.synchronizedMap( new LinkedHashMap<Key, QueryColumn>() );
 
 	/**
 	 * Metadata object
@@ -148,12 +162,19 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 	/**
 	 * Denormalized list of column names for fast access. Initialized on first use.
 	 */
-	private transient String				columnNameList					= null;
+	private transient String				columnNameList								= null;
 
 	/**
 	 * Denormalized array of column names for fast access. Initialized on first use.
 	 */
-	private transient Array					columnNameArray					= null;
+	private transient Array					columnNameArray								= null;
+
+	/**
+	 * This is to be used in conjunction with the upperCaseColumnNamesInStructForJDBCQueries flag
+	 * to determine if column names should be uppercased when populating structs from JDBC queries.
+	 * We can use it for other things if we need, but that's the only original reason for it.
+	 */
+	private boolean							fromJDBC									= false;
 
 	/**
 	 * Create a new query with additional metadata
@@ -222,7 +243,7 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 	 * @param maxRows   Maximum number of rows to fetch, -1 for all rows.
 	 */
 	public static Query fromResultSet( BoxStatement statement, ResultSet resultSet, int maxRows ) {
-		Query query = new Query();
+		Query query = new Query().setFromJDBC( true );
 
 		if ( resultSet == null ) {
 			return query;
@@ -1099,7 +1120,10 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 			if ( queryNullToEmpty && value == null ) {
 				value = "";
 			}
-			struct.put( column.getName(), value );
+			struct.put(
+			    ( upperCaseColumnNamesInStructForJDBCQueries && this.fromJDBC ) ? Key.of( column.getName().getName().toUpperCase() ) : column.getName(),
+			    value
+			);
 			i++;
 		}
 		return struct;
@@ -1762,6 +1786,18 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 		for ( QueryColumn col : cols ) {
 			this.columns.put( col.getName(), col );
 		}
+		return this;
+	}
+
+	/**
+	 * Set whether this query is from a JDBC source. This affects how column names are handled when populating structs.
+	 * 
+	 * @param fromJDBC true if the query is from a JDBC source, false otherwise
+	 * 
+	 * @return this query instance for chaining
+	 */
+	public Query setFromJDBC( boolean fromJDBC ) {
+		this.fromJDBC = fromJDBC;
 		return this;
 	}
 

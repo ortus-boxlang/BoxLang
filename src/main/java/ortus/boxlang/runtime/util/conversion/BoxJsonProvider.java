@@ -47,6 +47,7 @@ import ortus.boxlang.runtime.util.conversion.serializers.BoxFunctionSerializer;
 import ortus.boxlang.runtime.util.conversion.serializers.BoxQuerySerializer;
 import ortus.boxlang.runtime.util.conversion.serializers.BoxSetSerializer;
 import ortus.boxlang.runtime.util.conversion.serializers.BoxStructSerializer;
+import ortus.boxlang.runtime.util.conversion.serializers.DateTimeSerializer;
 import ortus.boxlang.runtime.util.conversion.serializers.DurationSerializer;
 import ortus.boxlang.runtime.util.conversion.serializers.DynamicObjectSerializer;
 import ortus.boxlang.runtime.util.conversion.serializers.ExceptionSerializer;
@@ -61,7 +62,13 @@ import ortus.boxlang.runtime.util.conversion.serializers.OptionalSerializer;
 public class BoxJsonProvider extends ReaderWriterProvider {
 
 	/**
-	 * Custom BoxLang Serializers by type
+	 * Custom BoxLang Serializers by type. Note the selected serializer is cached inside Jackson
+	 * based on the Class of the object. This also means each of the serializers are essentially
+	 * singletons as Jackson will reuse the same instance for all objects of the same class.
+	 * 
+	 * Never put any instance-related checks here, as they will
+	 * only be run against the first instance of that class encountered by Jackson.
+	 * Any instance-related branching would need to happen inside the serializer itself.
 	 */
 	@Override
 	public ValueWriter findValueWriter( JSONWriter writeContext, Class<?> type ) {
@@ -75,7 +82,7 @@ public class BoxJsonProvider extends ReaderWriterProvider {
 		}
 
 		if ( DateTimeCaster.isKnownDateClass( type ) ) {
-			return new DateTime();
+			return new DateTimeSerializer();
 		}
 
 		if ( IClassRunnable.class.isAssignableFrom( type ) ) {

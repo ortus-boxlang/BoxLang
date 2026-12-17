@@ -1,0 +1,161 @@
+// TLS on tcp sockets: verification, host names, custom CA, client certificates, mutual TLS and startTls.
+// The test harness writes ca.pem (the test CA) and identity.p12 (a certificate for localhost and 127.0.0.1, password "changeit")
+// into the folder named by the system setting SOCKET_TEST_CERT_DIR.
+function expect( actual, expected, label ) {
+	if ( actual != expected ) { throw( "#label# failed: expected [#expected#], got [#actual#]" ); }
+}
+function expectThrows( fn, type, label ) {
+	var caught = "";
+	try { fn(); } catch ( any e ) { caught = e.type; }
+	if ( caught != type ) { throw( "#label# failed: expected #type#, got [#caught#]" ); }
+}
+
+certDir = getSystemSetting( "SOCKET_TEST_CERT_DIR" );
+ca = certDir & "/ca.pem";
+identity = certDir & "/identity.p12";
+password = "changeit";
+
+function tlsServer( tlsOptions ) {
+	return socketNew( { type: "tcp", tls: tlsOptions } ).bind( "127.0.0.1", 0 ).listen();
+}
+// answers one line with "echo: <line>"; reports "failed" instead of throwing when the handshake fails
+function serveOnce( listener ) {
+	return asyncRun( () => {
+		try {
+			var peer = listener.accept( 5000 );
+			var line = peer.readLine( 5000 );
+			if ( !isNull( line ) ) { peer.writeLine( "echo: " & line ); }
+			peer.close();
+			return "served";
+		} catch ( any e ) {
+			return "failed";
+		}
+	} );
+}
+function ask( clientSocket, text ) {
+	return clientSocket.writeLine( text ).readLine( 5000 );
+}
+
+// 1. a client that trusts the test CA, connecting by host name
+listener = tlsServer( { clientCert: identity, clientCertPassword: password } );
+port = listener.address().port;
+serving = serveOnce( listener );
+client = socketNew( "tcp", { tls: { trust: ca } } ).connect( "localhost", port );
+expect( client.isEncrypted(), true, "the client connection is encrypted" );
+expect( ask( client, "hello" ), "echo: hello", "echo over TLS" );
+client.close();
+expect( serving.get( 5000 ), "served", "the server side served" );
+listener.close();
+
+// 2. connecting by IP address: the certificate has an IP entry
+listener = tlsServer( { clientCert: identity, clientCertPassword: password } );
+port = listener.address().port;
+serving = serveOnce( listener );
+client = socketNew( "tcp", { tls: { trust: ca } } ).connect( "127.0.0.1", port );
+expect( ask( client, "by ip" ), "echo: by ip", "TLS by IP address" );
+client.close();
+serving.get( 5000 );
+listener.close();
+
+// 3. serverName overrides the name that is checked
+listener = tlsServer( { clientCert: identity, clientCertPassword: password } );
+port = listener.address().port;
+serving = serveOnce( listener );
+client = socketNew( "tcp", { tls: { trust: ca, serverName: "localhost" } } ).connect( "127.0.0.1", port );
+expect( ask( client, "named" ), "echo: named", "serverName" );
+client.close();
+serving.get( 5000 );
+listener.close();
+
+// 4. the default verification refuses a certificate from an unknown CA
+listener = tlsServer( { clientCert: identity, clientCertPassword: password } );
+port = listener.address().port;
+serving = serveOnce( listener );
+expectThrows( () => socketNew( "tcp", { tls: true } ).connect( "localhost", port ), "BoxSocketException", "an unknown CA is refused" );
+serving.get( 5000 );
+listener.close();
+
+// 5. a certificate for another name is refused, unless verify is false
+listener = tlsServer( { clientCert: identity, clientCertPassword: password } );
+port = listener.address().port;
+serving = serveOnce( listener );
+expectThrows( () => socketNew( "tcp", { tls: { trust: ca, serverName: "other.example" } } ).connect( "127.0.0.1", port ), "BoxSocketException", "a wrong host name is refused" );
+serving.get( 5000 );
+listener.close();
+
+listener = tlsServer( { clientCert: identity, clientCertPassword: password } );
+port = listener.address().port;
+serving = serveOnce( listener );
+client = socketNew( "tcp", { tls: { verify: false, serverName: "other.example" } } ).connect( "127.0.0.1", port );
+expect( ask( client, "unchecked" ), "echo: unchecked", "verify false accepts any certificate" );
+client.close();
+serving.get( 5000 );
+listener.close();
+
+// 6. mutual TLS: the server requires a client certificate signed by the CA
+function mutualServer() {
+	return tlsServer( { clientCert: identity, clientCertPassword: password, trust: ca, clientAuth: "required" } );
+}
+listener = mutualServer();
+port = listener.address().port;
+serving = serveOnce( listener );
+client = socketNew( "tcp", { tls: { trust: ca, clientCert: identity, clientCertPassword: password } } ).connect( "localhost", port );
+expect( ask( client, "with certificate" ), "echo: with certificate", "mutual TLS with a client certificate" );
+client.close();
+serving.get( 5000 );
+listener.close();
+
+listener = mutualServer();
+port = listener.address().port;
+serving = serveOnce( listener );
+// with TLS 1.3 the refusal can show up on the first read, so the whole exchange is inside the check
+expectThrows( () => {
+	var anonymous = socketNew( "tcp", { tls: { trust: ca } } ).connect( "localhost", port );
+	ask( anonymous, "without certificate" );
+}, "BoxSocketException", "mutual TLS refuses a client without a certificate" );
+expect( serving.get( 5000 ), "failed", "the server side saw the refusal" );
+listener.close();
+
+// 7. startTls: a plain greeting, then the same connection is upgraded
+listener = socketNew( "tcp" ).bind( "127.0.0.1", 0 ).listen();
+port = listener.address().port;
+upgrading = asyncRun( () => {
+	var peer = listener.accept( 5000 );
+	peer.writeLine( "220 ready" );
+	expect( peer.readLine( 5000 ), "STARTTLS", "the server got STARTTLS" );
+	peer.writeLine( "220 go ahead" );
+	peer.startTls( { clientCert: identity, clientCertPassword: password } );
+	var line = peer.readLine( 5000 );
+	peer.writeLine( "echo: " & line );
+	var encrypted = peer.isEncrypted();
+	peer.close();
+	return encrypted;
+} );
+client = socketNew( "tcp" ).connect( "localhost", port );
+expect( client.isEncrypted(), false, "plain before startTls" );
+expect( client.readLine( 5000 ), "220 ready", "plain greeting" );
+client.writeLine( "STARTTLS" );
+expect( client.readLine( 5000 ), "220 go ahead", "plain answer" );
+client.startTls( { trust: ca } );
+expect( client.isEncrypted(), true, "encrypted after startTls" );
+expect( ask( client, "after upgrade" ), "echo: after upgrade", "echo after startTls" );
+expect( upgrading.get( 5000 ), true, "the server side is encrypted too" );
+client.close();
+listener.close();
+
+// 8. startTls refuses to run while received bytes are unread
+listener = socketNew( "tcp" ).bind( "127.0.0.1", 0 ).listen();
+port = listener.address().port;
+chatty = asyncRun( () => {
+	var peer = listener.accept( 5000 );
+	peer.write( "one" & char( 10 ) & "two" & char( 10 ) );
+	sleep( 300 );
+	peer.close();
+} );
+client = socketNew( "tcp" ).connect( "localhost", port );
+client.readLine( 5000 );
+sleep( 100 );
+expectThrows( () => client.startTls( { trust: ca } ), "BoxSocketException", "startTls with unread bytes" );
+chatty.get( 5000 );
+client.close();
+listener.close();

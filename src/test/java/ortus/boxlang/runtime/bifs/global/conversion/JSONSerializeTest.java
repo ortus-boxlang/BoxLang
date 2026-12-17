@@ -21,6 +21,7 @@ import static com.google.common.truth.Truth.assertThat;
 
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -56,6 +57,11 @@ public class JSONSerializeTest {
 	public void setupEach() {
 		context		= new ScriptingRequestBoxContext( instance.getRuntimeContext() );
 		variables	= context.getScopeNearby( VariablesScope.name );
+	}
+
+	@AfterEach
+	public void teardownEach() {
+		instance.getConfiguration().serializationDateTimeMask = null;
 	}
 
 	@DisplayName( "It can serialize null" )
@@ -141,6 +147,61 @@ public class JSONSerializeTest {
 		    """,
 		    context );
 		assertThat( variables.getAsString( result ).replaceAll( "\\s", "" ) ).isEqualTo( "\"2024-01-01T00:00:00Z\"" );
+	}
+
+	@DisplayName( "It can serialize a BoxLang DateTime using the serializationDateTimeMask setting" )
+	@Test
+	public void testSerializationDateTimeMaskFormatsDate() {
+		instance.getConfiguration().serializationDateTimeMask = "yyyy-MM-dd";
+		instance.executeSource(
+		    """
+		    	setTimezone( "UTC" );
+		       	result = JSONSerialize( createDate( 2024, 1, 1 ) )
+		    """,
+		    context );
+		assertThat( variables.getAsString( result ) ).isEqualTo( "\"2024-01-01\"" );
+	}
+
+	@DisplayName( "It can serialize a BoxLang DateTime using the full month name serializationDateTimeMask" )
+	@Test
+	public void testSerializationDateTimeMaskWithFullMonthName() {
+		instance.getConfiguration().serializationDateTimeMask = "MMMM, dd yyyy hh:mm:ss";
+		instance.executeSource(
+		    """
+		    	setTimezone( "UTC" );
+		       	result = JSONSerialize( createDateTime( 2024, 1, 15, 14, 30, 45 ) )
+		    """,
+		    context );
+		assertThat( variables.getAsString( result ) ).isEqualTo( "\"January, 15 2024 02:30:45\"" );
+	}
+
+	@DisplayName( "It applies the serializationDateTimeMask to nested dates in structs and queries" )
+	@Test
+	public void testSerializationDateTimeMaskAppliesToNestedDates() {
+		instance.getConfiguration().serializationDateTimeMask = "yyyy-MM-dd";
+		instance.executeSource(
+		    """
+		    	setTimezone( "UTC" );
+		       	result = JSONSerialize( [
+		    		name: "BoxLang",
+		    		when: createDate( 2024, 1, 1 ),
+		    		query: queryNew( "when", "timestamp", [[ createDate( 2024, 1, 1 ) ]] )
+		    	] )
+		    """,
+		    context );
+		assertThat( variables.getAsString( result ) ).isEqualTo( "{\"name\":\"BoxLang\",\"when\":\"2024-01-01\",\"query\":[{\"when\":\"2024-01-01\"}]}" );
+	}
+
+	@DisplayName( "It serializes dates using the default ISO-8601 form when serializationDateTimeMask is unset" )
+	@Test
+	public void testSerializationDateTimeMaskDefaultIsISO() {
+		instance.executeSource(
+		    """
+		    	setTimezone( "UTC" );
+		       	result = JSONSerialize( createDate( 2024, 1, 1 ) )
+		    """,
+		    context );
+		assertThat( variables.getAsString( result ) ).isEqualTo( "\"2024-01-01T00:00:00Z\"" );
 	}
 
 	@DisplayName( "It can serialize using the BoxLang DateTime methods" )

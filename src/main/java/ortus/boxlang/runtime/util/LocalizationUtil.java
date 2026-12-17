@@ -1427,6 +1427,14 @@ public final class LocalizationUtil {
 				"description", "European date with time and AM/PM (02-Apr-2024 10:30 AM)"
 			) );
 
+			// Pattern for "02-Apr-24 10:30 AM" - European format with two-digit year and time with AM/PM
+			add( Map.of(
+				"regexPattern",
+				"^\\d{2}-[A-Za-z]{3}-\\d{2}\\s+\\d{1,2}:\\d{2}\\s+[APap][Mm]$",
+				"datePattern", "dd-MMM-yy hh:mm a",
+				"description", "European date with two-digit year and time with AM/PM (02-Apr-24 10:30 AM)"
+			) );
+
 			// Pattern for medium format with narrow no-break space "Nov 20, 2025 10:40:09 AM"
 			add( Map.of(
 				"regexPattern",

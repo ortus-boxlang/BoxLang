@@ -8,6 +8,8 @@ import java.lang.management.ManagementFactory
 // https://docs.gradle.org/current/userguide/building_java_projects.html#sec:java_packaging
 plugins {
     id "java"
+	// Code coverage, only active when -Pcoverage is passed
+	id "jacoco"
     // Apply the application plugin to add support for building a CLI application in Java.
 	// This produces the distributions and scripts for any OS
 	id "application"
@@ -1774,7 +1776,23 @@ task createHeapDump {
     }
 }
 
+// Code coverage: ./gradlew test jacocoTestReport -Pcoverage
+// The agent is only attached when -Pcoverage is set so normal runs pay no instrumentation cost.
+jacoco {
+	toolVersion = "0.8.14"
+}
+
+jacocoTestReport {
+	onlyIf { project.hasProperty( 'coverage' ) }
+	reports {
+		xml.required = true
+		html.required = true
+		csv.required = false
+	}
+}
+
 test {
+	extensions.getByType( JacocoTaskExtension ).enabled = project.hasProperty( 'coverage' )
 	// IMPORTANT: Do not leave this uncommented and commit or all tests locally will run on the specified compiler
 	// systemProperty 'boxlang.experimental.compiler', System.getProperty('boxlang.experimental.compiler', "java")
 	useJUnitPlatform()

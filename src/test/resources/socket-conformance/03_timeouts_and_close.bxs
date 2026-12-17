@@ -1,0 +1,74 @@
+// Timeouts throw BoxSocketTimeoutException, and close() from another thread ends a blocked call.
+function expect( actual, expected, label ) {
+	if ( actual != expected ) { throw( "#label# failed: expected [#expected#], got [#actual#]" ); }
+}
+function expectThrows( fn, type, label ) {
+	var caught = "";
+	try { fn(); } catch ( any e ) { caught = e.type; }
+	if ( caught != type ) { throw( "#label# failed: expected #type#, got [#caught#]" ); }
+}
+function caughtType( fn ) {
+	try { fn(); } catch ( any e ) { return e.type; }
+	return "";
+}
+
+listener = socketNew( "tcp" ).bind( "127.0.0.1", 0 ).listen();
+port = listener.address().port;
+
+// accept with a timeout
+began = getTickCount();
+expectThrows( () => listener.accept( 150 ), "BoxSocketTimeoutException", "accept timeout" );
+waited = getTickCount() - began;
+expect( waited >= 140 && waited < 3000, true, "accept waited for its timeout, took #waited# ms" );
+
+// readLine with a timeout, then the connection still works
+peerFuture = asyncRun( () => {
+	var peer = listener.accept( 5000 );
+	sleep( 400 );
+	peer.writeLine( "late" );
+	var eof = peer.readLine( 5000 );
+	peer.close();
+} );
+client = socketNew( "tcp" ).connect( "127.0.0.1", port );
+began = getTickCount();
+expectThrows( () => client.readLine( 100 ), "BoxSocketTimeoutException", "readLine timeout" );
+waited = getTickCount() - began;
+expect( waited >= 90 && waited < 3000, true, "readLine waited for its timeout, took #waited# ms" );
+expect( client.readLine( 5000 ), "late", "the connection works after a timeout" );
+// the default timeout set on the socket
+client.timeout( 100 );
+expectThrows( () => client.readLine(), "BoxSocketTimeoutException", "the default timeout" );
+client.close();
+peerFuture.get( 5000 );
+
+// the timeout option of socketNew
+quick = socketNew( { type: "tcp", timeout: 100 } ).bind( "127.0.0.1", 0 ).listen();
+expectThrows( () => quick.accept(), "BoxSocketTimeoutException", "the timeout option" );
+quick.close();
+
+// close() from another thread ends a blocked accept
+blocked = asyncRun( () => caughtType( () => listener.accept( 0 ) ) );
+sleep( 150 );
+listener.close();
+expect( blocked.get( 5000 ), "BoxSocketException", "close ends a blocked accept" );
+expect( listener.isOpen(), false, "closed" );
+
+// close() from another thread ends a blocked readLine
+listener2 = socketNew( "tcp" ).bind( "127.0.0.1", 0 ).listen();
+port2 = listener2.address().port;
+holder = asyncRun( () => { var peer = listener2.accept( 5000 ); sleep( 800 ); peer.close(); } );
+reader = socketNew( "tcp" ).connect( "127.0.0.1", port2 );
+blockedRead = asyncRun( () => caughtType( () => reader.readLine( 0 ) ) );
+sleep( 150 );
+reader.close();
+expect( blockedRead.get( 5000 ), "BoxSocketException", "close ends a blocked readLine" );
+holder.get( 5000 );
+listener2.close();
+
+// a closed socket cannot be used, and closing twice is fine
+expectThrows( () => reader.readLine( 100 ), "BoxSocketException", "readLine on a closed socket" );
+expectThrows( () => listener.accept( 100 ), "BoxSocketException", "accept on a closed socket" );
+reader.close();
+
+// nobody listens on this port
+expectThrows( () => socketNew( "tcp" ).connect( "127.0.0.1", port ), "BoxSocketException", "connection refused" );

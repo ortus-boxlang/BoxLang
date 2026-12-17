@@ -274,6 +274,14 @@ public class DateTimeCasterTest {
 	}
 
 	@Test
+	@DisplayName( "Test casting European date with two-digit year and time" )
+	public void testEuropeanDateWithTwoDigitYearAndTime() {
+		DateTime result = DateTimeCaster.cast( "02-Apr-24 10:30 AM" );
+		assertThat( result ).isNotNull();
+		assertThat( result.format( "dd-MMM-yy hh:mm a" ) ).isEqualTo( "02-Apr-24 10:30 AM" );
+	}
+
+	@Test
 	@DisplayName( "Test casting invalid string representation of date to DateTime" )
 	public void testCastInvalidString() {
 		String invalidDateString = "invalid_date_string";

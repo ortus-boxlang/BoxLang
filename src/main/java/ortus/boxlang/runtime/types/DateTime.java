@@ -54,10 +54,6 @@ import java.util.Objects;
 
 import org.apache.commons.lang3.StringUtils;
 
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.jr.ob.api.ValueWriter;
-import com.fasterxml.jackson.jr.ob.impl.JSONWriter;
-
 import ortus.boxlang.runtime.BoxRuntime;
 import ortus.boxlang.runtime.bifs.BoxMemberExpose;
 import ortus.boxlang.runtime.bifs.MemberDescriptor;
@@ -81,7 +77,7 @@ import ortus.boxlang.runtime.util.LocalizationUtil;
  * All temporal methods in BoxLang operate on this class and all castable date/time representations are cast to this class
  * 
  */
-public class DateTime implements IType, IReferenceable, IRangeable<DateTime>, Serializable, ValueWriter, ChronoZonedDateTime<LocalDate> {
+public class DateTime implements IType, IReferenceable, IRangeable<DateTime>, Serializable, ChronoZonedDateTime<LocalDate> {
 
 	/**
 	 * --------------------------------------------------------------------------
@@ -1295,23 +1291,6 @@ public class DateTime implements IType, IReferenceable, IRangeable<DateTime>, Se
 			return dt;
 		}
 		return DateTimeCaster.attempt( value ).orElse( null );
-	}
-
-	/**
-	 * --------------------------------------------------------------------------
-	 * JSON Serialization
-	 * --------------------------------------------------------------------------
-	 */
-
-	@Override
-	public void writeValue( JSONWriter context, JsonGenerator g, Object value ) throws IOException {
-		DateTime dateTime = DateTimeCaster.cast( value );
-		g.writeString( dateTime.toISOString() );
-	}
-
-	@Override
-	public Class<?> valueType() {
-		return DateTime.class;
 	}
 
 	/**
