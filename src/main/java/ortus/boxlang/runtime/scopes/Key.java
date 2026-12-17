@@ -262,6 +262,7 @@ public class Key implements Comparable<Key>, Serializable {
 	public static final Key		action								= Key.of( "action" );
 	public static final Key		additive							= Key.of( "additive" );
 	public static final Key		addnewline							= Key.of( "addnewline" );
+	public static final Key		address								= Key.of( "address" );
 	public static final Key		addToken							= Key.of( "addToken" );
 	public static final Key		after								= Key.of( "after" );
 	public static final Key		afterAnyTask						= Key.of( "afterAnyTask" );
@@ -377,6 +378,7 @@ public class Key implements Comparable<Key>, Serializable {
 	public static final Key		clazz								= Key.of( "clazz" );
 	public static final Key		clearClassFilesOnStartup			= Key.of( "clearClassFilesOnStartup" );
 	public static final Key		cli									= Key.of( "cli" );
+	public static final Key		clientAuth							= Key.of( "clientAuth" );
 	public static final Key		clientCert							= Key.of( "clientCert" );
 	public static final Key		clientCertEncoded					= Key.of( "clientCertEncoded" );
 	public static final Key		clientCertPassword					= Key.of( "clientCertPassword" );
@@ -1069,6 +1071,7 @@ public class Key implements Comparable<Key>, Serializable {
 	public static final Key		server_port_secure					= Key.of( "server_port_secure" );
 	public static final Key		server_protocol						= Key.of( "server_protocol" );
 	public static final Key		server_software						= Key.of( "server_software" );
+	public static final Key		serverName							= Key.of( "serverName" );
 	public static final Key		serverScope							= Key.of( "serverScope" );
 	public static final Key		servlet								= Key.of( "servlet" );
 	public static final Key		session								= Key.of( "session" );
@@ -1156,6 +1159,7 @@ public class Key implements Comparable<Key>, Serializable {
 	public static final Key		tagContext							= Key.of( "tagContext" );
 	public static final Key		tagLib								= Key.of( "tagLib" );
 	public static final Key		tagName								= Key.of( "tagName" );
+	public static final Key		tls									= Key.of( "tls" );
 	public static final Key		transformer							= Key.of( "transformer" );
 	public static final Key		transform							= Key.of( "transform" );
 	public static final Key		target								= Key.of( "target" );
@@ -1210,6 +1214,7 @@ public class Key implements Comparable<Key>, Serializable {
 	public static final Key		totalRequests						= Key.of( "totalRequests" );
 	public static final Key		trace								= Key.of( "trace" );
 	public static final Key		trim								= Key.of( "trim" );
+	public static final Key		trust								= Key.of( "trust" );
 	public static final Key		trustedCache						= Key.of( "trustedCache" );
 	public static final Key		type								= Key.of( "type" );
 	public static final Key		typename							= Key.of( "typename" );
@@ -1245,6 +1250,7 @@ public class Key implements Comparable<Key>, Serializable {
 	public static final Key		variableName						= Key.of( "variableName" );
 	public static final Key		variables							= Key.of( "variables" );
 	public static final Key		variant								= Key.of( "variant" );
+	public static final Key		verify								= Key.of( "verify" );
 	public static final Key		version								= Key.of( "version" );
 	public static final Key		virtual								= Key.of( "virtual" );
 	public static final Key		wait								= Key.of( "wait" );
