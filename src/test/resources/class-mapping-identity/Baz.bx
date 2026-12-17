@@ -1,0 +1,16 @@
+/**
+ * Test fixture: a class reached through several mappings, to check which names give one class and which give two.
+ */
+class {
+
+	static {
+		count = 0;
+	}
+
+	/** Adds one to the static counter and returns it. */
+	static function bump() {
+		static.count++;
+		return static.count;
+	}
+
+}
