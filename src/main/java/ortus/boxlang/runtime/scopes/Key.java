@@ -1359,6 +1359,8 @@ public class Key implements Comparable<Key>, Serializable {
 	public static final Key		totalReceived						= Key.of( "totalReceived" );
 	public static final Key		totalRequests						= Key.of( "totalRequests" );
 	public static final Key		trace								= Key.of( "trace" );
+	public static final Key		transform							= Key.of( "transform" );
+	public static final Key		transformer							= Key.of( "transformer" );
 	public static final Key		trim								= Key.of( "trim" );
 	public static final Key		trust								= Key.of( "trust" );
 	public static final Key		trustedCache						= Key.of( "trustedCache" );
