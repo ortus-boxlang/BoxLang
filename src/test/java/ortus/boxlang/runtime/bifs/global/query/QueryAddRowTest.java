@@ -401,7 +401,7 @@ public class QueryAddRowTest {
 				result = q
 			""", context );
 			// @formatter:on
-			Query		qry	= variables.getAsQuery( result );
+			Query		qry		= variables.getAsQuery( result );
 			Object[]	row1	= qry.getData().get( 0 );
 			Object[]	row2	= qry.getData().get( 1 );
 			assertThat( qry.size() ).isEqualTo( 2 );

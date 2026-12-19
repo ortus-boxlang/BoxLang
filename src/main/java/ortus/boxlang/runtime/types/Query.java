@@ -1178,25 +1178,23 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 	 * @return The normalized and converted value
 	 */
 	public static Object transformValue(
-		IBoxContext context,
-		QueryColumnType columnType,
-		Object value
-	) {
+	    IBoxContext context,
+	    QueryColumnType columnType,
+	    Object value ) {
 		if ( queryNullToEmpty
 		    && !QueryColumnType.isStringType( columnType )
 		    && value instanceof String castValue
-		    && castValue.isEmpty()
-		) {
+		    && castValue.isEmpty() ) {
 			value = null;
 		}
 
 		return value != null && context != null
-			? GenericJDBCDriver.transformValueStatic(
-				columnType.sqlType,
-				QueryColumnType.toSQLType( columnType, value, context, null ),
-				null
-			)
-			: value;
+		    ? GenericJDBCDriver.transformValueStatic(
+		        columnType.sqlType,
+		        QueryColumnType.toSQLType( columnType, value, context, null ),
+		        null
+		    )
+		    : value;
 	}
 
 	/**
