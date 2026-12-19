@@ -25,6 +25,7 @@ import ortus.boxlang.runtime.scopes.AttributesScope;
 import ortus.boxlang.runtime.scopes.IScope;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.scopes.LocalScope;
+import ortus.boxlang.runtime.scopes.ScopeNames;
 import ortus.boxlang.runtime.scopes.ThisScope;
 import ortus.boxlang.runtime.scopes.VariablesScope;
 import ortus.boxlang.runtime.types.IStruct;
@@ -36,6 +37,12 @@ import ortus.boxlang.runtime.types.exceptions.ScopeNotFoundException;
  * This context represents a thread started by the bx:thread component.
  */
 public class ThreadComponentBoxContext extends BaseBoxContext implements IJDBCCapableContext {
+
+	static {
+		// isKeyVisibleScope() reports "thread" and "super", and no scope object carries those names
+		ScopeNames.register( Key.thread );
+		ScopeNames.register( Key._super );
+	}
 
 	/**
 	 * --------------------------------------------------------------------------

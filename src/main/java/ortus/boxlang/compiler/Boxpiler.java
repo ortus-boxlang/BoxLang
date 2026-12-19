@@ -26,6 +26,7 @@ import java.nio.file.Paths;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.apache.commons.io.FileUtils;
 import org.slf4j.Logger;
@@ -69,32 +70,47 @@ public abstract class Boxpiler implements IBoxpiler {
 	/**
 	 * Logger Instance
 	 */
-	protected static final Logger					logger			= BoxRuntime.getInstance().getLoggingService().getLogger( Boxpiler.class.getSimpleName() );
+	protected static final Logger						logger					= BoxRuntime.getInstance().getLoggingService()
+	    .getLogger( Boxpiler.class.getSimpleName() );
 
 	/**
 	 * Keeps track of the classes we've compiled
 	 */
-	protected Map<String, Map<String, ClassInfo>>	classPools		= new HashMap<>();
+	protected Map<String, Map<String, ClassInfo>>		classPools				= new HashMap<>();
+
+	/**
+	 * The ClassInfo that {@link #compileClass(ResolvedFilePath)} last returned for each class file. Thread safe.
+	 * <p>
+	 * It is a hint only: an entry is used while its class pool still holds that same ClassInfo and its source file is unchanged
+	 * (unless the cache is trusted), which are the checks the full lookup makes. It saves the FQN parse and the pool lookups of
+	 * {@link #findClassInfo(ResolvedFilePath)} on every static call, {@code new} and static constant read.
+	 */
+	protected final Map<ResolvedFilePath, ClassInfo>	classInfoByPath			= new ConcurrentHashMap<>();
+
+	/**
+	 * The most entries {@link #classInfoByPath} holds before it is cleared.
+	 */
+	protected static final int							MAX_CLASS_INFO_BY_PATH	= 10_000;
 
 	/**
 	 * The transaction service used to track subtransactions
 	 */
-	protected FRTransService						frTransService	= FRTransService.getInstance( true );
+	protected FRTransService							frTransService			= FRTransService.getInstance( true );
 
 	/**
 	 * The disk class util
 	 */
-	protected DiskClassUtil							diskClassUtil;
+	protected DiskClassUtil								diskClassUtil;
 
 	/**
 	 * The directory where the generated classes are stored
 	 */
-	protected Path									classGenerationDirectory;
+	protected Path										classGenerationDirectory;
 
 	/**
 	 * The BoxRuntime instance
 	 */
-	protected BoxRuntime							runtime			= BoxRuntime.getInstance();
+	protected BoxRuntime								runtime					= BoxRuntime.getInstance();
 
 	/**
 	 * The constructor for the Boxpiler class. It initializes the class generation directory and
@@ -196,6 +212,7 @@ public abstract class Boxpiler implements IBoxpiler {
 	 * Clear page pools
 	 */
 	public void clearPagePool() {
+		this.classInfoByPath.clear();
 		var pools = getClassPools();
 		synchronized ( pools ) {
 			pools.forEach( ( k, v ) -> {
@@ -403,6 +420,49 @@ public abstract class Boxpiler implements IBoxpiler {
 	 */
 	@Override
 	public Class<IBoxRunnable> compileClass( ResolvedFilePath resolvedFilePath ) {
+		ClassInfo known = this.classInfoByPath.get( resolvedFilePath );
+		if ( known != null && isCurrent( known ) ) {
+			// This will block if the class info is still being compiled
+			return known.getDiskClass();
+		}
+		ClassInfo classInfo = resolveClassInfo( resolvedFilePath );
+		// Each spelling of a path is its own entry, so cap the map rather than let spellings pile up; a cleared entry is found again
+		// through the class pool on its next use
+		if ( this.classInfoByPath.size() >= MAX_CLASS_INFO_BY_PATH ) {
+			this.classInfoByPath.clear();
+		}
+		this.classInfoByPath.put( resolvedFilePath, classInfo );
+		// This will block if the class info is still being compiled
+		return classInfo.getDiskClass();
+	}
+
+	/**
+	 * Tells whether a ClassInfo that {@link #compileClass(ResolvedFilePath)} returned before can be returned again as is: its class
+	 * pool still holds it, and its source file has not changed since it was compiled. The second check is skipped under a trusted
+	 * cache, as {@link #resolveClassInfo(ResolvedFilePath)} skips it.
+	 *
+	 * @param classInfo The ClassInfo returned before
+	 *
+	 * @return True if the full lookup would return this same ClassInfo without recompiling
+	 */
+	private boolean isCurrent( ClassInfo classInfo ) {
+		if ( getClassPool( classInfo.classPoolName() ).get( classInfo.fqn().toString() ) != classInfo ) {
+			return false;
+		}
+		long	lastModifiedPrevious	= classInfo.lastModified();
+		// Returns 0 without touching the file when the cache is trusted
+		long	lastModifiedCurrent		= classInfo.getFreshLastModified();
+		return lastModifiedPrevious <= 0 || lastModifiedCurrent <= 0 || lastModifiedPrevious == lastModifiedCurrent;
+	}
+
+	/**
+	 * Find, compile or recompile the ClassInfo of a BoxLang class file, checking the file for changes.
+	 *
+	 * @param resolvedFilePath The BoxLang source code as a Path on disk
+	 *
+	 * @return The pooled ClassInfo for the file, compiled from its current source
+	 */
+	private ClassInfo resolveClassInfo( ResolvedFilePath resolvedFilePath ) {
 		// Try hard to avoid creating a new ClassInfo instance by finding an existing one first
 		ClassInfo	classInfo	= findClassInfo( resolvedFilePath );
 		ClassInfo	ensuredClassInfo;
@@ -453,8 +513,7 @@ public abstract class Boxpiler implements IBoxpiler {
 		} else {
 			classInfo = ensuredClassInfo;
 		}
-		// This will block if the class info is still being compiled
-		return classInfo.getDiskClass();
+		return classInfo;
 	}
 
 	/**

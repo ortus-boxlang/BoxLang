@@ -17,6 +17,8 @@
  */
 package ortus.boxlang.runtime.scopes;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -60,6 +62,19 @@ public class BaseScope extends Struct implements IScope {
 	 */
 
 	/**
+	 * Registers the scope's name when the scope is deserialized, since deserialization does not run the constructor that registers it.
+	 *
+	 * @param in The stream the scope is read from
+	 *
+	 * @throws IOException            When the stream fails
+	 * @throws ClassNotFoundException When a class of the scope's contents is missing
+	 */
+	private void readObject( ObjectInputStream in ) throws IOException, ClassNotFoundException {
+		in.defaultReadObject();
+		ScopeNames.register( this.scopeName );
+	}
+
+	/**
 	 * Constructor
 	 *
 	 * @param scopeName The name of the scope
@@ -78,6 +93,8 @@ public class BaseScope extends Struct implements IScope {
 		// setup props
 		super( type );
 		this.scopeName = scopeName;
+		// A scope's name may hide a same named variable in an unscoped lookup, so it must be known before any context reports it
+		ScopeNames.register( scopeName );
 	}
 
 	/**

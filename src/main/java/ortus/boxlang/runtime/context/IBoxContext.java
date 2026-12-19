@@ -85,6 +85,10 @@ public interface IBoxContext extends IBoxAttachable, Serializable {
 	 * This allows us to "reserve" known scope names to ensure arguments.foo
 	 * will always look in the proper arguments scope and never in
 	 * local.arguments.foo for example
+	 * <p>
+	 * An implementation may only report a name that is registered in {@link ortus.boxlang.runtime.scopes.ScopeNames}.
+	 * Every {@link ortus.boxlang.runtime.scopes.BaseScope} registers its own name; a context that reports a name no scope
+	 * object carries must register it, or {@link #isKeyVisibleScope(Key)} will not see it.
 	 *
 	 * @param key     The key to check for visibility
 	 * @param nearby  true, check only scopes that are nearby to the current execution context

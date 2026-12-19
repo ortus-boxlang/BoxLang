@@ -31,6 +31,7 @@ import ortus.boxlang.runtime.scopes.ArgumentsScope;
 import ortus.boxlang.runtime.scopes.IScope;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.scopes.LocalScope;
+import ortus.boxlang.runtime.scopes.ScopeNames;
 import ortus.boxlang.runtime.scopes.StaticScope;
 import ortus.boxlang.runtime.scopes.ThisScope;
 import ortus.boxlang.runtime.scopes.VariablesScope;
@@ -53,6 +54,11 @@ import ortus.boxlang.runtime.util.ArgumentUtil;
  * This context is extended for use with both UDFs and Closures as well
  */
 public class FunctionBoxContext extends BaseBoxContext {
+
+	static {
+		// isKeyVisibleScope() reports "super" in a class with a parent, and no scope object carries that name
+		ScopeNames.register( Key._super );
+	}
 
 	/**
 	 * The arguments scope
