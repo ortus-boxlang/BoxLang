@@ -86,6 +86,100 @@ public class UnmodifiableQueryColumn extends QueryColumn {
 		throw new UnmodifiableException( "Cannot set cell in Unmodifiable Query column" );
 	}
 
+	/**
+	 * Set the column type.
+	 *
+	 * @param type the column type
+	 *
+	 * @return this column
+	 *
+	 * @throws UnmodifiableException always, since this column is unmodifiable
+	 */
+	@Override
+	public QueryColumn setType( QueryColumnType type ) {
+		throw new UnmodifiableException( "Cannot modify Unmodifiable Query column" );
+	}
+
+	/**
+	 * Set whether the column is nullable.
+	 *
+	 * @param nullable whether the column is nullable
+	 *
+	 * @return this column
+	 *
+	 * @throws UnmodifiableException always, since this column is unmodifiable
+	 */
+	@Override
+	public QueryColumn setNullable( Boolean nullable ) {
+		throw new UnmodifiableException( "Cannot modify Unmodifiable Query column" );
+	}
+
+	/**
+	 * Set whether the column is read-only.
+	 *
+	 * @param readOnly whether the column is read-only
+	 *
+	 * @return this column
+	 *
+	 * @throws UnmodifiableException always, since this column is unmodifiable
+	 */
+	@Override
+	public QueryColumn setReadOnly( Boolean readOnly ) {
+		throw new UnmodifiableException( "Cannot modify Unmodifiable Query column" );
+	}
+
+	/**
+	 * Set the number of decimal digits for the column.
+	 *
+	 * @param decimals number of decimal digits
+	 *
+	 * @return this column
+	 *
+	 * @throws UnmodifiableException always, since this column is unmodifiable
+	 */
+	@Override
+	public QueryColumn setDecimals( Integer decimals ) {
+		throw new UnmodifiableException( "Cannot modify Unmodifiable Query column" );
+	}
+
+	/**
+	 * Set the maximum length of the column.
+	 *
+	 * @param maxLength maximum column length
+	 *
+	 * @return this column
+	 *
+	 * @throws UnmodifiableException always, since this column is unmodifiable
+	 */
+	@Override
+	public QueryColumn setMaxLength( Integer maxLength ) {
+		throw new UnmodifiableException( "Cannot modify Unmodifiable Query column" );
+	}
+
+	/**
+	 * Set the column index.
+	 *
+	 * @param index column index
+	 *
+	 * @throws UnmodifiableException always, since this column is unmodifiable
+	 */
+	@Override
+	public void setIndex( int index ) {
+		throw new UnmodifiableException( "Cannot modify Unmodifiable Query column" );
+	}
+
+	/**
+	 * Set the query this column belongs to.
+	 *
+	 * @param query parent query
+	 *
+	 * @throws UnmodifiableException always, since this column is unmodifiable
+	 */
+	@Override
+	public void setQuery( Query query ) {
+		throw new UnmodifiableException( "Cannot modify Unmodifiable Query column" );
+	}
+
 	/***************************
 	 * IReferencable implementation
 	 ****************************/
