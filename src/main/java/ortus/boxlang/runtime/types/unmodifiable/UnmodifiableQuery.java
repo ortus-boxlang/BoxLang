@@ -140,6 +140,41 @@ public class UnmodifiableQuery extends Query implements IUnmodifiable {
 	}
 
 	/**
+	 * Add a column to the query, populated with provided data, casting values using the provided context.
+	 *
+	 * @param name       column name
+	 * @param type       column type
+	 * @param columnData array of data to populate the column with, can be null
+	 * @param context    the context to use for type casting, or null to skip casting
+	 *
+	 * @return this query
+	 *
+	 * @throws UnmodifiableException always, since this query is unmodifiable
+	 */
+	@Override
+	public Query addColumn( Key name, QueryColumnType type, Object[] columnData, IBoxContext context ) {
+		throw new UnmodifiableException( "Cannot add columns to an UnmodifiableQuery" );
+	}
+
+	/**
+	 * Add a column to the query, populated with provided data, casting values using the provided context.
+	 *
+	 * @param name       column name
+	 * @param type       column type
+	 * @param columnData array of data to populate the column with, can be null
+	 * @param SQLType    original SQL type of the column, can be null
+	 * @param context    the context to use for type casting, or null to skip casting
+	 *
+	 * @return this query
+	 *
+	 * @throws UnmodifiableException always, since this query is unmodifiable
+	 */
+	@Override
+	public synchronized Query addColumn( Key name, QueryColumnType type, Object[] columnData, Integer SQLType, IBoxContext context ) {
+		throw new UnmodifiableException( "Cannot add columns to an UnmodifiableQuery" );
+	}
+
+	/**
 	 * Add a column to the query, populated with provided data. If the data array is
 	 * shorter than the current number of rows, the remaining rows will be
 	 * populated with nulls.
@@ -300,6 +335,23 @@ public class UnmodifiableQuery extends Query implements IUnmodifiable {
 	 */
 	@Override
 	public UnmodifiableQuery setCell( Key columnName, int rowIndex, Object value ) {
+		throw new UnmodifiableException( "Cannot set cells in an UnmodifiableQuery" );
+	}
+
+	/**
+	 * Set data for a single cell, casting the value using the provided context. 0-based index!
+	 *
+	 * @param columnName column name
+	 * @param rowIndex   row index, starting at 0
+	 * @param value      the value to set in the cell
+	 * @param context    the context to use for type casting, or null to skip casting
+	 *
+	 * @return this query
+	 *
+	 * @throws UnmodifiableException always, since this query is unmodifiable
+	 */
+	@Override
+	public UnmodifiableQuery setCell( Key columnName, int rowIndex, Object value, IBoxContext context ) {
 		throw new UnmodifiableException( "Cannot set cells in an UnmodifiableQuery" );
 	}
 

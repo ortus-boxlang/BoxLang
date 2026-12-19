@@ -466,7 +466,7 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 	 * @return this query
 	 */
 	public Query addColumn( Key name, QueryColumnType type ) {
-		return addColumn( name, type, null, null );
+		return addColumn( name, type, null, ( Integer ) null );
 	}
 
 	/**
@@ -493,7 +493,7 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 	 * @return this query
 	 */
 	public Query addColumn( Key name, QueryColumnType type, Object[] columnData ) {
-		return addColumn( name, type, columnData, null );
+		return addColumn( name, type, columnData, ( Integer ) null );
 	}
 
 	/**
@@ -508,7 +508,38 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 	 *
 	 * @return this query
 	 */
-	public synchronized Query addColumn( Key name, QueryColumnType type, Object[] columnData, Integer SQLType ) {
+	public Query addColumn( Key name, QueryColumnType type, Object[] columnData, Integer SQLType ) {
+		return addColumn( name, type, columnData, SQLType, null );
+	}
+
+	/**
+	 * Add a column to the query, populated with provided data, casting values using the provided context.
+	 *
+	 * @param name       column name
+	 * @param type       column type
+	 * @param columnData array of data to populate the column with, can be null
+	 * @param context    the context to use for type casting, or null to skip casting
+	 *
+	 * @return this query
+	 */
+	public Query addColumn( Key name, QueryColumnType type, Object[] columnData, IBoxContext context ) {
+		return addColumn( name, type, columnData, null, context );
+	}
+
+	/**
+	 * Add a column to the query, populated with provided data. If the data array is
+	 * shorter than the current number of rows, the remaining rows will be
+	 * populated with nulls.
+	 *
+	 * @param name       column name
+	 * @param type       column type
+	 * @param columnData array of data to populate the column with, can be null
+	 * @param SQLType    original SQL type of the column, can be null
+	 * @param context    the context to use for type casting, or null to skip casting
+	 *
+	 * @return this query
+	 */
+	public synchronized Query addColumn( Key name, QueryColumnType type, Object[] columnData, Integer SQLType, IBoxContext context ) {
 		// check if column name already exists
 		int	index		= -1;
 		int	newColIndex	= getColumns().size();
@@ -521,6 +552,13 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 			}
 		}
 		columns.put( name, createQueryColumn( name, type, newColIndex, SQLType ) );
+		Object[] normalizedColumnData = columnData;
+		if ( columnData != null ) {
+			normalizedColumnData = new Object[ columnData.length ];
+			for ( int i = 0; i < columnData.length; i++ ) {
+				normalizedColumnData[ i ] = transformValue( context, type, columnData[ i ] );
+			}
+		}
 		if ( size.get() > 0 ) {
 			// loop over data and replace each array with a new array having an additional
 			// null at the end
@@ -528,15 +566,15 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 				Object[]	row		= data.get( i );
 				Object[]	newRow	= new Object[ row.length + 1 ];
 				System.arraycopy( row, 0, newRow, 0, row.length );
-				if ( columnData != null && i < columnData.length ) {
-					newRow[ newColIndex ] = columnData[ i ];
+				if ( normalizedColumnData != null && i < normalizedColumnData.length ) {
+					newRow[ newColIndex ] = normalizedColumnData[ i ];
 				}
 				data.set( i, newRow );
 			}
-		} else if ( columnData != null ) {
+		} else if ( normalizedColumnData != null ) {
 			// loop over column data and add that many rows with an array as big as their
 			// are columns
-			for ( Object columnDatum : columnData ) {
+			for ( Object columnDatum : normalizedColumnData ) {
 				Object[] row = new Object[ columns.size() ];
 				row[ newColIndex ] = columnDatum;
 				addRow( row );
@@ -767,7 +805,7 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 			}
 			row = newRow;
 		}
-		return addRow( row );
+		return addRow( row, null );
 	}
 
 	/**
@@ -1037,24 +1075,7 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 		for ( QueryColumn column : columns.values() ) {
 			// Missing values are null
 			Object value = row.containsKey( column.getName() ) ? row.get( column.getName() ) : null;
-			// This allows nulls which were turned into empty strings in the struct to be turned back into nulls
-			if ( queryNullToEmpty && !QueryColumnType.isStringType( column.getType() ) && value instanceof String castValue && castValue.isEmpty() ) {
-				value = null;
-			}
-			rowData[ i ] = context != null
-			    // This method will change things like Clob or Blob which we "hide" from the user to a String, byte[], etc, etc
-			    ? GenericJDBCDriver.transformValueStatic(
-			        column.getType().sqlType,
-			        // This method casts incoming values to the appropriate SQL type, but will leave things like Clob or Blob instances
-			        QueryColumnType.toSQLType(
-			            column.getType(),
-			            value,
-			            context,
-			            null
-			        ),
-			        null
-			    )
-			    : value;
+			rowData[ i ] = transformValue( context, column.getType(), value );
 			i++;
 		}
 		// We're ignoring extra keys in the struct that aren't query columns.
@@ -1077,27 +1098,20 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 			System.arraycopy( row, 0, newRow, 0, row.length );
 			row = newRow;
 		}
-		// Optionally cast if context is provided
+		QueryColumn[] colArray = columns.values().toArray( new QueryColumn[ 0 ] );
+		// Cast if context is provided; otherwise still normalize empty strings on non-string columns
 		if ( context != null ) {
-			Object[]		castRow		= new Object[ columns.size() ];
-			QueryColumn[]	colArray	= columns.values().toArray( new QueryColumn[ 0 ] );
+			Object[] castRow = new Object[ columns.size() ];
 			for ( int i = 0; i < castRow.length; i++ ) {
-				var sqlColType = colArray[ i ].getType();
-				// This method will change things like Clob or Blob which we "hide" from the user to a String, byte[], etc, etc
-				castRow[ i ] = GenericJDBCDriver.transformValueStatic(
-				    sqlColType.sqlType,
-				    // This method casts incoming values to the appropriate SQL type, but will leave things like Clob or Blob instances
-				    QueryColumnType.toSQLType(
-				        sqlColType,
-				        row[ i ],
-				        context,
-				        null
-				    ),
-				    null );
+				castRow[ i ] = transformValue( context, colArray[ i ].getType(), row[ i ] );
 			}
 			return addRow( castRow );
 		}
-		return addRow( row );
+		Object[] normalizedRow = row.clone();
+		for ( int i = 0; i < Math.min( normalizedRow.length, colArray.length ); i++ ) {
+			normalizedRow[ i ] = transformValue( null, colArray[ i ].getType(), normalizedRow[ i ] );
+		}
+		return addRow( normalizedRow );
 	}
 
 	/**
@@ -1155,6 +1169,37 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 	}
 
 	/**
+	 * Normalizes and converts a value for storage in a query column.
+	 *
+	 * @param context    The context to use for type casting, or null to skip casting
+	 * @param columnType The query column type
+	 * @param value      The value to normalize and convert
+	 *
+	 * @return The normalized and converted value
+	 */
+	public static Object transformValue(
+		IBoxContext context,
+		QueryColumnType columnType,
+		Object value
+	) {
+		if ( queryNullToEmpty
+		    && !QueryColumnType.isStringType( columnType )
+		    && value instanceof String castValue
+		    && castValue.isEmpty()
+		) {
+			value = null;
+		}
+
+		return value != null && context != null
+			? GenericJDBCDriver.transformValueStatic(
+				columnType.sqlType,
+				QueryColumnType.toSQLType( columnType, value, context, null ),
+				null
+			)
+			: value;
+	}
+
+	/**
 	 * Get data for a single cell. 0-based index!
 	 *
 	 * @param columnName column name
@@ -1182,10 +1227,24 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 	 * @return this query
 	 */
 	public Query setCell( Key columnName, int rowIndex, Object value ) {
+		return setCell( columnName, rowIndex, value, null );
+	}
+
+	/**
+	 * Set data for a single cell, casting the value using the provided context. 0-based index!
+	 *
+	 * @param columnName column name
+	 * @param rowIndex   row index, starting at 0
+	 * @param value      the value to set in the cell
+	 * @param context    the context to use for type casting, or null to skip casting
+	 *
+	 * @return this query
+	 */
+	public Query setCell( Key columnName, int rowIndex, Object value, IBoxContext context ) {
 		validateRow( rowIndex );
-		int columnIndex = getColumn( columnName ).getIndex();
+		QueryColumn column = getColumn( columnName );
 		// TODO: validate column type
-		data.get( rowIndex )[ columnIndex ] = value;
+		data.get( rowIndex )[ column.getIndex() ] = transformValue( context, column.getType(), value );
 		return this;
 	}
 
@@ -1558,11 +1617,8 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 	public Object assign( IBoxContext context, Key name, Object value ) {
 		QueryColumn		column		= getColumn( name );
 		QueryColumnType	columnType	= column.getType();
-		if ( Query.queryNullToEmpty && !QueryColumnType.isStringType( columnType ) && value instanceof String castValue && castValue.isEmpty() ) {
-			value = null;
-		}
-		value = GenericJDBCDriver.transformValueStatic( columnType.sqlType, QueryColumnType.toSQLType( columnType, value, context, null ), null );
-		column.setCell( getRowFromContext( context ), value );
+		value = transformValue( context, columnType, value );
+		column.setCellRaw( getRowFromContext( context ), value );
 		return value;
 	}
 

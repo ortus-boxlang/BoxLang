@@ -382,4 +382,35 @@ public class QueryAddRowTest {
 		assertThat( qry.getCell( Key.of( "price" ), 0 ) ).isEqualTo( 45.67 );
 	}
 
+	/**
+	 * Verifies that adding a row via an array coerces an empty string to null for non-string columns when
+	 * queryNullToEmpty is enabled, matching the behavior of setCell, instead of failing to cast the empty
+	 * string to the column's SQL type.
+	 */
+	@DisplayName( "It coerces empty strings to null when adding rows via array with queryNullToEmpty enabled" )
+	@Test
+	public void testAddRowCoercesEmptyStringToNullWhenQueryNullToEmpty() {
+		try {
+			Query.queryNullToEmpty = true;
+			// @formatter:off
+			instance.executeSource( """
+				q = queryNew( 'test1,test2', 'integer,integer', [] )
+				q.addRow()
+				q.setCell( 'test1', '', 1 )
+				q.addRow( [ '', 0 ] )
+				result = q
+			""", context );
+			// @formatter:on
+			Query		qry	= variables.getAsQuery( result );
+			Object[]	row1	= qry.getData().get( 0 );
+			Object[]	row2	= qry.getData().get( 1 );
+			assertThat( qry.size() ).isEqualTo( 2 );
+			assertThat( row1[ 0 ] ).isNull();
+			assertThat( row2[ 0 ] ).isNull();
+			assertThat( row2[ 1 ] ).isEqualTo( 0 );
+		} finally {
+			Query.queryNullToEmpty = false;
+		}
+	}
+
 }

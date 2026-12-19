@@ -70,6 +70,22 @@ public class UnmodifiableQueryColumn extends QueryColumn {
 		throw new UnmodifiableException( "Cannot set cell in Unmodifiable Query column" );
 	}
 
+	/**
+	 * Set the value of a cell in this column, casting the value using the provided context.
+	 *
+	 * @param row     The row to set, 0-based index
+	 * @param value   The value to set
+	 * @param context The context to use for type casting, or null to skip casting
+	 *
+	 * @return This QueryColumn
+	 *
+	 * @throws UnmodifiableException always, since this column is unmodifiable
+	 */
+	@Override
+	public QueryColumn setCell( int row, Object value, IBoxContext context ) {
+		throw new UnmodifiableException( "Cannot set cell in Unmodifiable Query column" );
+	}
+
 	/***************************
 	 * IReferencable implementation
 	 ****************************/
