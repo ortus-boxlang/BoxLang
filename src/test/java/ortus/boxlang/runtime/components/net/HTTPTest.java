@@ -1135,21 +1135,24 @@ public class HTTPTest {
 	 *
 	 * @param wmRuntimeInfo the WireMock server configuration
 	 */
-	@DisplayName( "URL encoding preserves allowed punctuation" )
+	@DisplayName( "URL encoding preserves allowed punctuation and encodes brackets" )
 	@Test
 	public void testEncodeUrlPreservesAllowedPunctuation( WireMockRuntimeInfo wmRuntimeInfo ) {
-		String requestPath = "/encoding/-_.!~*'()?value=-_.!~*'()";
-		stubFor( get( urlEqualTo( requestPath ) ).willReturn( ok() ) );
-		for ( String attribute : new String[] { "", "encodeUrl=true", "encodeUrl=false" } ) {
-			String requestUrl = wmRuntimeInfo.getHttpBaseUrl() + requestPath;
-			instance.executeSource( String.format( """
-			                                       bx:http encodeURL="true" url="%s" %s {}
-			                                       result = bxhttp;
-			                                       """, requestUrl, attribute ), context );
-			IStruct httpResult = variables.getAsStruct( result );
-			assertThat( httpResult.get( Key.statusCode ) ).isEqualTo( 200 );
-			assertThat( httpResult.getAsStruct( Key.request ).getAsString( Key.URL ) ).isEqualTo( requestUrl );
-		}
+		String encodedRequestPath = "/encoding/-_.!~*'()/%5Bitem%5D?value=-_.!~*'()%5Bitem%5D";
+		stubFor( get( urlEqualTo( encodedRequestPath ) ).willReturn( ok() ) );
+
+		String requestUrl = wmRuntimeInfo.getHttpBaseUrl()
+		    + "/encoding/-_.!~*'()/[item]?value=-_.!~*'()[item]";
+		instance.executeSource( String.format( """
+		                                       bx:http encodeURL="true" url="%s" {}
+		                                       result = bxhttp;
+		                                       """, requestUrl ), context );
+
+		IStruct httpResult = variables.getAsStruct( result );
+		assertThat( httpResult.get( Key.statusCode ) ).isEqualTo( 200 );
+		assertThat( httpResult.getAsStruct( Key.request ).getAsString( Key.URL ) )
+		    .isEqualTo( wmRuntimeInfo.getHttpBaseUrl()
+		        + "/encoding/-_.!~*'()/%5Bitem%5D?value=-_.!~*'()%5Bitem%5D" );
 	}
 
 	/**

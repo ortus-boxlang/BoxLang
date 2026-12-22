@@ -95,6 +95,18 @@ public class URIBuilderTest {
 		assertEquals( "http://example.com/api?next=a?b&token=abc==&empty=&flag&new=value", builder.build().toString() );
 	}
 
+	/**
+	 * Verifies that an IPv6 literal keeps its authority brackets when the URL is built.
+	 *
+	 * @throws URISyntaxException if the test URI is invalid
+	 */
+	@DisplayName( "IPv6 literal preserves authority brackets" )
+	@Test
+	void testIPv6AuthorityBrackets() throws URISyntaxException {
+		URIBuilder builder = new URIBuilder( "http://[2001:db8::1]:8080/encoded/%5Bitem%5D?value=a%5Bb%5D" );
+		assertEquals( "http://[2001:db8::1]:8080/encoded/%5Bitem%5D?value=a%5Bb%5D", builder.build().toString() );
+	}
+
 	@DisplayName( "Test URI constructor" )
 	@Test
 	void testURIConstructor() throws URISyntaxException {

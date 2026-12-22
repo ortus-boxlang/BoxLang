@@ -95,7 +95,7 @@ public class BoxHttpClient {
 
 	/** Matches URL characters requiring encoding while preserving delimiters and existing percent escapes. */
 	private static final Pattern										URL_UNSAFE_CHARACTERS		= Pattern
-	    .compile( "%(?![0-9A-Fa-f]{2})|[^A-Za-z0-9\\-._~:/?#\\[\\]@!$&'()*+,;=%]+" );
+	    .compile( "%(?![0-9A-Fa-f]{2})|[^A-Za-z0-9\\-._~:/?#@!$&'()*+,;=%]+" );
 
 	/**
 	 * ------------------------------------------------------------------------------
