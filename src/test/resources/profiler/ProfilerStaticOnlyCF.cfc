@@ -18,4 +18,8 @@ component accessors=true extends="ProfilerSuper" {
 		sleep( 100 );
 		return x * 3;
 	}
+
+	static function myStatic() {
+		return complexSeed;
+	}
 }

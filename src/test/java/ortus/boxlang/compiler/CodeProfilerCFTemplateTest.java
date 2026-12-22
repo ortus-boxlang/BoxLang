@@ -1331,6 +1331,8 @@ class CodeProfilerCFTemplateTest {
 		assertThat( service.spanAt( complexKey, 12, 1 ).stats().count() ).isEqualTo( 1 );  // instanceInit
 		assertThat( service.spanAt( complexKey, 3, 38 ).stats().count() ).isEqualTo( 0 );  // threshold default SKIPPED
 		assertThat( service.spanAt( complexKey, 4, 34 ).stats().count() ).isEqualTo( 1 );  // other default USED
+		assertThat( service.spanAt( complexKey, 15, 2 ).stats().count() ).isEqualTo( 1 );  // <cfargument name="n"> registered with instance
+		assertThat( service.spanAt( complexKey, 20, 2 ).stats().count() ).isEqualTo( 1 );  // <cfargument name="x"> registered with instance
 		assertThat( service.spanAt( complexKey, 21, 2 ).stats().count() ).isEqualTo( 0 );  // sleep NOT yet run
 		assertThat( service.lineAt( complexKey, 8 ).covered() ).isTrue();
 		assertThat( service.lineAt( complexKey, 8 ).count() ).isEqualTo( 1 );
@@ -1346,11 +1348,15 @@ class CodeProfilerCFTemplateTest {
 		assertThat( service.spanAt( staticKey, 29, 2 ).stats().count() ).isEqualTo( 0 );  // uncalledStaticMethod <cfreturn 9001> missed
 		assertThat( service.spanAt( staticKey, 11, 1 ).stats().count() ).isEqualTo( 0 );  // instanceInit (no instance)
 		assertThat( service.spanAt( staticKey, 13, 1 ).stats().count() ).isEqualTo( 0 );  // doubleIt shell (no instance)
+		assertThat( service.spanAt( staticKey, 14, 2 ).stats().count() ).isEqualTo( 0 );  // <cfargument name="n"> (no instance)
+		assertThat( service.spanAt( staticKey, 19, 2 ).stats().count() ).isEqualTo( 0 );  // <cfargument name="x"> (no instance)
 		assertThat( service.spanAt( staticKey, 20, 2 ).stats().count() ).isEqualTo( 0 );  // member sleep
 		assertThat( service.spanAt( staticKey, 3, 38 ).stats().count() ).isEqualTo( 0 );  // threshold default RED
 		assertThat( service.lineAt( staticKey, 7 ).covered() ).isTrue();
 		assertThat( service.lineAt( staticKey, 7 ).count() ).isEqualTo( 1 );
 		assertThat( service.lineAt( staticKey, 11 ).covered() ).isFalse();
+		assertThat( service.lineAt( staticKey, 14 ).covered() ).isFalse();
+		assertThat( service.lineAt( staticKey, 19 ).covered() ).isFalse();
 		assertThat( service.lineAt( staticKey, 20 ).covered() ).isFalse();
 
 		// ---- ProfilerGhostTag.cfc : compiled but NEVER run -> ALL spans RED ----

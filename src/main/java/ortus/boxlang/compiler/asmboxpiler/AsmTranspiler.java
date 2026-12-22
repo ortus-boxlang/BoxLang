@@ -986,37 +986,8 @@ public class AsmTranspiler extends Transpiler {
 				// BoxComponent is EXCLUDED — its transformer marks the tag's atomic SHELL
 				// itself (head + interstitials + closing `>`), so the generic per-node mark
 				// here would double-count the tag head.
-				if ( isProfilingEnabled() && node.getPosition() != null && ! ( node instanceof BoxStaticInitializer ) ) {
-					long	packed	= ( ( long ) node.getPosition().getStart().getLine() << 32 )
-					    | ( node.getPosition().getStart().getColumn() & 0xFFFFFFFFL );
-					int		spanId	= getSpanId( packed );
-					if ( spanId >= 0 && !isShellSelfMarked( spanId ) ) {
-						// If this span heads an atomic shell group (a declaration
-						// shell split at lazy defaults), batch the ENTIRE group into
-						// one varargs mark call — the whole shell runs atomically, so
-						// one probe-charging interval and one count increment for all
-						// its fragments. The lazy-default spans are NOT in the group
-						// (they run later at call time).
-						int[] group = takeSpanGroup( spanId );
-						if ( group != null ) {
-							// Batch-mark the whole group in ONE varargs call — but SKIP any
-							// member whose mark this compilation already emitted elsewhere
-							// (a fragment may be anchored by a node of its own, e.g. the
-							// tail of a call-shaped condition). Without the filter such a
-							// member would be counted twice.
-							java.util.List<Integer> fresh = new java.util.ArrayList<>();
-							for ( int member : group ) {
-								if ( claimSpanMark( member ) ) {
-									fresh.add( member );
-								}
-							}
-							if ( !fresh.isEmpty() ) {
-								nodes.addAll( 0, emitMarkVarargs( fresh.stream().mapToInt( Integer::intValue ).toArray() ) );
-							}
-						} else if ( claimSpanMark( spanId ) ) {
-							nodes.addAll( 0, emitMark( spanId ) );
-						}
-					}
+				if ( !isOwnSpanMarkSuppressed( node ) ) {
+					nodes.addAll( 0, emitOwnSpanMark( node ) );
 				}
 
 				// A DividerNode marks a statement boundary the method splitter may cut at.
