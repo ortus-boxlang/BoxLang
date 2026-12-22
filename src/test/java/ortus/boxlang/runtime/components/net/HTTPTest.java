@@ -456,6 +456,24 @@ public class HTTPTest {
 		assertThat( ( String ) body ).isEqualTo( "Hello world!" );
 	}
 
+	/**
+	 * Verifies that downloaded text retains its response charset when the request uses another charset.
+	 *
+	 * @param wmRuntimeInfo the WireMock server configuration
+	 */
+	@DisplayName( "Text downloads use the response charset" )
+	@Test
+	public void testTextFileUsesResponseCharset( WireMockRuntimeInfo wmRuntimeInfo ) {
+		byte[] responseBytes = new byte[] { ( byte ) 0xe9 };
+		stubFor( get( "/encoded-text" ).willReturn( ok()
+		    .withHeader( "Content-Type", "text/plain; charset=ISO-8859-1" )
+		    .withBody( responseBytes ) ) );
+		instance.executeSource( String.format( """
+		                                       bx:http url="%s" charset="UTF-8" path="src/test/resources/tmp/http_tests" file="encoded-text.txt" {}
+		                                       """, wmRuntimeInfo.getHttpBaseUrl() + "/encoded-text" ), context );
+		assertThat( FileSystemUtil.readBinary( "src/test/resources/tmp/http_tests/encoded-text.txt" ) ).isEqualTo( responseBytes );
+	}
+
 	@DisplayName( "It can write out a binary file using the file name in the disposition header" )
 	@Test
 	public void testBinaryFileWrite( WireMockRuntimeInfo wmRuntimeInfo ) {
@@ -1054,6 +1072,167 @@ public class HTTPTest {
 
 		Assertions.assertTrue( httpResult.containsKey( Key.fileContent ) );
 		assertThat( httpResult.get( Key.fileContent ) ).isEqualTo( "{\"success\": true }" );
+	}
+
+	/**
+	 * Verifies URL parameter encoding is independent of the component's URL encoding setting.
+	 *
+	 * @param wmRuntimeInfo the WireMock server configuration
+	 */
+	@DisplayName( "URL parameter encoding is independent of component URL encoding" )
+	@Test
+	public void testEncodeUrlPrecedence( WireMockRuntimeInfo wmRuntimeInfo ) {
+		String[][] cases = {
+		    { "", "", "a%252Fb%2526c" },
+		    { "encodeUrl=true", "", "a%252Fb%2526c" },
+		    { "encodeUrl=false", "", "a%252Fb%2526c" },
+		    { "encodeUrl=true", "encoded=true", "a%252Fb%2526c" },
+		    { "encodeUrl=true", "encoded=false", "a%2Fb%26c" },
+		    { "encodeUrl=false", "encoded=true", "a%252Fb%2526c" },
+		    { "encodeUrl=false", "encoded=false", "a%2Fb%26c" }
+		};
+
+		for ( String[] testCase : cases ) {
+			String expectedUrl = "/encoding?existing=one&q=" + testCase[ 2 ] + "&q=second";
+			stubFor( get( urlEqualTo( expectedUrl ) ).willReturn( ok() ) );
+			instance.executeSource( String.format( """
+			                                       bx:http url="%s" %s {
+			                                           bx:httpparam type="url" name="q" value="a%%2Fb%%26c" %s;
+			                                           bx:httpparam type="url" name="q" value="second";
+			                                       }
+			                                       result = bxhttp;
+			                                       """, wmRuntimeInfo.getHttpBaseUrl() + "/encoding?existing=one", testCase[ 0 ], testCase[ 1 ] ), context );
+			assertThat( variables.getAsStruct( result ).get( Key.statusCode ) ).isEqualTo( 200 );
+			assertThat( variables.getAsStruct( result ).getAsStruct( Key.request ).getAsString( Key.URL ) )
+			    .isEqualTo( wmRuntimeInfo.getHttpBaseUrl() + expectedUrl );
+		}
+	}
+
+	/**
+	 * Verifies that URL encoding preserves query delimiters and existing percent escapes.
+	 *
+	 * @param wmRuntimeInfo the WireMock server configuration
+	 */
+	@DisplayName( "URL encoding preserves query delimiters and existing escapes" )
+	@Test
+	public void testEncodeUrlOriginalUrl( WireMockRuntimeInfo wmRuntimeInfo ) {
+		stubFor( get( urlEqualTo( "/encoded%20path?q=hello%20world&other=a%2Fb&token=abc==&next=a?b&percent=50%25&unicode=%C3%A9" ) )
+		    .willReturn( ok() ) );
+		for ( String attribute : new String[] { "", "encodeUrl=true" } ) {
+			instance.executeSource(
+			    String.format( """
+			                   bx:http encodeURL="true" url="%s" %s {}
+			                   result = bxhttp;
+			                   """, wmRuntimeInfo.getHttpBaseUrl() + "/encoded path?q=hello world&other=a%2Fb&token=abc==&next=a?b&percent=50%&unicode="
+			        + ( char ) 0x00e9, attribute ),
+			    context );
+			assertThat( variables.getAsStruct( result ).get( Key.statusCode ) ).isEqualTo( 200 );
+		}
+	}
+
+	/**
+	 * Verifies that URL encoding preserves the allowed punctuation in both path and query.
+	 *
+	 * @param wmRuntimeInfo the WireMock server configuration
+	 */
+	@DisplayName( "URL encoding preserves allowed punctuation and encodes brackets" )
+	@Test
+	public void testEncodeUrlPreservesAllowedPunctuation( WireMockRuntimeInfo wmRuntimeInfo ) {
+		String encodedRequestPath = "/encoding/-_.!~*'()/%5Bitem%5D?value=-_.!~*'()%5Bitem%5D";
+		stubFor( get( urlEqualTo( encodedRequestPath ) ).willReturn( ok() ) );
+
+		String requestUrl = wmRuntimeInfo.getHttpBaseUrl()
+		    + "/encoding/-_.!~*'()/[item]?value=-_.!~*'()[item]";
+		instance.executeSource( String.format( """
+		                                       bx:http encodeURL="true" url="%s" {}
+		                                       result = bxhttp;
+		                                       """, requestUrl ), context );
+
+		IStruct httpResult = variables.getAsStruct( result );
+		assertThat( httpResult.get( Key.statusCode ) ).isEqualTo( 200 );
+		assertThat( httpResult.getAsStruct( Key.request ).getAsString( Key.URL ) )
+		    .isEqualTo( wmRuntimeInfo.getHttpBaseUrl()
+		        + "/encoding/-_.!~*'()/%5Bitem%5D?value=-_.!~*'()%5Bitem%5D" );
+	}
+
+	/**
+	 * Verifies that disabling URL encoding preserves valid escapes and does not repair invalid spaces.
+	 *
+	 * @param wmRuntimeInfo the WireMock server configuration
+	 */
+	@DisplayName( "Default encodeURL setting leaves the original URL unchanged" )
+	@Test
+	public void testEncodeUrlDisabled( WireMockRuntimeInfo wmRuntimeInfo ) {
+		stubFor( get( urlEqualTo( "/encoded%20path?q=a%2Fb&token=abc==" ) ).willReturn( ok() ) );
+		instance.executeSource( String.format( """
+		                                       bx:http url="%s" {}
+		                                       result = bxhttp;
+		                                       """, wmRuntimeInfo.getHttpBaseUrl() + "/encoded%20path?q=a%2Fb&token=abc==" ), context );
+		assertThat( variables.getAsStruct( result ).get( Key.statusCode ) ).isEqualTo( 200 );
+
+		instance.executeSource( String.format( """
+		                                       bx:http url="%s" {}
+		                                       result = bxhttp;
+		                                       """, wmRuntimeInfo.getHttpBaseUrl() + "/invalid path" ), context );
+		assertThat( variables.getAsStruct( result ).getAsString( Key.errorDetail ) ).contains( "URISyntaxException" );
+	}
+
+	/**
+	 * Verifies the request builder still encodes URL parameters when no component supplies a default.
+	 *
+	 * @param wmRuntimeInfo the WireMock server configuration
+	 */
+	@DisplayName( "Direct requests encode URL parameters by default" )
+	@Test
+	public void testEncodeUrlDirectRequestDefault( WireMockRuntimeInfo wmRuntimeInfo ) {
+		stubFor( get( urlEqualTo( "/encoding-direct?q=a%252Fb" ) ).willReturn( ok() ) );
+		instance.executeSource( String.format( """
+		                                       client = getBoxRuntime().getHttpService().getOrBuildClient(
+		                                           "HTTP/2", false, 938, null, null, null, null, null, null
+		                                       );
+		                                       result = client.newRequest( "%s", getBoxContext() )
+		                                           .params( [ { type: "url", name: "q", value: "a%%2Fb" } ] )
+		                                           .send();
+		                                       """, wmRuntimeInfo.getHttpBaseUrl() + "/encoding-direct" ), context );
+		assertThat( variables.getAsStruct( result ).get( Key.statusCode ) ).isEqualTo( 200 );
+	}
+
+	/**
+	 * Verifies that disabling URL encoding does not change form field encoding.
+	 *
+	 * @param wmRuntimeInfo the WireMock server configuration
+	 */
+	@DisplayName( "URL encoding setting does not affect form fields" )
+	@Test
+	public void testEncodeUrlDoesNotChangeFormFields( WireMockRuntimeInfo wmRuntimeInfo ) {
+		stubFor( post( "/encoding-form" )
+		    .withRequestBody( equalTo( "q=a%26b" ) )
+		    .willReturn( ok() ) );
+		instance.executeSource( String.format( """
+		                                       bx:http method="POST" url="%s" encodeUrl=false {
+		                                           bx:httpparam type="formfield" name="q" value="a&b";
+		                                       }
+		                                       result = bxhttp;
+		                                       """, wmRuntimeInfo.getHttpBaseUrl() + "/encoding-form" ), context );
+		assertThat( variables.getAsStruct( result ).get( Key.statusCode ) ).isEqualTo( 200 );
+	}
+
+	/**
+	 * Verifies that URL parameter values with spaces, reserved characters, and Unicode are encoded.
+	 *
+	 * @param wmRuntimeInfo the WireMock server configuration
+	 */
+	@DisplayName( "URL parameter encoding handles special characters" )
+	@Test
+	public void testEncodeUrlSpecialCharacters( WireMockRuntimeInfo wmRuntimeInfo ) {
+		stubFor( get( urlEqualTo( "/encoding-special?q=hello%20%26%2F%2B%C3%A9" ) ).willReturn( ok() ) );
+		instance.executeSource( String.format( """
+		                                       bx:http url="%s" encodeUrl=true {
+		                                           bx:httpparam type="url" name="q" value="hello &/+%s";
+		                                       }
+		                                       result = bxhttp;
+		                                       """, wmRuntimeInfo.getHttpBaseUrl() + "/encoding-special", ( char ) 0x00e9 ), context );
+		assertThat( variables.getAsStruct( result ).get( Key.statusCode ) ).isEqualTo( 200 );
 	}
 
 	@DisplayName( "Will not double encode params when encoded is set to false on a URL param" )
