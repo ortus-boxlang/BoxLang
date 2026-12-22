@@ -271,7 +271,10 @@ public class TaskClusterClaim {
 			}
 			try {
 				long			intervalSeconds	= 5;
-				ClusterService	cluster			= getClusterServiceOrNull();
+				ClusterService	cluster			= claimClusterOrNull();
+				if ( cluster == null ) {
+					cluster = getClusterServiceOrNull();
+				}
 				if ( cluster != null && cluster.getConfig() != null ) {
 					intervalSeconds = Math.max( 1, Math.min( cluster.getConfig().heartbeatSeconds, 30 ) );
 				}
@@ -1195,6 +1198,21 @@ public class TaskClusterClaim {
 			// waiting for this task to fire again.
 			cluster.trackRunFinished( schedulerNameOf( task ), task.getName(), occurrence, status );
 		}
+	}
+
+	/**
+	 * The cluster of a currently-held claim, if any. A claim carries the cluster it was acquired through,
+	 * which may be a test or embedder-supplied {@link ClusterService} rather than the runtime's global one.
+	 *
+	 * @return a held claim's cluster, or null when nothing is held
+	 */
+	private static ClusterService claimClusterOrNull() {
+		for ( Claim claim : HELD_RUNS.values() ) {
+			if ( claim.cluster != null ) {
+				return claim.cluster;
+			}
+		}
+		return null;
 	}
 
 	/**
