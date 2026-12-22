@@ -1103,6 +1103,8 @@ public class HTTPTest {
 			                                       result = bxhttp;
 			                                       """, wmRuntimeInfo.getHttpBaseUrl() + "/encoding?existing=one", testCase[ 0 ], testCase[ 1 ] ), context );
 			assertThat( variables.getAsStruct( result ).get( Key.statusCode ) ).isEqualTo( 200 );
+			assertThat( variables.getAsStruct( result ).getAsStruct( Key.request ).getAsString( Key.URL ) )
+			    .isEqualTo( wmRuntimeInfo.getHttpBaseUrl() + expectedUrl );
 		}
 	}
 
