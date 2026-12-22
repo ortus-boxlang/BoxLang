@@ -97,7 +97,7 @@ public class HTTP extends Component {
 		    new Attribute( Key.connectionTimeout, "numeric", BoxHttpClient.DEFAULT_CONNECTION_TIMEOUT ),
 		    new Attribute( Key.redirect, "boolean", true ),
 		    new Attribute( Key.resolveUrl, "boolean", false ),
-		    new Attribute( Key.encodeUrl, "boolean", true, Set.of( Validator.TYPE ) ),
+		    new Attribute( Key.encodeUrl, "boolean", false, Set.of( Validator.TYPE ) ),
 		    // Request settings
 		    new Attribute( Key.method, "string", "GET", Set.of(
 		        Validator.REQUIRED,
@@ -366,7 +366,7 @@ public class HTTP extends Component {
 	 *
 	 * @attribute.resolveUrl Whether to resolve relative URLs before making the request. Default is false.
 	 *
-	 * @attribute.encodeUrl Whether to URL-encode the query string parameters. Default is true.
+	 * @attribute.encodeUrl Whether to encode unsafe characters in the URL attribute, preserving URL delimiters and existing escapes. Does not affect HTTPParam encoding. Default is false.
 	 *
 	 * @attribute.method The HTTP method to use. One of GET, POST, PUT, DELETE, HEAD, TRACE, OPTIONS, PATCH. Default is GET. Required.
 	 *
@@ -559,6 +559,7 @@ public class HTTP extends Component {
 		    .userAgent( attributes.getAsString( Key.userAgent ) )
 		    // Are we multipart?
 		    .multipart( attributes.getAsBoolean( Key.multipart ) )
+		    .encodeUrl( attributes.getAsBoolean( Key.encodeUrl ) )
 		    // HTTP Params
 		    .params( executionState.getAsArray( Key.HTTPParams ) )
 		    // Outputs if any

@@ -51,6 +51,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import ortus.boxlang.runtime.BoxRuntime;
@@ -58,9 +59,9 @@ import ortus.boxlang.runtime.async.BoxFuture;
 import ortus.boxlang.runtime.dynamic.Attempt;
 import ortus.boxlang.runtime.dynamic.casters.ArrayCaster;
 import ortus.boxlang.runtime.dynamic.casters.BooleanCaster;
-import ortus.boxlang.runtime.dynamic.casters.FunctionCaster;
 import ortus.boxlang.runtime.dynamic.casters.CastAttempt;
 import ortus.boxlang.runtime.dynamic.casters.DoubleCaster;
+import ortus.boxlang.runtime.dynamic.casters.FunctionCaster;
 import ortus.boxlang.runtime.dynamic.casters.IntegerCaster;
 import ortus.boxlang.runtime.dynamic.casters.NumberCaster;
 import ortus.boxlang.runtime.dynamic.casters.StringCaster;
@@ -91,6 +92,10 @@ import ortus.boxlang.runtime.util.ZipUtil;
  * and handling responses.
  */
 public class BoxHttpClient {
+
+	/** Matches URL characters requiring encoding while preserving delimiters and existing percent escapes. */
+	private static final Pattern										URL_UNSAFE_CHARACTERS		= Pattern
+	    .compile( "%(?![0-9A-Fa-f]{2})|[^A-Za-z0-9\\-._~:/?#\\[\\]@!$&'()*+,;=%]+" );
 
 	/**
 	 * ------------------------------------------------------------------------------
@@ -575,6 +580,8 @@ public class BoxHttpClient {
 		private boolean											isBinaryNever		= false;
 		// Parameters and body
 		private ortus.boxlang.runtime.types.Array				params				= new ortus.boxlang.runtime.types.Array();
+		/** Whether the original request URL is encoded. */
+		private boolean											encodeUrl			= false;
 		// Multi part mode
 		private boolean											multipart			= false;
 
@@ -819,6 +826,18 @@ public class BoxHttpClient {
 		 */
 		public BoxHttpRequest multipart( boolean multipart ) {
 			this.multipart = multipart;
+			return this;
+		}
+
+		/**
+		 * Sets whether to encode the original request URL.
+		 *
+		 * @param encodeUrl whether to encode the original request URL
+		 *
+		 * @return this builder for chaining
+		 */
+		public BoxHttpRequest encodeUrl( boolean encodeUrl ) {
+			this.encodeUrl = encodeUrl;
 			return this;
 		}
 
@@ -1934,9 +1953,22 @@ public class BoxHttpClient {
 		 * @throws IOException
 		 */
 		private BoxHttpRequest prepareRequest() throws URISyntaxException, IOException {
+			String requestUrl = this.url;
+			if ( this.encodeUrl ) {
+				int	schemeEnd		= requestUrl.indexOf( "://" );
+				int	authorityEnd	= requestUrl.length();
+				for ( char delimiter : new char[] { '/', '?', '#' } ) {
+					int position = requestUrl.indexOf( delimiter, schemeEnd < 0 ? 0 : schemeEnd + 3 );
+					if ( position >= 0 ) {
+						authorityEnd = Math.min( authorityEnd, position );
+					}
+				}
+				requestUrl = requestUrl.substring( 0, authorityEnd ) + URL_UNSAFE_CHARACTERS.matcher( requestUrl.substring( authorityEnd ) )
+				    .replaceAll( match -> EncryptionUtil.urlEncode( match.group(), StandardCharsets.UTF_8 ) );
+			}
 			// Setup Request Builders
 			HttpRequest.Builder			requestBuilder	= HttpRequest.newBuilder();
-			URIBuilder					uriBuilder		= new URIBuilder( this.url );
+			URIBuilder					uriBuilder		= new URIBuilder( requestUrl );
 			HttpRequest.BodyPublisher	bodyPublisher	= null;
 			List<IStruct>				formFields		= new ArrayList<>();
 			List<IStruct>				files			= new ArrayList<>();
@@ -2866,7 +2898,8 @@ public class BoxHttpClient {
 			// Determine binary response handling
 			byte[] responseBytes = response.body();
 			this.receivedBytes = responseBytes == null ? 0 : responseBytes.length;
-			Object responseBody = null;
+			Object	responseBody	= null;
+			String	responseCharset	= this.charset;
 
 			// Process body if not null
 			if ( responseBytes != null && responseBytes.length > 0 ) {
@@ -2888,8 +2921,7 @@ public class BoxHttpClient {
 				}
 
 				// Determine if response should be treated as binary
-				Boolean	isBinaryContentType	= FileSystemUtil.isBinaryMimeType( contentType );
-				String	charset				= null;
+				Boolean isBinaryContentType = FileSystemUtil.isBinaryMimeType( contentType );
 				if ( ( this.isBinaryRequest || isBinaryContentType ) && !this.isBinaryNever ) {
 					responseBody = responseBytes;
 				} else if ( this.isBinaryNever && isBinaryContentType ) {
@@ -2897,17 +2929,17 @@ public class BoxHttpClient {
 					    "The response is a binary type, but the getAsBinary attribute was set to 'never'" );
 				} else {
 					// Extract charset from Content-Type or use default
-					charset = HttpResponseHelper.extractCharset( contentType );
-					if ( charset == null ) {
-						charset = this.charset;
+					responseCharset = HttpResponseHelper.extractCharset( contentType );
+					if ( responseCharset == null ) {
+						responseCharset = this.charset;
 					}
 					// Validate charset before using
 					try {
-						responseBody = new String( responseBytes, Charset.forName( charset ) );
+						responseBody = new String( responseBytes, Charset.forName( responseCharset ) );
 					} catch ( Exception e ) {
-						logger.warn( "Invalid charset '{}', falling back to default: {}", charset, DEFAULT_CHARSET );
+						logger.warn( "Invalid charset '{}', falling back to default: {}", responseCharset, DEFAULT_CHARSET );
 						responseBody	= new String( responseBytes, Charset.forName( DEFAULT_CHARSET ) );
-						charset			= DEFAULT_CHARSET;
+						responseCharset	= DEFAULT_CHARSET;
 					}
 				}
 			}
@@ -2921,7 +2953,7 @@ public class BoxHttpClient {
 
 				// Write the file based on response body type (or empty file if no body)
 				if ( responseBody instanceof String responseString ) {
-					FileSystemUtil.write( destinationPath, responseString, this.charset, true );
+					FileSystemUtil.write( destinationPath, responseString, responseCharset, true );
 				} else if ( responseBody instanceof byte[] bodyBytes ) {
 					FileSystemUtil.write( destinationPath, bodyBytes, true );
 				} else {

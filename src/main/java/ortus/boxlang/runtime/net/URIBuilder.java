@@ -108,9 +108,9 @@ public class URIBuilder {
 	 * @throws URISyntaxException if the provided string is not a valid URI
 	 */
 	public URIBuilder( @NonNull String string ) throws URISyntaxException {
-		String[] pathParts = string.split( "\\?" );
+		String[] pathParts = string.split( "\\?", 2 );
 		this.basePath		= string = pathParts[ 0 ];
-		this.queryParams	= pathParts.length > 1
+		this.queryParams	= pathParts.length > 1 && !pathParts[ 1 ].isEmpty()
 		    ? parseQueryString( pathParts[ 1 ] )
 		    : new ArrayList<NameValuePair>();
 	}
@@ -250,8 +250,8 @@ public class URIBuilder {
 	private List<NameValuePair> parseQueryString( String queryString ) {
 		ArrayList<NameValuePair> newPairs = new ArrayList<>();
 		if ( queryString != null ) {
-			for ( String pair : queryString.split( "&" ) ) {
-				String[] nameAndValue = pair.split( "=" );
+			for ( String pair : queryString.split( "&", -1 ) ) {
+				String[] nameAndValue = pair.split( "=", 2 );
 				newPairs.add( NameValuePair.fromNativeArray( nameAndValue ) );
 			}
 		}

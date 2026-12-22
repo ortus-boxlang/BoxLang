@@ -100,7 +100,7 @@ public class HTTPParam extends Component {
 	 * 
 	 * @attribute.file The path to the file (required for file type)
 	 * 
-	 * @attribute.encoded Whether the value is URL encoded. Applies to CGI Params and Form Fields (default: false). If passed as false to a URL param, it will bypass the default encoding that occurs.
+	 * @attribute.encoded Whether to encode the value. URL parameters and URL-encoded form fields default to true; CGI parameters default to false. Independent of the HTTP component's encodeUrl setting.
 	 * 
 	 * @attribute.mimetype The MIME type of the file (only used for file type, default: application/octet-stream)
 	 */
