@@ -166,8 +166,24 @@ public class DataNavigator {
 		private record SliceSegment( Integer start, Integer end ) {
 		}
 
-		/** Filter applied to array elements: {@code [?(@.key op value)]} */
-		private record FilterSegment( String key, String op, Object value ) {
+		/**
+		 * Filter applied to array elements: {@code [?(@.key op value)]}, optionally combined with {@code &&} and {@code ||}.
+		 * An element passes when every condition of at least one group passes ({@code &&} binds tighter than {@code ||}).
+		 *
+		 * @param anyOf The groups of conditions joined by {@code ||}; each group holds the conditions joined by {@code &&}
+		 */
+		private record FilterSegment( List<List<FilterCondition>> anyOf ) {
+		}
+
+		/**
+		 * One condition of a filter: {@code @.key op value}, {@code @.key} (the key exists) or {@code !@.key} (the key does not exist).
+		 *
+		 * @param key     The key of the element to test, without the {@code @.} prefix
+		 * @param op      The operator: {@code ==}, {@code !=}, {@code >}, {@code >=}, {@code <}, {@code <=} or {@code exists}
+		 * @param value   The literal to compare with, or {@code null} for {@code exists}
+		 * @param negated Whether an {@code exists} condition is negated ({@code !@.key})
+		 */
+		private record FilterCondition( String key, String op, Object value, boolean negated ) {
 		}
 
 		/** All values of a struct or all elements of an array: {@code .*} or {@code [*]} */
@@ -200,6 +216,17 @@ public class DataNavigator {
 		}
 
 		/**
+		 * Construct a navigator scoped to a segment of a data structure. Used by {@link #from(String...)}.
+		 *
+		 * @param data    The root data structure
+		 * @param segment The segment that navigation starts from
+		 */
+		private Navigator( IStruct data, IStruct segment ) {
+			this.config		= data;
+			this.segment	= segment;
+		}
+
+		/**
 		 * --------------------------------------------------------------------------
 		 * Methods
 		 * --------------------------------------------------------------------------
@@ -224,38 +251,36 @@ public class DataNavigator {
 		}
 
 		/**
-		 * Check if a key exists in the data segment and if present execute a consumer.
+		 * Check if an exact key exists in the data segment and if present execute a consumer with its value.
+		 * The key is not interpreted as a path expression, for the check or for the value.
 		 *
-		 * @param key      The key to check for
+		 * @param key      The exact key to check for
 		 * @param consumer The consumer to execute if the key exists
 		 *
 		 * @return The navigator again so you can chain calls
 		 */
 		public Navigator ifPresent( String key, Consumer<Object> consumer ) {
-			IStruct navConfig = this.segment == null ? this.config : this.segment;
-
-			if ( navConfig.containsKey( key ) ) {
-				consumer.accept( get( key ) );
+			if ( this.hasByKey( key ) ) {
+				consumer.accept( this.getByKey( key ) );
 			}
 
 			return this;
 		}
 
 		/**
-		 * Check if a key exists in the data segment and if present execute a consumer.
+		 * Check if an exact key exists in the data segment and if present execute a consumer with its value.
 		 * If the key does not exist then execute the orElse runnable.
+		 * The key is not interpreted as a path expression, for the check or for the value.
 		 *
-		 * @param key      The key to check for
+		 * @param key      The exact key to check for
 		 * @param consumer The consumer to execute if the key exists
 		 * @param orElse   The runnable to execute if the key does not exist
 		 *
 		 * @return The navigator again so you can chain calls
 		 */
 		public Navigator ifPresentOrElse( String key, Consumer<Object> consumer, Runnable orElse ) {
-			IStruct navConfig = this.segment == null ? this.config : this.segment;
-
-			if ( navConfig.containsKey( key ) ) {
-				consumer.accept( get( key ) );
+			if ( this.hasByKey( key ) ) {
+				consumer.accept( this.getByKey( key ) );
 			} else {
 				orElse.run();
 			}
@@ -310,22 +335,24 @@ public class DataNavigator {
 				}
 			}
 
-			IStruct	navConfig	= this.segment == null ? this.config : this.segment;
-			Object	lastResult	= null;
+			IStruct navConfig = this.segment == null ? this.config : this.segment;
 
-			for ( String targetKey : path ) {
+			for ( int i = 0; i < path.length; i++ ) {
 
 				// If the path does not exist then we can't navigate it
-				if ( !navConfig.containsKey( targetKey ) ) {
+				if ( !navConfig.containsKey( path[ i ] ) ) {
 					return false;
 				}
 
 				// Get the item
-				lastResult = navConfig.get( Key.of( targetKey ) );
+				Object lastResult = navConfig.get( Key.of( path[ i ] ) );
 
 				// If the lastResult is a Map then we can navigate it, prep for further iterations
 				if ( lastResult instanceof Map<?, ?> ) {
 					navConfig = StructCaster.cast( lastResult );
+				} else if ( i < path.length - 1 ) {
+					// A key before the last one is not a struct, so the rest of the path cannot exist
+					return false;
 				}
 
 			}
@@ -346,50 +373,65 @@ public class DataNavigator {
 		}
 
 		/**
-		 * Safely navigate the data structure to a segment without blowing up.
+		 * Navigate to a segment of the data structure without blowing up, and return a new navigator scoped to it.
+		 * A single argument that contains {@code .} or {@code [} is treated as a path expression
+		 * (e.g. {@code "boxlang.settings"}, {@code "list[1]"}, {@code "..settings"}).
 		 *
-		 * @param path The path to the object in the data structure. When called with a single argument that contains {@code .} or {@code [}, the argument
+		 * @param path The key or path expression of the segment, relative to this navigator's segment
 		 *
-		 * @return The navigator with the segment set
-		 *         is treated as a path expression (e.g. {@code "boxlang.settings.hello"}, {@code "list[1]"},
+		 * @return A new navigator scoped to the segment; this navigator is unchanged
 		 */
 		public Navigator from( String path ) {
 			return from( new String[] { path } );
 		}
 
 		/**
-		 * Safely navigate the data structure to a segment without blowing up.
-		 * If the path does not exist then a new empty struct is returned as the segment.
+		 * Navigate to a segment of the data structure without blowing up, and return a new navigator scoped to it.
+		 * Navigation starts at this navigator's segment, so calls can be chained: {@code from( "a" ).from( "b" )}.
+		 * A missing or null segment gives a navigator over a new empty struct.
+		 * When called with a single argument that contains {@code .} or {@code [}, the argument is treated as a path expression.
 		 *
-		 * @param path The path to the object in the data structure
+		 * @param path The keys of the segment, or a single path expression, relative to this navigator's segment
 		 *
-		 * @return The navigator with the segment set
+		 * @throws BoxRuntimeException If the segment exists but is not a struct
+		 *
+		 * @return A new navigator scoped to the segment; this navigator is unchanged
 		 */
 		public Navigator from( String... path ) {
-			IStruct	navConfig	= this.config;
-			Object	lastResult	= null;
-
-			for ( String thisPath : path ) {
-
-				// If the path does not exist then we can't navigate it
-				if ( !navConfig.containsKey( thisPath ) ) {
-					lastResult = new Struct();
-				} else {
-					// Get the segment
-					lastResult = navConfig.get( Key.of( thisPath ) );
+			// Single path expression — navigate it like get()
+			if ( path.length == 1 ) {
+				String normalizedPath = normalizePathExpression( path[ 0 ] );
+				if ( isPathExpression( normalizedPath ) ) {
+					return new Navigator( this.config, toSegment( navigateSegments( parsePath( normalizedPath ) ) ) );
 				}
-
-				// If it's not a map/struct then we can't navigate it, blow up
-				if ( ! ( lastResult instanceof Map<?, ?> ) ) {
-					throw new BoxRuntimeException( "The requested segment is not a Struct, but a [" + TypeUtil.getObjectName( lastResult ) + "]" );
-				}
-
-				// Set the navigable segment
-				this.segment	= StructCaster.cast( lastResult );
-				navConfig		= this.segment;
 			}
 
-			return this;
+			IStruct navConfig = this.segment == null ? this.config : this.segment;
+			for ( String thisPath : path ) {
+				navConfig = toSegment( navConfig.containsKey( thisPath ) ? navConfig.get( Key.of( thisPath ) ) : null );
+			}
+
+			return new Navigator( this.config, navConfig );
+		}
+
+		/**
+		 * Turns a value reached by {@link #from(String...)} into a navigable segment.
+		 *
+		 * @param target The value reached, or {@code null} when it is missing
+		 *
+		 * @throws BoxRuntimeException If the value is not a struct
+		 *
+		 * @return The value as a struct, or a new empty struct when it is {@code null}
+		 */
+		private IStruct toSegment( Object target ) {
+			if ( target == null ) {
+				return new Struct();
+			}
+			// If it's not a map/struct then we can't navigate it, blow up
+			if ( ! ( target instanceof Map<?, ?> ) ) {
+				throw new BoxRuntimeException( "The requested segment is not a Struct, but a [" + TypeUtil.getObjectName( target ) + "]" );
+			}
+			return StructCaster.cast( target );
 		}
 
 		/**
@@ -485,20 +527,24 @@ public class DataNavigator {
 			IStruct	navConfig	= this.segment == null ? this.config : this.segment;
 			Object	lastResult	= null;
 
-			for ( String targetKey : key ) {
+			for ( int i = 0; i < key.length; i++ ) {
 
 				// If the path does not exist then we can't navigate it
-				if ( !navConfig.containsKey( targetKey ) ) {
+				if ( !navConfig.containsKey( key[ i ] ) ) {
 					lastResult = null;
 					break;
 				}
 
 				// Get the item
-				lastResult = navConfig.get( Key.of( targetKey ) );
+				lastResult = navConfig.get( Key.of( key[ i ] ) );
 
 				// If the lastResult is a Map then we can navigate it, prep for further iterations
 				if ( lastResult instanceof Map<?, ?> ) {
 					navConfig = StructCaster.cast( lastResult );
+				} else if ( i < key.length - 1 ) {
+					// A key before the last one is not a struct, so the rest of the path cannot exist
+					lastResult = null;
+					break;
 				}
 
 			}
@@ -966,30 +1012,123 @@ public class DataNavigator {
 
 		/**
 		 * Parses the content inside {@code [?( ... )]} into a {@link FilterSegment}.
-		 * Supports operators {@code ==}, {@code !=}, {@code >=}, {@code <=}, {@code >}, {@code <},
-		 * and a bare {@code @.key} existence check.
+		 * Conditions are joined with {@code &&} and {@code ||}; {@code &&} binds tighter and there are no parentheses.
+		 * Operators inside quoted values are ignored.
 		 *
-		 * @param inner The text inside the brackets, e.g. {@code ?(@.active == true)}
+		 * @param inner The text inside the brackets, e.g. {@code ?(@.active == true && @.priority > 2)}
 		 *
 		 * @return The parsed filter segment
 		 */
 		private FilterSegment parseFilter( String inner ) {
 			// Strip "?(" prefix and ")" suffix
-			String		expr	= inner.substring( 2, inner.length() - 1 ).trim();
+			String						expr	= inner.substring( 2, inner.length() - 1 ).trim();
+			List<List<FilterCondition>>	anyOf	= new ArrayList<>();
+			for ( String alternative : splitOutsideQuotes( expr, "||" ) ) {
+				List<FilterCondition> allOf = new ArrayList<>();
+				for ( String condition : splitOutsideQuotes( alternative, "&&" ) ) {
+					allOf.add( parseFilterCondition( condition.trim() ) );
+				}
+				anyOf.add( allOf );
+			}
+			return new FilterSegment( anyOf );
+		}
+
+		/**
+		 * Parses one filter condition: {@code @.key op value}, a bare {@code @.key} existence check, or {@code !@.key}.
+		 * Supports operators {@code ==}, {@code !=}, {@code >=}, {@code <=}, {@code >}, {@code <}.
+		 *
+		 * @param expr The trimmed condition text, e.g. {@code @.active == true}
+		 *
+		 * @return The parsed condition
+		 */
+		private FilterCondition parseFilterCondition( String expr ) {
+			// "!@.key" — the key does not exist
+			if ( expr.startsWith( "!" ) ) {
+				return new FilterCondition( stripCurrentNode( expr.substring( 1 ).trim() ), "exists", null, true );
+			}
 			// Try each operator longest-first to avoid partial matches (>= before >)
-			String[]	ops		= { "==", "!=", ">=", "<=", ">", "<" };
+			String[] ops = { "==", "!=", ">=", "<=", ">", "<" };
 			for ( String op : ops ) {
-				int idx = expr.indexOf( op );
+				int idx = indexOfOutsideQuotes( expr, op );
 				if ( idx > 0 ) {
 					String	keyPart		= expr.substring( 0, idx ).trim();
 					String	valuePart	= expr.substring( idx + op.length() ).trim();
-					String	key			= keyPart.startsWith( "@." ) ? keyPart.substring( 2 ) : keyPart;
-					return new FilterSegment( key, op, parseFilterValue( valuePart ) );
+					return new FilterCondition( stripCurrentNode( keyPart ), op, parseFilterValue( valuePart ), false );
 				}
 			}
 			// No operator — existence check
-			String key = expr.startsWith( "@." ) ? expr.substring( 2 ) : expr;
-			return new FilterSegment( key, "exists", null );
+			return new FilterCondition( stripCurrentNode( expr ), "exists", null, false );
+		}
+
+		/**
+		 * Removes the {@code @.} prefix from a filter key.
+		 *
+		 * @param key The key as written in the filter
+		 *
+		 * @return The key without the {@code @.} prefix
+		 */
+		private String stripCurrentNode( String key ) {
+			return key.startsWith( "@." ) ? key.substring( 2 ) : key;
+		}
+
+		/**
+		 * Finds the first occurrence of a token that is not inside a single- or double-quoted string.
+		 *
+		 * @param text  The text to search
+		 * @param token The token to find
+		 *
+		 * @return The index of the token, or {@code -1} if it does not occur outside quotes
+		 */
+		private int indexOfOutsideQuotes( String text, String token ) {
+			return indexOfOutsideQuotes( text, token, 0 );
+		}
+
+		/**
+		 * Finds the first occurrence of a token at or after {@code from} that is not inside a single- or double-quoted string.
+		 * Quotes are tracked from {@code from}, which must not be inside a quoted string.
+		 *
+		 * @param text  The text to search
+		 * @param token The token to find
+		 * @param from  The index to start searching at
+		 *
+		 * @return The index of the token, or {@code -1} if it does not occur outside quotes
+		 */
+		private int indexOfOutsideQuotes( String text, String token, int from ) {
+			char quote = 0;
+			for ( int i = from; i < text.length(); i++ ) {
+				char c = text.charAt( i );
+				if ( quote != 0 ) {
+					if ( c == quote ) {
+						quote = 0;
+					}
+				} else if ( c == '\'' || c == '"' ) {
+					quote = c;
+				} else if ( text.startsWith( token, i ) ) {
+					return i;
+				}
+			}
+			return -1;
+		}
+
+		/**
+		 * Splits text on a token that is not inside a single- or double-quoted string.
+		 *
+		 * @param text  The text to split
+		 * @param token The separator
+		 *
+		 * @return The parts between the separators, untrimmed
+		 */
+		private List<String> splitOutsideQuotes( String text, String token ) {
+			List<String>	parts	= new ArrayList<>();
+			int				start	= 0;
+			int				idx		= indexOfOutsideQuotes( text, token, start );
+			while ( idx >= 0 ) {
+				parts.add( text.substring( start, idx ) );
+				start	= idx + token.length();
+				idx		= indexOfOutsideQuotes( text, token, start );
+			}
+			parts.add( text.substring( start ) );
+			return parts;
 		}
 
 		/**
@@ -1206,9 +1345,7 @@ public class DataNavigator {
 		}
 
 		/**
-		 * Evaluates a {@link FilterSegment} against a struct element.
-		 * Supported operators: {@code ==}, {@code !=}, {@code >}, {@code >=}, {@code <}, {@code <=},
-		 * and {@code exists} (bare key check).
+		 * Evaluates a {@link FilterSegment} against a struct element: every condition of at least one group must pass.
 		 *
 		 * @param struct The struct element to test
 		 * @param fs     The filter descriptor
@@ -1216,21 +1353,59 @@ public class DataNavigator {
 		 * @return {@code true} if the element satisfies the filter
 		 */
 		private boolean matchesFilter( IStruct struct, FilterSegment fs ) {
-			if ( "exists".equals( fs.op() ) )
-				return struct.containsKey( fs.key() );
-			if ( !struct.containsKey( fs.key() ) )
+			for ( List<FilterCondition> allOf : fs.anyOf() ) {
+				boolean passes = true;
+				for ( FilterCondition condition : allOf ) {
+					if ( !matchesCondition( struct, condition ) ) {
+						passes = false;
+						break;
+					}
+				}
+				if ( passes ) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		/**
+		 * Evaluates one {@link FilterCondition} against a struct element.
+		 * Supported operators: {@code ==}, {@code !=}, {@code >}, {@code >=}, {@code <}, {@code <=},
+		 * and {@code exists} (bare key check, or its negation).
+		 *
+		 * @param struct    The struct element to test
+		 * @param condition The condition
+		 *
+		 * @return {@code true} if the element satisfies the condition
+		 */
+		private boolean matchesCondition( IStruct struct, FilterCondition condition ) {
+			if ( "exists".equals( condition.op() ) )
+				return struct.containsKey( condition.key() ) != condition.negated();
+			if ( !struct.containsKey( condition.key() ) )
 				return false;
-			Object	actual		= struct.get( Key.of( fs.key() ) );
-			Object	expected	= fs.value();
-			return switch ( fs.op() ) {
-				case "==" -> Objects.equals( actual, expected ) || compareValues( actual, expected ) == 0;
-				case "!=" -> !Objects.equals( actual, expected );
+			Object	actual		= struct.get( Key.of( condition.key() ) );
+			Object	expected	= condition.value();
+			return switch ( condition.op() ) {
+				case "==" -> isEqual( actual, expected );
+				case "!=" -> !isEqual( actual, expected );
 				case ">" -> compareValues( actual, expected ) > 0;
 				case ">=" -> compareValues( actual, expected ) >= 0;
 				case "<" -> compareValues( actual, expected ) < 0;
 				case "<=" -> compareValues( actual, expected ) <= 0;
 				default -> false;
 			};
+		}
+
+		/**
+		 * Filter equality: the same object, or values that compare equal (so the number {@code 3} equals the filter literal {@code 3}).
+		 *
+		 * @param actual   The element's value
+		 * @param expected The filter literal
+		 *
+		 * @return {@code true} if the values are equal
+		 */
+		private boolean isEqual( Object actual, Object expected ) {
+			return Objects.equals( actual, expected ) || compareValues( actual, expected ) == 0;
 		}
 
 		/**
@@ -1259,16 +1434,21 @@ public class DataNavigator {
 		/**
 		 * Parse the file and seed the config as a struct
 		 *
-		 * @param filepath The path to the file
+		 * @param filePath The path to the file
+		 *
+		 * @throws BoxIOException      If the file cannot be read
+		 * @throws BoxRuntimeException If the JSON in the file is not an object
 		 */
 		private void parseFile( Path filePath ) {
 			try {
 				Object rawConfig = JSONUtil.fromJSON(
 				    Files.readString( filePath.toAbsolutePath(), StandardCharsets.UTF_8 )
 				);
-				if ( rawConfig instanceof Map<?, ?> rawMap ) {
-					this.config = Struct.fromMap( rawMap );
+				if ( ! ( rawConfig instanceof Map<?, ?> rawMap ) ) {
+					throw new BoxRuntimeException(
+					    "The JSON data in [" + filePath + "] must be a Map and it's a [" + TypeUtil.getObjectName( rawConfig ) + "]" );
 				}
+				this.config = Struct.fromMap( rawMap );
 			} catch ( IOException e ) {
 				throw new BoxIOException( e );
 			}
