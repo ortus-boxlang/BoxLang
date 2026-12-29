@@ -713,8 +713,8 @@ class XMLTest {
 		            """,
 		    context );
 
-		String first = variables.getAsString( Key.of( "first" ) );
-		String second = variables.getAsString( Key.of( "second" ) );
+		String	first	= variables.getAsString( Key.of( "first" ) );
+		String	second	= variables.getAsString( Key.of( "second" ) );
 		assertThat( first ).contains( "<a>1</a>" );
 		assertThat( first ).doesNotContain( "<root><a>" );
 		assertThat( variables.getAsString( Key.of( "third" ) ) ).isEqualTo( second );
