@@ -679,6 +679,47 @@ class XMLTest {
 
 	}
 
+	@DisplayName( "It does not accumulate whitespace when stringifying already formatted XML" )
+	@Test
+	void testStringificationPreservesExistingWhitespace() {
+		instance.executeSource(
+		    """
+		    xmlObj = xmlParse( '<root>
+		        <a>1</a>
+		        <b>
+		            <c/>
+		        </b>
+		    </root>' );
+		    first = toString( xmlObj );
+		    second = toString( xmlParse( first ) );
+		    third = toString( xmlParse( second ) );
+		            """,
+		    context );
+
+		String first = variables.getAsString( Key.of( "first" ) );
+		assertThat( variables.getAsString( Key.of( "second" ) ) ).isEqualTo( first );
+		assertThat( variables.getAsString( Key.of( "third" ) ) ).isEqualTo( first );
+	}
+
+	@DisplayName( "It formats compact XML once and then preserves that formatting" )
+	@Test
+	void testStringificationFormatsCompactXMLOnlyOnce() {
+		instance.executeSource(
+		    """
+		    xmlObj = xmlParse( '<root><a>1</a><b><c/></b></root>' );
+		    first = toString( xmlObj );
+		    second = toString( xmlParse( first ) );
+		    third = toString( xmlParse( second ) );
+		            """,
+		    context );
+
+		String first = variables.getAsString( Key.of( "first" ) );
+		String second = variables.getAsString( Key.of( "second" ) );
+		assertThat( first ).contains( "<a>1</a>" );
+		assertThat( first ).doesNotContain( "<root><a>" );
+		assertThat( variables.getAsString( Key.of( "third" ) ) ).isEqualTo( second );
+	}
+
 	@DisplayName( "It can clone an node and append it to another xmlObject" )
 	@Test
 	void testNodeCloningAndAppend() {
