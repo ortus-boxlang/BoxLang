@@ -18,7 +18,7 @@
 package TestCases.interop;
 
 /**
- * Test fixture whose getters record calls so tests can verify only the requested getter runs.
+ * Test fixture whose getters record calls so tests can verify only the requested getter runs
  */
 public class GetterSideEffects {
 
