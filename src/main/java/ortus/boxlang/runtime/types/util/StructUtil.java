@@ -17,6 +17,7 @@
  */
 package ortus.boxlang.runtime.types.util;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.AbstractMap;
@@ -29,6 +30,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
@@ -39,14 +41,20 @@ import java.util.stream.Stream;
 import ortus.boxlang.runtime.context.RequestBoxContext;
 import ortus.boxlang.runtime.BoxRuntime;
 import ortus.boxlang.runtime.async.executors.BoxExecutor;
+import ortus.boxlang.runtime.bifs.global.decision.IsArray;
+import ortus.boxlang.runtime.bifs.global.decision.IsObject;
+import ortus.boxlang.runtime.bifs.global.decision.IsSimpleValue;
 import ortus.boxlang.runtime.context.IBoxContext;
 import ortus.boxlang.runtime.context.ThreadBoxContext;
+import ortus.boxlang.runtime.dynamic.Attempt;
 import ortus.boxlang.runtime.dynamic.casters.ArrayCaster;
 import ortus.boxlang.runtime.dynamic.casters.BooleanCaster;
 import ortus.boxlang.runtime.dynamic.casters.CastAttempt;
 import ortus.boxlang.runtime.dynamic.casters.NumberCaster;
 import ortus.boxlang.runtime.dynamic.casters.StringCaster;
 import ortus.boxlang.runtime.dynamic.casters.StructCaster;
+import ortus.boxlang.runtime.dynamic.casters.StructCasterLoose;
+import ortus.boxlang.runtime.interop.DynamicInteropService;
 import ortus.boxlang.runtime.interop.DynamicObject;
 import ortus.boxlang.runtime.operators.Compare;
 import ortus.boxlang.runtime.operators.StringCompare;
@@ -55,6 +63,7 @@ import ortus.boxlang.runtime.services.AsyncService;
 import ortus.boxlang.runtime.types.Array;
 import ortus.boxlang.runtime.types.Function;
 import ortus.boxlang.runtime.types.IStruct;
+import ortus.boxlang.runtime.types.NullValue;
 import ortus.boxlang.runtime.types.Struct;
 import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
 import ortus.boxlang.runtime.util.EncryptionUtil;
@@ -1533,6 +1542,124 @@ public class StructUtil {
 		}
 
 		return thisResult;
+	}
+
+	/**
+	 * Looks up a single key on an object without converting the whole object to a struct.
+	 * Only the matching public field or no-argument getter is read, so unrelated getters never run.
+	 * Key matching is case-insensitive to mirror struct key lookup. Found null values are wrapped
+	 * in {@link NullValue}, so use {@link Struct#unWrapNull(Object)} to unwrap them.
+	 *
+	 * <p>
+	 * A found null value is returned as a present attempt holding a {@link NullValue}, so callers must
+	 * check {@code isPresent()} to tell "key missing" apart from "key present with null" and then call
+	 * {@link Struct#unWrapNull(Object)} on a present value before returning it. Never wrap the raw value
+	 * with {@code Attempt.of(value)} without that null check, or a null-valued key will look missing.
+	 *
+	 * @param object  The object to inspect
+	 * @param key     The key to look up
+	 * @param context The context to use for invoking a getter
+	 *
+	 * @return An attempt that is present (possibly holding a {@link NullValue} when the value is null) if the key was found,
+	 *         or empty if it was not
+	 */
+	public static Attempt<Object> lookupObjectKey( Object object, Key key, IBoxContext context ) {
+		if ( object == null ) {
+			return Attempt.empty();
+		}
+		object = DynamicObject.unWrap( object );
+
+		// Struct caster calls Exception Util, which calls us, so avoid a stack overflow here
+		if ( object instanceof Throwable ) {
+			return Attempt.empty();
+		}
+
+		// Only objects that the loose struct caster would convert are eligible
+		boolean eligible = StructCasterLoose.extraLooseStructCasting
+		    ? !( IsArray.isNativeArrayOrList( object ) || IsSimpleValue.isSimpleValue( object ) )
+		    : IsObject.isObject( object );
+		if ( !eligible ) {
+			return Attempt.empty();
+		}
+
+		String			keyName		= key.getName();
+		DynamicObject	dynObject	= DynamicObject.of( object );
+
+		// Static getters and fields take precedence when the object is a Class, matching objectToStruct()
+		if ( object instanceof Class<?> clazz ) {
+			DynamicObject	classObject	= DynamicObject.of( clazz );
+			Attempt<Object>	getterLookup	= invokeGetter( classObject, keyName, context, true );
+			if ( getterLookup.isPresent() ) {
+				return getterLookup;
+			}
+			Attempt<Object> fieldLookup = readField( classObject, keyName, true );
+			if ( fieldLookup.isPresent() ) {
+				return fieldLookup;
+			}
+		}
+
+		Attempt<Object> getterLookup = invokeGetter( dynObject, keyName, context, false );
+		if ( getterLookup.isPresent() ) {
+			return getterLookup;
+		}
+
+		return readField( dynObject, keyName, false );
+	}
+
+	/**
+	 * Invokes the public, zero-argument getter that matches the requested key, if one exists.
+	 *
+	 * @param dynObject The dynamic object whose target class is searched for the getter
+	 * @param keyName   The struct key to match against a getter's property suffix
+	 * @param context   The context to use for invoking the getter
+	 * @param isStatic  True to look for a static getter, false for an instance getter
+	 *
+	 * @return An attempt containing the getter's return value (a {@link NullValue} when the getter returns null, so check for null before unwrapping), or empty if no matching getter exists
+	 *
+	 * @throws RuntimeException If invoking the getter throws; explicit key access surfaces getter failures
+	 */
+	private static Attempt<Object> invokeGetter( DynamicObject dynObject, String keyName, IBoxContext context, boolean isStatic ) {
+		String getterName = "get" + keyName;
+		Optional<Method> getter = DynamicInteropService.getMethodsAsStream( dynObject.getTargetClass(), true )
+		    .filter( Method.class::isInstance )
+		    .map( Method.class::cast )
+		    .filter( method -> Modifier.isPublic( method.getModifiers() )
+		        && Modifier.isStatic( method.getModifiers() ) == isStatic
+		        && method.getParameterCount() == 0
+		        && method.getName().startsWith( "get" )
+		        && method.getName().equalsIgnoreCase( getterName ) )
+		    .findFirst();
+		if ( getter.isEmpty() ) {
+			return Attempt.empty();
+		}
+		Object value = isStatic
+		    ? dynObject.invokeStatic( context, getter.get().getName() )
+		    : dynObject.invoke( context, getter.get().getName() );
+		return Attempt.of( value == null ? new NullValue() : value );
+	}
+
+	/**
+	 * Reads a public field that matches the requested key, if one exists.
+	 *
+	 * @param dynObject The dynamic object whose target class is searched for the field
+	 * @param keyName   The struct key to match against the field name
+	 * @param isStatic  True to look for a static field, false for an instance field
+	 *
+	 * @return An attempt containing the field's value (a {@link NullValue} when the field is null, so check for null before unwrapping), or empty if no matching field exists
+	 *
+	 * @throws RuntimeException If reading the field throws; explicit key access surfaces field read failures
+	 */
+	private static Attempt<Object> readField( DynamicObject dynObject, String keyName, boolean isStatic ) {
+		Optional<Field> field = dynObject.getFieldsAsStream()
+		    .filter( candidate -> Modifier.isPublic( candidate.getModifiers() )
+		        && Modifier.isStatic( candidate.getModifiers() ) == isStatic
+		        && candidate.getName().equalsIgnoreCase( keyName ) )
+		    .findFirst();
+		if ( field.isEmpty() ) {
+			return Attempt.empty();
+		}
+		Object value = dynObject.getField( field.get().getName() ).orElse( null );
+		return Attempt.of( value == null ? new NullValue() : value );
 	}
 
 	/**

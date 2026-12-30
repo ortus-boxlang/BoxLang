@@ -32,6 +32,7 @@ import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import TestCases.interop.GetterSideEffects;
 import TestCases.interop.InvokeDynamicFields;
 import TestCases.interop.PrivateConstructors;
 import ortus.boxlang.runtime.context.IBoxContext;
@@ -272,6 +273,41 @@ public class DynamicObjectTest {
 		    myInvoker.hasField( "bogus" )
 		).isFalse();
 
+	}
+
+	@DisplayName( "It dereferences a getter key without calling unrelated getters" )
+	@Test
+	void testItDereferencesGetterWithoutCallingUnrelatedGetters() {
+		GetterSideEffects	target	= new GetterSideEffects();
+		DynamicObject		invoker	= DynamicObject.of( target );
+
+		assertThat( invoker.dereference( context, Key.of( "name" ), false ) ).isEqualTo( "luis" );
+		assertThat( target.nameCalls ).isEqualTo( 1 );
+		assertThat( target.otherCalls ).isEqualTo( 0 );
+		assertThat( target.valueCalls ).isEqualTo( 0 );
+	}
+
+	@DisplayName( "It invokes the no-argument getter overload once when dereferencing a key" )
+	@Test
+	void testItDereferencesOverloadedGetterNoArgOverloadOnce() {
+		GetterSideEffects	target	= new GetterSideEffects();
+		DynamicObject		invoker	= DynamicObject.of( target );
+
+		assertThat( invoker.dereference( context, Key.of( "value" ), false ) ).isEqualTo( "no-arg" );
+		assertThat( target.valueCalls ).isEqualTo( 1 );
+		assertThat( target.otherCalls ).isEqualTo( 0 );
+		assertThat( target.nameCalls ).isEqualTo( 0 );
+	}
+
+	@DisplayName( "It dereferences a getter that returns null as a present key" )
+	@Test
+	void testItDereferencesGetterReturningNull() {
+		GetterSideEffects	target	= new GetterSideEffects();
+		DynamicObject		invoker	= DynamicObject.of( target );
+
+		assertThat( invoker.dereference( context, Key.of( "nothing" ), false ) ).isNull();
+		assertThat( target.nothingCalls ).isEqualTo( 1 );
+		assertThat( target.otherCalls ).isEqualTo( 0 );
 	}
 
 	@DisplayName( "It can get all the callable method names of a class" )

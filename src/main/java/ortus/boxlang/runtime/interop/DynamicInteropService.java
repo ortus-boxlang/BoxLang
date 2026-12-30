@@ -54,6 +54,7 @@ import ortus.boxlang.runtime.bifs.MemberDescriptor;
 import ortus.boxlang.runtime.context.ClassBoxContext;
 import ortus.boxlang.runtime.context.IBoxContext;
 import ortus.boxlang.runtime.context.RequestBoxContext;
+import ortus.boxlang.runtime.dynamic.Attempt;
 import ortus.boxlang.runtime.dynamic.IReferenceable;
 import ortus.boxlang.runtime.dynamic.casters.ArrayCaster;
 import ortus.boxlang.runtime.dynamic.casters.BooleanCaster;
@@ -62,7 +63,6 @@ import ortus.boxlang.runtime.dynamic.casters.DateTimeCaster;
 import ortus.boxlang.runtime.dynamic.casters.GenericCaster;
 import ortus.boxlang.runtime.dynamic.casters.KeyCaster;
 import ortus.boxlang.runtime.dynamic.casters.StringCaster;
-import ortus.boxlang.runtime.dynamic.casters.StructCasterLoose;
 import ortus.boxlang.runtime.dynamic.casters.TimeCaster;
 import ortus.boxlang.runtime.dynamic.javaproxy.InterfaceProxyService;
 import ortus.boxlang.runtime.events.BoxEvent;
@@ -98,6 +98,7 @@ import ortus.boxlang.runtime.types.meta.BoxMeta;
 import ortus.boxlang.runtime.types.meta.GenericMeta;
 import ortus.boxlang.runtime.types.util.BooleanRef;
 import ortus.boxlang.runtime.types.util.ObjectRef;
+import ortus.boxlang.runtime.types.util.StructUtil;
 import ortus.boxlang.runtime.types.util.TypeUtil;
 
 /**
@@ -2252,12 +2253,9 @@ public class DynamicInteropService {
 		}
 
 		// For Java objects, we also allow accessing the getName() method as obj.name, etc
-		CastAttempt<IStruct> structAttempt = StructCasterLoose.attempt( targetInstance != null ? targetInstance : targetClass );
-		if ( structAttempt.wasSuccessful() ) {
-			IStruct struct = structAttempt.get();
-			if ( struct.containsKey( name ) ) {
-				return struct.get( name );
-			}
+		Attempt<Object> keyLookup = StructUtil.lookupObjectKey( targetInstance != null ? targetInstance : targetClass, name, context );
+		if ( keyLookup.isPresent() ) {
+			return Struct.unWrapNull( keyLookup.get() );
 		}
 
 		if ( safe ) {
