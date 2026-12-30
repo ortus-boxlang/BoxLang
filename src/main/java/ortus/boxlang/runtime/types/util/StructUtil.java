@@ -1576,7 +1576,7 @@ public class StructUtil {
 
 		// Only objects that the loose struct caster would convert are eligible
 		boolean eligible = StructCasterLoose.extraLooseStructCasting
-		    ? !( IsArray.isNativeArrayOrList( object ) || IsSimpleValue.isSimpleValue( object ) )
+		    ? ! ( IsArray.isNativeArrayOrList( object ) || IsSimpleValue.isSimpleValue( object ) )
 		    : IsObject.isObject( object );
 		if ( !eligible ) {
 			return Attempt.empty();
@@ -1587,7 +1587,7 @@ public class StructUtil {
 
 		// Static getters and fields take precedence when the object is a Class, matching objectToStruct()
 		if ( object instanceof Class<?> clazz ) {
-			DynamicObject	classObject	= DynamicObject.of( clazz );
+			DynamicObject	classObject		= DynamicObject.of( clazz );
 			Attempt<Object>	getterLookup	= invokeGetter( classObject, keyName, context, true );
 			if ( getterLookup.isPresent() ) {
 				return getterLookup;
@@ -1619,8 +1619,8 @@ public class StructUtil {
 	 * @throws RuntimeException If invoking the getter throws; explicit key access surfaces getter failures
 	 */
 	private static Attempt<Object> invokeGetter( DynamicObject dynObject, String keyName, IBoxContext context, boolean isStatic ) {
-		String getterName = "get" + keyName;
-		Optional<Method> getter = DynamicInteropService.getMethodsAsStream( dynObject.getTargetClass(), true )
+		String				getterName	= "get" + keyName;
+		Optional<Method>	getter		= DynamicInteropService.getMethodsAsStream( dynObject.getTargetClass(), true )
 		    .filter( Method.class::isInstance )
 		    .map( Method.class::cast )
 		    .filter( method -> Modifier.isPublic( method.getModifiers() )

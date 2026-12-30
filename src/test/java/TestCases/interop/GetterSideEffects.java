@@ -23,13 +23,13 @@ package TestCases.interop;
 public class GetterSideEffects {
 
 	/** Number of times {@link #getName()} has been called. */
-	public int	nameCalls	= 0;
+	public int	nameCalls		= 0;
 
 	/** Number of times {@link #getOther()} has been called. */
-	public int	otherCalls	= 0;
+	public int	otherCalls		= 0;
 
 	/** Number of times the no-argument {@link #getValue()} has been called. */
-	public int	valueCalls	= 0;
+	public int	valueCalls		= 0;
 
 	/** Number of times {@link #getNothing()} has been called. */
 	public int	nothingCalls	= 0;
