@@ -1225,6 +1225,7 @@ public class Key implements Comparable<Key>, Serializable {
 	public static final Key		shutdownGraceSeconds				= Key.of( "shutdownGraceSeconds" );
 	public static final Key		shutdownInterruptGraceSeconds		= Key.of( "shutdownInterruptGraceSeconds" );
 	public static final Key		sigAlgName							= Key.of( "sigAlgName" );
+	public static final Key		signature							= Key.of( "signature" );
 	public static final Key		simpleName							= Key.of( "simpleName" );
 	public static final Key		size								= Key.of( "size" );
 	public static final Key		sleep								= Key.of( "sleep" );

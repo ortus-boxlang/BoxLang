@@ -200,6 +200,65 @@ public final class EncryptionUtil {
 	private static final String											ERR_KEY_PAIR_GENERATE			= "Could not generate a [%s] key pair.";
 
 	/**
+	 * Algorithms that signatureCreate() and signatureVerify() accept, mapped to the canonical JDK name. A Struct, so lookups are
+	 * case-insensitive.
+	 */
+	public static final IStruct											SIGNATURE_ALGORITHMS			= Struct.of(
+	    Key.of( "Ed25519" ), "Ed25519",
+	    Key.of( "Ed448" ), "Ed448"
+	);
+
+	/**
+	 * The signature algorithm used when none is given.
+	 */
+	public static final String											DEFAULT_SIGNATURE_ALGORITHM		= "Ed25519";
+
+	/**
+	 * The output encodings that signatureCreate() accepts: binary, base64 or hex.
+	 */
+	public static final List<String>									SIGNATURE_ENCODINGS				= List.of( "binary", "base64", "hex" );
+
+	/**
+	 * Matches a string made only of hexadecimal digits, used to tell a hex signature from a base64 one.
+	 */
+	private static final Pattern										HEX_STRING						= Pattern.compile( "^[0-9a-fA-F]+$" );
+
+	/**
+	 * Matches the PEM armor lines and all whitespace, removed to leave the Base64 DER body of a key.
+	 */
+	private static final Pattern										PEM_ARMOR						= Pattern.compile( "-----(BEGIN|END)[^-]*-----|\\s+" );
+
+	/**
+	 * The exception type thrown when a signature key cannot be read or does not fit the algorithm.
+	 */
+	public static final String											ERR_TYPE_INVALID_KEY			= "InvalidKey";
+
+	/**
+	 * The exception type thrown for a signature algorithm that is not supported.
+	 */
+	public static final String											ERR_TYPE_UNSUPPORTED_ALGORITHM	= "UnsupportedAlgorithm";
+
+	/**
+	 * The exception type thrown for an invalid argument, such as an unknown signature encoding.
+	 */
+	public static final String											ERR_TYPE_INVALID_ARGUMENT		= "InvalidArgument";
+
+	/**
+	 * Message for an unsupported signature algorithm: the name given, then the valid names.
+	 */
+	private static final String											ERR_SIGNATURE_ALGORITHM			= "The signature algorithm [%s] is not supported. Valid algorithms are: %s.";
+
+	/**
+	 * Message for an unsupported signature encoding: the name given, then the valid names.
+	 */
+	private static final String											ERR_SIGNATURE_ENCODING			= "The signature encoding [%s] is not supported. Valid encodings are: %s.";
+
+	/**
+	 * Message for a key that cannot be read: private or public, then the algorithm.
+	 */
+	private static final String											ERR_SIGNATURE_KEY				= "The %s key is not a valid [%s] key. Use the PEM or Base64 DER value from generateKeyPair().";
+
+	/**
 	 * Cache of initialized key pair generators, keyed by algorithm plus size or curve
 	 */
 	private static final ConcurrentHashMap<String, KeyPairGenerator>	keyPairGenerators				= new ConcurrentHashMap<>();
@@ -660,6 +719,185 @@ public final class EncryptionUtil {
 		    Key.privatePem, PEM_PRIVATE_HEADER + pemEncoder.encodeToString( privateDer ) + PEM_PRIVATE_FOOTER,
 		    Key.publicPem, PEM_PUBLIC_HEADER + pemEncoder.encodeToString( publicDer ) + PEM_PUBLIC_FOOTER
 		);
+	}
+
+	/**
+	 * Signs data with a private key. Ed25519 and Ed448 are deterministic: the same data and key always give the same signature, and the
+	 * bytes match what OpenSSL's {@code pkeyutl -sign -rawin} produces. The private key is never logged.
+	 *
+	 * @param data       The bytes to sign.
+	 * @param privateKey The private key as PEM (PKCS8) or Base64 PKCS8 DER, as returned by generateKeyPair().
+	 * @param algorithm  The signature algorithm, Ed25519 or Ed448 (case insensitive). Null for Ed25519.
+	 *
+	 * @return The raw signature bytes: 64 for Ed25519, 114 for Ed448.
+	 *
+	 * @throws BoxRuntimeException of type UnsupportedAlgorithm for an unknown algorithm, or InvalidKey for a key that cannot be read or
+	 *                             does not fit the algorithm.
+	 */
+	public static byte[] signatureCreate( byte[] data, String privateKey, String algorithm ) {
+		String		canonical	= signatureAlgorithm( algorithm );
+		PrivateKey	key;
+		try {
+			key = KeyFactory.getInstance( canonical ).generatePrivate( new PKCS8EncodedKeySpec( decodeAsymmetricKey( privateKey ) ) );
+		} catch ( NoSuchAlgorithmException | InvalidKeySpecException | IllegalArgumentException e ) {
+			throw new BoxRuntimeException( String.format( ERR_SIGNATURE_KEY, "private", canonical ), ERR_TYPE_INVALID_KEY, e );
+		}
+		try {
+			java.security.Signature signer = java.security.Signature.getInstance( canonical );
+			signer.initSign( key );
+			signer.update( data );
+			return signer.sign();
+		} catch ( InvalidKeyException e ) {
+			throw new BoxRuntimeException( String.format( ERR_SIGNATURE_KEY, "private", canonical ), ERR_TYPE_INVALID_KEY, e );
+		} catch ( NoSuchAlgorithmException | java.security.SignatureException e ) {
+			throw new BoxRuntimeException( String.format( ERR_SIGNATURE_ALGORITHM, canonical, signatureAlgorithmList() ), ERR_TYPE_UNSUPPORTED_ALGORITHM, e );
+		}
+	}
+
+	/**
+	 * Checks a signature over data with a public key. A signature that does not match, has the wrong length or cannot be decoded is not
+	 * an error: the method returns false. Only a key that cannot be read, or an unknown algorithm, throws.
+	 *
+	 * @param data      The exact bytes that were signed.
+	 * @param signature The raw signature bytes.
+	 * @param publicKey The public key as PEM (X.509 SPKI) or Base64 SPKI DER, as returned by generateKeyPair().
+	 * @param algorithm The signature algorithm, Ed25519 or Ed448 (case insensitive). Null for Ed25519.
+	 *
+	 * @return True when the signature was made over these exact bytes by the private key that matches the public key.
+	 *
+	 * @throws BoxRuntimeException of type UnsupportedAlgorithm for an unknown algorithm, or InvalidKey for a key that cannot be read or
+	 *                             does not fit the algorithm.
+	 */
+	public static boolean signatureVerify( byte[] data, byte[] signature, String publicKey, String algorithm ) {
+		String		canonical	= signatureAlgorithm( algorithm );
+		PublicKey	key;
+		try {
+			key = KeyFactory.getInstance( canonical ).generatePublic( new X509EncodedKeySpec( decodeAsymmetricKey( publicKey ) ) );
+		} catch ( NoSuchAlgorithmException | InvalidKeySpecException | IllegalArgumentException e ) {
+			throw new BoxRuntimeException( String.format( ERR_SIGNATURE_KEY, "public", canonical ), ERR_TYPE_INVALID_KEY, e );
+		}
+		if ( signature == null ) {
+			return false;
+		}
+		java.security.Signature verifier;
+		try {
+			verifier = java.security.Signature.getInstance( canonical );
+			verifier.initVerify( key );
+		} catch ( InvalidKeyException e ) {
+			throw new BoxRuntimeException( String.format( ERR_SIGNATURE_KEY, "public", canonical ), ERR_TYPE_INVALID_KEY, e );
+		} catch ( NoSuchAlgorithmException e ) {
+			throw new BoxRuntimeException( String.format( ERR_SIGNATURE_ALGORITHM, canonical, signatureAlgorithmList() ), ERR_TYPE_UNSUPPORTED_ALGORITHM, e );
+		}
+		try {
+			verifier.update( data );
+			return verifier.verify( signature );
+		} catch ( java.security.SignatureException e ) {
+			// A malformed signature (for example the wrong length) is simply not a valid signature
+			return false;
+		}
+	}
+
+	/**
+	 * Encodes raw signature bytes for signatureCreate(): unchanged for binary, or as a Base64 or lowercase hex string.
+	 *
+	 * @param signature The raw signature bytes.
+	 * @param encoding  binary, base64 or hex (case insensitive). Null for binary.
+	 *
+	 * @return The bytes for binary, otherwise a String.
+	 *
+	 * @throws BoxRuntimeException of type InvalidArgument for any other encoding.
+	 */
+	public static Object encodeSignature( byte[] signature, String encoding ) {
+		String name = encoding == null ? "binary" : encoding.trim().toLowerCase();
+		switch ( name ) {
+			case "binary" :
+				return signature;
+			case "base64" :
+				return Base64.getEncoder().encodeToString( signature );
+			case "hex" :
+				return HexFormat.of().formatHex( signature );
+			default :
+				throw new BoxRuntimeException( String.format( ERR_SIGNATURE_ENCODING, encoding, String.join( ", ", SIGNATURE_ENCODINGS ) ),
+				    ERR_TYPE_INVALID_ARGUMENT,
+				    null );
+		}
+	}
+
+	/**
+	 * Decodes a signature given to signatureVerify(). Binary is used as is. A string made only of hex digits is read as hex, any other
+	 * string as Base64 (standard or URL-safe).
+	 *
+	 * @param signature The signature as binary, hex or Base64.
+	 *
+	 * @return The raw bytes, or null when the value cannot be decoded, which signatureVerify() treats as an invalid signature.
+	 */
+	public static byte[] decodeSignature( Object signature ) {
+		if ( signature instanceof byte[] bytes ) {
+			return bytes;
+		}
+		if ( signature == null ) {
+			return null;
+		}
+		String text = StringCaster.cast( signature ).trim();
+		try {
+			if ( text.length() % 2 == 0 && HEX_STRING.matcher( text ).matches() ) {
+				return HexFormat.of().parseHex( text );
+			}
+			if ( text.indexOf( '-' ) >= 0 || text.indexOf( '_' ) >= 0 ) {
+				return Base64.getUrlDecoder().decode( text );
+			}
+			return Base64.getDecoder().decode( text );
+		} catch ( IllegalArgumentException e ) {
+			return null;
+		}
+	}
+
+	/**
+	 * Resolves a signature algorithm name to its canonical JDK name.
+	 *
+	 * @param algorithm The name given by the caller, case insensitive. Null or blank means Ed25519.
+	 *
+	 * @return The canonical name, Ed25519 or Ed448.
+	 *
+	 * @throws BoxRuntimeException of type UnsupportedAlgorithm for any other name.
+	 */
+	private static String signatureAlgorithm( String algorithm ) {
+		String	name		= algorithm == null || algorithm.isBlank() ? DEFAULT_SIGNATURE_ALGORITHM : algorithm.trim();
+		Object	canonical	= SIGNATURE_ALGORITHMS.get( Key.of( name ) );
+		if ( canonical == null ) {
+			throw new BoxRuntimeException( String.format( ERR_SIGNATURE_ALGORITHM, algorithm, signatureAlgorithmList() ), ERR_TYPE_UNSUPPORTED_ALGORITHM,
+			    null );
+		}
+		return ( String ) canonical;
+	}
+
+	/**
+	 * Lists the supported signature algorithms for error messages.
+	 *
+	 * @return The names joined with commas.
+	 */
+	private static String signatureAlgorithmList() {
+		return String.join( ", ", SIGNATURE_ALGORITHMS.getKeysAsStrings() );
+	}
+
+	/**
+	 * Turns a PEM or Base64 DER key into its DER bytes by removing the PEM armor lines and whitespace.
+	 *
+	 * @param key The key text.
+	 *
+	 * @return The DER bytes.
+	 *
+	 * @throws IllegalArgumentException when the key is null, empty, or not valid Base64.
+	 */
+	private static byte[] decodeAsymmetricKey( String key ) {
+		if ( key == null ) {
+			throw new IllegalArgumentException( "The key is null" );
+		}
+		String body = PEM_ARMOR.matcher( key ).replaceAll( "" );
+		if ( body.isEmpty() ) {
+			throw new IllegalArgumentException( "The key is empty" );
+		}
+		return Base64.getDecoder().decode( body );
 	}
 
 	/**
