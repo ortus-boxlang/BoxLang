@@ -17,6 +17,7 @@ package ortus.boxlang.runtime.bifs.global.encryption;
 
 import java.io.IOException;
 import java.nio.charset.Charset;
+import java.nio.file.Path;
 
 import org.apache.commons.lang3.SerializationException;
 import org.apache.commons.lang3.SerializationUtils;
@@ -25,14 +26,17 @@ import ortus.boxlang.runtime.bifs.BIF;
 import ortus.boxlang.runtime.bifs.BoxBIF;
 import ortus.boxlang.runtime.bifs.BoxMember;
 import ortus.boxlang.runtime.context.IBoxContext;
+import ortus.boxlang.runtime.dynamic.casters.BooleanCaster;
 import ortus.boxlang.runtime.dynamic.casters.StringCaster;
 import ortus.boxlang.runtime.scopes.ArgumentsScope;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.types.Argument;
 import ortus.boxlang.runtime.types.BoxLangType;
 import ortus.boxlang.runtime.types.exceptions.BoxIOException;
+import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
 import ortus.boxlang.runtime.types.util.JSONUtil;
 import ortus.boxlang.runtime.util.EncryptionUtil;
+import ortus.boxlang.runtime.util.FileSystemUtil;
 import ortus.boxlang.runtime.util.conversion.ObjectMarshaller;
 
 @BoxBIF( description = "Generate a hash value for a string" )
@@ -49,6 +53,10 @@ public class Hash extends BIF {
 	private static final String		QUICK_ALGORITHM		= "quick";
 	private static final String		DEFAULT_ENCODING	= "utf-8";
 	private static final Integer	DEFAULT_ITERATIONS	= 1;
+	/**
+	 * By default the input is the value to hash, not the path of a file to hash.
+	 */
+	private static final Boolean	DEFAULT_IS_FILE		= false;
 
 	/**
 	 * Constructor
@@ -59,7 +67,8 @@ public class Hash extends BIF {
 		    new Argument( true, "any", Key.input ),
 		    new Argument( false, "string", Key.algorithm, DEFAULT_ALGORITHM ),
 		    new Argument( false, "string", Key.encoding, DEFAULT_ENCODING ),
-		    new Argument( false, "integer", Key.numIterations, DEFAULT_ITERATIONS )
+		    new Argument( false, "integer", Key.numIterations, DEFAULT_ITERATIONS ),
+		    new Argument( false, "boolean", Key.isFile, DEFAULT_IS_FILE )
 		};
 	}
 
@@ -79,6 +88,10 @@ public class Hash extends BIF {
 	 *
 	 * @argument.numIterations Optional. The number of times the digest is re-applied to its own output. Defaults to 1.
 	 *
+	 * @argument.isFile Optional. When true, `input` is the path of a file and the file's contents are hashed. The file is read in chunks, so
+	 *                  memory use stays flat for a file of any size. `encoding` is ignored and the `quick` algorithm is not allowed. A missing
+	 *                  path or a folder throws an exception. Defaults to false.
+	 *
 	 * @param context   The context in which the BIF is being invoked.
 	 * @param arguments Argument scope for the BIF.
 	 *
@@ -91,6 +104,19 @@ public class Hash extends BIF {
 		String	algorithm			= arguments.getAsString( Key.algorithm );
 		String	charset				= arguments.getAsString( Key.encoding );
 		boolean	isQuickAlgorithm	= algorithm.trim().toLowerCase().equals( QUICK_ALGORITHM );
+		boolean	isFile				= BooleanCaster.cast( arguments.get( Key.isFile ) );
+
+		if ( isFile ) {
+			if ( isQuickAlgorithm ) {
+				throw new BoxRuntimeException( "The quick algorithm hashes text and cannot be used with isFile = true." );
+			}
+			if ( arguments.getAsKey( BIF.__functionName ).equals( Key.hash40 ) ) {
+				algorithm = "SHA1";
+			}
+			// Stream the file through the digest instead of reading it into memory.
+			Path filePath = FileSystemUtil.expandPath( context, StringCaster.cast( hashItem ) ).absolutePath();
+			return EncryptionUtil.hash( filePath, algorithm, iterations );
+		}
 
 		if ( isQuickAlgorithm ) {
 			return EncryptionUtil.generate64BitHash( StringCaster.cast( hashItem ), 16 );
