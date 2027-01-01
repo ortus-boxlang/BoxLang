@@ -772,6 +772,7 @@ public class Key implements Comparable<Key>, Serializable {
 	public static final Key		isCA								= Key.of( "isCA" );
 	public static final Key		isCancelled							= Key.of( "isCancelled" );
 	public static final Key		isDaily								= Key.of( "isDaily" );
+	public static final Key		isFile								= Key.of( "isFile" );
 	public static final Key		isGlobal							= Key.of( "isGlobal" );
 	public static final Key		isLink								= Key.of( "isLink" );
 	public static final Key		isNew								= Key.of( "isNew" );

@@ -19,6 +19,7 @@ package ortus.boxlang.runtime.util;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.ObjectOutputStream;
 import java.io.UnsupportedEncodingException;
 import java.net.URLDecoder;
@@ -90,6 +91,11 @@ public final class EncryptionUtil {
 	 * The default algorithm to use
 	 */
 	public static final String											DEFAULT_HASH_ALGORITHM			= "MD5";
+
+	/**
+	 * The number of bytes read at a time when hashing a file, so a file of any size is hashed in constant memory.
+	 */
+	public static final int												FILE_HASH_BUFFER_SIZE			= 65536;
 
 	/**
 	 * Default encryption algorithm
@@ -376,11 +382,51 @@ public final class EncryptionUtil {
 	 * @return returns the checksum string
 	 */
 	public static String checksum( Path filePath, String algorithm ) {
+		return hash( filePath, algorithm, 1 );
+	}
+
+	/**
+	 * Hashes the contents of a file, reading it in chunks of {@link #FILE_HASH_BUFFER_SIZE} bytes so memory use does not grow with the file.
+	 * The first iteration digests the file; each further iteration digests the previous digest, the same as {@link #hash(byte[], String, int)}.
+	 *
+	 * @param filePath   The file to hash. It must exist and be a regular file.
+	 * @param algorithm  The supported {@link java.security.MessageDigest} algorithm (case-insensitive), such as MD5 or SHA-256.
+	 * @param iterations How many times the digest is applied; values below 1 are treated as 1.
+	 *
+	 * @return The digest as a lowercase hexadecimal string.
+	 *
+	 * @throws BoxIOException      When the path does not exist, is a folder, or cannot be read.
+	 * @throws BoxRuntimeException When the algorithm is not a valid digest algorithm.
+	 */
+	public static String hash( Path filePath, String algorithm, int iterations ) {
+		if ( !Files.isRegularFile( filePath ) ) {
+			throw new BoxIOException( new java.nio.file.NoSuchFileException( filePath.toString(), null, "The file to hash does not exist or is not a file." ) );
+		}
+		MessageDigest messageDigest;
 		try {
-			return hash( Files.readAllBytes( filePath ) );
+			messageDigest = MessageDigest.getInstance( algorithm.toUpperCase() );
+		} catch ( NoSuchAlgorithmException e ) {
+			throw new BoxRuntimeException(
+			    String.format(
+			        "The algorithm [%s] provided is not a valid digest algorithm.",
+			        algorithm.toUpperCase()
+			    )
+			);
+		}
+		byte[] buffer = new byte[ FILE_HASH_BUFFER_SIZE ];
+		try ( InputStream inputStream = Files.newInputStream( filePath ) ) {
+			int bytesRead;
+			while ( ( bytesRead = inputStream.read( buffer ) ) != -1 ) {
+				messageDigest.update( buffer, 0, bytesRead );
+			}
 		} catch ( IOException e ) {
 			throw new BoxIOException( e );
 		}
+		byte[] digest = messageDigest.digest();
+		if ( iterations > 1 ) {
+			return hash( digest, algorithm, iterations - 1 );
+		}
+		return digestToString( digest );
 	}
 
 	/**

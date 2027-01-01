@@ -38,7 +38,9 @@ import ortus.boxlang.runtime.context.ScriptingRequestBoxContext;
 import ortus.boxlang.runtime.scopes.IScope;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.scopes.VariablesScope;
+import ortus.boxlang.runtime.types.exceptions.BoxIOException;
 import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
+import ortus.boxlang.runtime.util.EncryptionUtil;
 
 public class HashTest {
 
@@ -266,6 +268,105 @@ public class HashTest {
 
 		assertThat( variables.getAsString( Key.of( "result" ) ) ).isEqualTo( "006d22594c086707b7eec8fc67071850" );
 		Files.deleteIfExists( selfExtractingFile );
+	}
+
+	/**
+	 * Verifies that hash( isFile = true ) gives the same digest as hashing the file's bytes, for every common algorithm, on a file larger
+	 * than the read buffer so several chunks are digested (BL-2885).
+	 *
+	 * @throws IOException When the temporary file cannot be written.
+	 */
+	@DisplayName( "It hashes a file in chunks with isFile" )
+	@Test
+	public void hashFileInChunks() throws IOException {
+		Path	largeFile	= Files.createTempFile( "boxlang-hash-file", ".bin" );
+		byte[]	contents	= new byte[ EncryptionUtil.FILE_HASH_BUFFER_SIZE * 3 + 17 ];
+		for ( int i = 0; i < contents.length; i++ ) {
+			contents[ i ] = ( byte ) ( i % 251 );
+		}
+		Files.write( largeFile, contents );
+		variables.put( Key.of( "testFile" ), largeFile.toAbsolutePath().toString() );
+		try {
+			instance.executeSource(
+			    """
+			    for ( algorithm in [ "MD5", "SHA-1", "SHA-256", "SHA-512" ] ) {
+			    	assert hash( input = variables.testFile, algorithm = algorithm, isFile = true ) == hash( fileReadBinary( variables.testFile ), algorithm );
+			    }
+			    assert hash( input = variables.testFile, algorithm = "SHA-256", numIterations = 3, isFile = true )
+			    	== hash( fileReadBinary( variables.testFile ), "SHA-256", "utf-8", 3 );
+			    assert hash40( input = variables.testFile, isFile = true ) == hash( fileReadBinary( variables.testFile ), "SHA1" );
+			    """,
+			    context );
+		} finally {
+			Files.deleteIfExists( largeFile );
+		}
+	}
+
+	/**
+	 * Verifies that hash( isFile = true ) of an empty file is the digest of no bytes, and that without isFile a string that names an existing
+	 * file is still hashed as text (BL-2885).
+	 *
+	 * @throws IOException When the temporary file cannot be written.
+	 */
+	@DisplayName( "It hashes an empty file, and hashes a path as text without isFile" )
+	@Test
+	public void hashEmptyFileAndPathText() throws IOException {
+		Path emptyFile = Files.createTempFile( "boxlang-hash-empty", ".bin" );
+		variables.put( Key.of( "testFile" ), emptyFile.toAbsolutePath().toString() );
+		try {
+			instance.executeSource(
+			    """
+			    emptyHash = hash( input = variables.testFile, algorithm = "SHA-256", isFile = true );
+			    textHash = hash( variables.testFile, "SHA-256" );
+			    """,
+			    context );
+			assertThat( variables.getAsString( Key.of( "emptyHash" ) ) )
+			    .isEqualTo( "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" );
+			assertThat( variables.getAsString( Key.of( "textHash" ) ) )
+			    .isEqualTo( EncryptionUtil.hash( emptyFile.toAbsolutePath().toString().getBytes( "UTF-8" ), "SHA-256", 1 ) );
+		} finally {
+			Files.deleteIfExists( emptyFile );
+		}
+	}
+
+	/**
+	 * Verifies that hash( isFile = true ) throws for a missing path, for a folder, and with the quick algorithm (BL-2885).
+	 *
+	 * @throws IOException When the temporary folder cannot be created.
+	 */
+	@DisplayName( "It refuses a missing path, a folder and the quick algorithm with isFile" )
+	@Test
+	public void hashFileErrors() throws IOException {
+		Path folder = Files.createTempDirectory( "boxlang-hash-folder" );
+		variables.put( Key.of( "testFolder" ), folder.toAbsolutePath().toString() );
+		try {
+			assertThrows( BoxIOException.class,
+			    () -> instance.executeSource( "hash( input = variables.testFolder & \"/missing.bin\", isFile = true )", context ) );
+			assertThrows( BoxIOException.class, () -> instance.executeSource( "hash( input = variables.testFolder, isFile = true )", context ) );
+			assertThrows( BoxRuntimeException.class,
+			    () -> instance.executeSource( "hash( input = variables.testFolder, algorithm = \"quick\", isFile = true )", context ) );
+		} finally {
+			Files.deleteIfExists( folder );
+		}
+	}
+
+	/**
+	 * Verifies that EncryptionUtil.checksum honours its algorithm argument; it used to ignore it and always return MD5 (BL-2885).
+	 *
+	 * @throws IOException When the temporary file cannot be written.
+	 */
+	@DisplayName( "EncryptionUtil.checksum uses the algorithm it is given" )
+	@Test
+	public void checksumHonoursAlgorithm() throws IOException {
+		Path file = Files.createTempFile( "boxlang-checksum", ".txt" );
+		Files.writeString( file, "abc" );
+		try {
+			assertThat( EncryptionUtil.checksum( file, "SHA-256" ) )
+			    .isEqualTo( "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" );
+			assertThat( EncryptionUtil.checksum( file ) ).isEqualTo( "900150983cd24fb0d6963f7d28e17f72" );
+		} finally {
+			Files.deleteIfExists( file );
+		}
 	}
 
 }
