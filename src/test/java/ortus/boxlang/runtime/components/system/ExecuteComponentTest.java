@@ -19,6 +19,7 @@
 package ortus.boxlang.runtime.components.system;
 
 import java.io.IOException;
+import java.util.List;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -32,6 +33,7 @@ import ortus.boxlang.runtime.context.ScriptingRequestBoxContext;
 import ortus.boxlang.runtime.scopes.IScope;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.scopes.VariablesScope;
+import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
 import ortus.boxlang.runtime.util.FileSystemUtil;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -77,6 +79,52 @@ public class ExecuteComponentTest {
 		assertEquals( 0, variables.get( Key.exitCode ) );
 		assertTrue( variables.get( result ) instanceof String );
 		assertTrue( variables.getAsString( result ).length() > 0 );
+	}
+
+	@Test
+	public void testExecuteCommandInName() {
+		instance.executeSource(
+		    """
+		    cfexecute( name='java "-Dtest=hello world" --version', variable="result", exitCode="exitCode", timeout=10 );
+		    """,
+		    context, BoxSourceType.CFSCRIPT );
+
+		assertEquals( 0, variables.get( Key.exitCode ) );
+		assertFalse( variables.getAsString( result ).isEmpty() );
+	}
+
+	@Test
+	public void testExecuteCommandInNameWithEmptyArguments() {
+		instance.executeSource(
+		    """
+		    cfexecute( name="java --version", arguments=[], exitCode="arrayExitCode", timeout=10 );
+		    cfexecute( name="java --version", arguments="", exitCode="stringExitCode", timeout=10 );
+		    cfexecute( name="java --version", arguments="''", exitCode="quotedExitCode", timeout=10 );
+		    """,
+		    context, BoxSourceType.CFSCRIPT );
+
+		assertEquals( 0, variables.get( Key.of( "arrayExitCode" ) ) );
+		assertEquals( 0, variables.get( Key.of( "stringExitCode" ) ) );
+		assertEquals( 0, variables.get( Key.of( "quotedExitCode" ) ) );
+	}
+
+	@Test
+	public void testExecuteDoesNotSplitNameWithExplicitArguments() {
+		assertThrows( BoxRuntimeException.class, () -> instance.executeSource(
+		    """
+		    cfexecute( name="java --version", arguments=["--version"], timeout=10 );
+		    """,
+		    context, BoxSourceType.CFSCRIPT ) );
+	}
+
+	@Test
+	public void testParseCommandQuotesAndWhitespace() {
+		assertEquals(
+		    List.of( "C:\\Program Files\\Java\\java.exe", "-Dname=hello world", "two words", "plain" ),
+		    Execute.parseCommand( "  \"C:\\Program Files\\Java\\java.exe\"\t-Dname='hello world' \"two words\" plain \"\"  " )
+		);
+		assertEquals( List.of( "java", "unmatched'quote", "next" ), Execute.parseCommand( "java unmatched'quote next" ) );
+		assertEquals( List.of( "java", "trimmed", "two", "a\013b" ), Execute.parseCommand( "java '  trimmed  '\btwo a\013b \" \"" ) );
 	}
 
 	@Test

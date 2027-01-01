@@ -77,6 +77,7 @@ import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.services.ApplicationService;
 import ortus.boxlang.runtime.services.AsyncService;
 import ortus.boxlang.runtime.services.CacheService;
+import ortus.boxlang.runtime.services.ClusterService;
 import ortus.boxlang.runtime.services.CodeProfilerService;
 import ortus.boxlang.runtime.services.ComponentService;
 import ortus.boxlang.runtime.services.DatasourceService;
@@ -86,7 +87,6 @@ import ortus.boxlang.runtime.services.IService;
 import ortus.boxlang.runtime.services.InterceptorService;
 import ortus.boxlang.runtime.services.ModuleService;
 import ortus.boxlang.runtime.services.SchedulerService;
-import ortus.boxlang.runtime.services.ClusterService;
 import ortus.boxlang.runtime.services.WatcherService;
 import ortus.boxlang.runtime.types.Array;
 import ortus.boxlang.runtime.types.IStruct;
@@ -553,6 +553,11 @@ public class BoxRuntime implements java.io.Closeable {
 		this.dataSourceService.onConfigurationLoad();
 		this.httpService.onConfigurationLoad();
 		this.codeProfilerService.onConfigurationLoad();
+
+		// Install the BoxLang trust store as the JVM default before any module loads, so a bundled
+		// library that asks for the default context still has a chance to pick it up. This is a
+		// no-op when security.ssl.setJVMDefaultSSLContext is false.
+		this.httpService.getTrustStoreManager().applyJvmDefault();
 
 		// Seed Mathematical Precision for the runtime
 		MathUtil.setHighPrecisionMath( getConfiguration().useHighPrecisionMath );
@@ -1043,10 +1048,12 @@ public class BoxRuntime implements java.io.Closeable {
 	/**
 	 * Verifies if the runtime is in debug mode
 	 *
-	 * @return true if the runtime is in debug mode, or null if not started
+	 * @return true if the runtime is in debug mode, false if not started
 	 */
 	public Boolean inDebugMode() {
-		return instance.debugMode;
+		BoxRuntime currentRuntime = instance;
+		// This can get called from error handling before/after the runtime starts or shuts down.
+		return currentRuntime == null ? false : currentRuntime.debugMode;
 	}
 
 	/**

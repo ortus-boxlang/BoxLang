@@ -1,0 +1,8 @@
+class {
+	function f() {
+		if ( a ) {
+			foo()
+		} else // KEEP326
+			if ( b ) { bar() }
+	}
+}

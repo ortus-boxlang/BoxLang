@@ -1,0 +1,3 @@
+var gt = find( ">", arguments.text, pos )
+// KEEP125
+x = 1

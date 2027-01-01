@@ -43,9 +43,9 @@ import ortus.boxlang.runtime.types.Struct;
  * Design (see workbench/internal-docs/COVERAGE_DESIGN.md): the boxpiler bakes a
  * per-file BLUEPRINT of every executable SPAN into the generated class. When the
  * class is first loaded, it registers the blueprint
- * ({@link #registerBlueprint}), getting a compact {@code fileId}, and the service
+ * ({@link #registerBlueprint}) under its path or source hash, and the service
  * pre-allocates a counter for every executable span. Instrumented bytecode then
- * calls {@link #mark(int,int)} with a file id + span id — a direct array-index
+ * calls {@link #mark(String,int,Blueprint)} with a blueprint key, span id, and blueprint — a direct array-index
  * increment, no positions.
  * <p>
  * A span is the atomic executable unit. Non-executable spans (whitespace, `?`,
@@ -1102,7 +1102,7 @@ public class CodeProfilerService extends BaseService {
 	 * kinds, as NATIVE BoxLang structures ({@link Struct}/{@link Array}) — directly
 	 * consumable in BoxLang, and serializable via
 	 * {@code CoverageJSONExporter.toJSON(...)}. Delegates to
-	 * {@link CoverageDataBuilder#buildLineCoverage(Blueprint.Kind...)}.
+	 * {@link CoverageDataBuilder#buildLineCoverage}.
 	 * <p>
 	 * Each file value:
 	 * 
@@ -1130,7 +1130,7 @@ public class CodeProfilerService extends BaseService {
 	/**
 	 * Build EVERY SPAN (in blueprint order) for every registered blueprint of the
 	 * requested kinds, as NATIVE BoxLang structures. Delegates to
-	 * {@link CoverageDataBuilder#buildSpanCoverage(Blueprint.Kind...)}.
+	 * {@link CoverageDataBuilder#buildSpanCoverage}.
 	 *
 	 * @param kinds the blueprint kinds to include, default {@link Blueprint.Kind#FILE}
 	 *

@@ -868,11 +868,38 @@ public class XML implements Serializable, IStruct {
 
 	@Override
 	public String asString() {
+		// Re-indenting a DOM that already contains formatting whitespace adds another layer of whitespace on every round trip
 		return asString( Struct.of(
 		    "omit-xml-declaration", "no",
 		    "method", "xml",
-		    "indent", "yes"
+		    "indent", hasWhitespaceOnlyTextNodes( node ) ? "no" : "yes"
 		) );
+	}
+
+	/**
+	 * Determine if the given node contains any whitespace-only text nodes, which are typically formatting whitespace from a previously serialized document.
+	 *
+	 * @param currentNode The node to inspect
+	 *
+	 * @return true if the node contains a whitespace-only text node
+	 */
+	private static boolean hasWhitespaceOnlyTextNodes( Node currentNode ) {
+		if ( currentNode == null ) {
+			return false;
+		}
+		NodeList childNodes = currentNode.getChildNodes();
+		for ( int i = 0; i < childNodes.getLength(); i++ ) {
+			Node childNode = childNodes.item( i );
+			if ( childNode.getNodeType() == Node.TEXT_NODE ) {
+				String text = childNode.getNodeValue();
+				if ( text != null && !text.isEmpty() && text.trim().isEmpty() ) {
+					return true;
+				}
+			} else if ( childNode.getNodeType() == Node.ELEMENT_NODE && hasWhitespaceOnlyTextNodes( childNode ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

@@ -30,6 +30,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import ortus.boxlang.runtime.BoxRuntime;
 import ortus.boxlang.runtime.config.util.PropertyHelper;
+import ortus.boxlang.runtime.net.ssl.ExternalTrustStore;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.types.Array;
 import ortus.boxlang.runtime.types.IStruct;
@@ -81,6 +82,44 @@ public class SecurityConfig implements IConfigSegment {
 	 */
 	public List<String>			allowedFileOperationExtensions		= new ArrayList<>();
 	public List<String>			disallowedFileOperationExtensions	= new ArrayList<>();
+
+	/**
+	 * The path of the store file the operator supplies. Null when none is supplied, in which case that
+	 * source simply contributes nothing. BoxLang never writes to this file.
+	 */
+	public String				externalStorePath					= null;
+
+	/**
+	 * The password of the supplied store file. Unused when it holds a plain certificate rather than a
+	 * keystore.
+	 */
+	public String				externalStorePassword				= ExternalTrustStore.DEFAULT_PASSWORD;
+
+	/**
+	 * The password of the store BoxLang manages. That store holds everything BoxLang adds, whether by
+	 * asking it to install a certificate or by importing one from a host. It lives at a fixed location
+	 * under the runtime home and is created on the first write.
+	 */
+	public String				storePassword						= ExternalTrustStore.DEFAULT_PASSWORD;
+
+	/**
+	 * Whether the operating system trust store is added to the lookup chain. Its contents are only
+	 * read once something actually needs them.
+	 */
+	public boolean				includeOSStore						= true;
+
+	/**
+	 * Whether the SSL context built from this configuration is also installed as the JVM-wide default,
+	 * so libraries BoxLang does not drive have a chance to pick it up. It replaces the whole default
+	 * context, not just its trust side. Turn this off when BoxLang shares a JVM with other applications
+	 * whose trust should not change.
+	 */
+	public boolean				setJVMDefaultSSLContext				= true;
+
+	/**
+	 * Hosts whose certificate chains are imported into the trust store on first use.
+	 */
+	public List<String>			importCertsFromHosts				= new ArrayList<>();
 
 	/**
 	 * --------------------------------------------------------------------------
@@ -260,6 +299,20 @@ public class SecurityConfig implements IConfigSegment {
 		if ( tmp != null && !tmp.isEmpty() ) {
 			this.secretSeed = tmp;
 		}
+
+		// SSL trust settings live under "ssl": the trust concerns are grouped under "trust", and the
+		// context-wide switch sits alongside them because it replaces the whole context, not just trust.
+		IStruct	ssl				= PropertyHelper.processToStruct( config, Key.ssl );
+		IStruct	trust			= PropertyHelper.processToStruct( ssl, Key.trust );
+		IStruct	externalStore	= PropertyHelper.processToStruct( trust, Key.externalStore );
+
+		this.externalStorePath		= PropertyHelper.processString( externalStore, Key.path, this.externalStorePath );
+		this.externalStorePassword	= PropertyHelper.processString( externalStore, Key.password, this.externalStorePassword );
+		this.storePassword			= PropertyHelper.processString( trust, Key.storePassword, this.storePassword );
+		this.includeOSStore			= PropertyHelper.processBoolean( trust, Key.includeOSStore, this.includeOSStore );
+		PropertyHelper.processStringOrArrayToList( trust, Key.importCertsFromHosts, this.importCertsFromHosts );
+		this.setJVMDefaultSSLContext = PropertyHelper.processBoolean( ssl, Key.setJVMDefaultSSLContext, this.setJVMDefaultSSLContext );
+
 		return this;
 	}
 
@@ -275,7 +328,19 @@ public class SecurityConfig implements IConfigSegment {
 		    Key.disallowedComponents, this.disallowedComponents,
 		    Key.disallowedFileOperationExtensions, Array.fromList( this.disallowedFileOperationExtensions ),
 		    Key.secretAlgorithm, this.secretAlgorithm,
-		    Key.populateServerSystemScope, this.populateServerSystemScope
+		    Key.populateServerSystemScope, this.populateServerSystemScope,
+		    Key.ssl, Struct.ofNonConcurrent(
+		        Key.trust, Struct.ofNonConcurrent(
+		            Key.externalStore, Struct.ofNonConcurrent(
+		                Key.path, this.externalStorePath,
+		                Key.password, this.externalStorePassword
+		            ),
+		            Key.storePassword, this.storePassword,
+		            Key.includeOSStore, this.includeOSStore,
+		            Key.importCertsFromHosts, Array.fromList( this.importCertsFromHosts )
+		        ),
+		        Key.setJVMDefaultSSLContext, this.setJVMDefaultSSLContext
+		    )
 		);
 	}
 

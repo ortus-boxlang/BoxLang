@@ -85,9 +85,7 @@ public class StringPrinter {
 			// key-only assignment node, whose right-hand side is null.
 			printQuotedExpression( assignment.getRight() == null ? assignment.getLeft() : assignment.getRight(), quote );
 		} else {
-			visitor.print( "#" );
-			node.accept( visitor );
-			visitor.print( "#" );
+			printInterpolatedExpression( node );
 		}
 	}
 
@@ -105,11 +103,29 @@ public class StringPrinter {
 					visitor.print( value );
 				}
 			} else {
-				visitor.print( "#" );
-				expr.accept( visitor );
-				visitor.print( "#" );
+				printInterpolatedExpression( expr );
 			}
 		}
+	}
+
+	/**
+	 * Print an expression inside {@code #...#} on one line. Breaking it across lines (a long chain or ternary) would put
+	 * line breaks inside the string.
+	 *
+	 * @param expr the interpolated expression
+	 */
+	public void printInterpolatedExpression( BoxExpression expr ) {
+		visitor.print( "#" );
+		visitor.interpolationDepth++;
+		Doc exprDoc = visitor.pushDoc( DocType.ARRAY );
+		try {
+			expr.accept( visitor );
+		} finally {
+			visitor.popDoc();
+			visitor.interpolationDepth--;
+		}
+		visitor.getCurrentDoc().append( exprDoc.flatten() );
+		visitor.print( "#" );
 	}
 
 	private String escapeString( String value, String quote ) {
@@ -128,7 +144,9 @@ public class StringPrinter {
 	}
 
 	private String resolveQuote( ortus.boxlang.compiler.ast.BoxNode node ) {
-		if ( visitor.config.getPreserveStringQuotes() ) {
+		// Inside #...# a string keeps the quote it was written with: `"#expandPath( '/root' )#"` stays as is rather than
+		// switching to the quote that delimits the outer string
+		if ( visitor.config.getPreserveStringQuotes() || visitor.interpolationDepth > 0 ) {
 			String source = node.getSourceText();
 			if ( source != null && source.length() > 0 ) {
 				char first = source.charAt( 0 );

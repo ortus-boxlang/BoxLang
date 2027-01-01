@@ -107,9 +107,9 @@ public class JSONSerialize extends BIF {
 	 *
 	 * @argument.pretty If true, the JSON string is formatted with indentation and line breaks for readability. Defaults to false.
 	 *
-	 * @throws BoxRuntimeException    If the value cannot be serialized.
+	 * @throws BoxRuntimeException                                           If the value cannot be serialized.
 	 *
-	 * @throws BoxValidationException If queryFormat is not one of the valid values.
+	 * @throws ortus.boxlang.runtime.types.exceptions.BoxValidationException If queryFormat is not one of the valid values.
 	 *
 	 * @return The JSON string representation of the value.
 	 */

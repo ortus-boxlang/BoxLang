@@ -91,7 +91,7 @@ public class QueryAddColumn extends BIF {
 		}
 
 		// Add the new column to the query
-		query.addColumn( Key.of( columnName ), queryColumnType, array.toArray() );
+		query.addColumn( Key.of( columnName ), queryColumnType, array.toArray(), context );
 
 		// Return the index of the added column
 		return query.getColumns().size();

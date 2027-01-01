@@ -1,0 +1,8 @@
+class {
+	function f() {
+		x = a
+			.b()
+			.c() // KEEP271
+		
+	}
+}

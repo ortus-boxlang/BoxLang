@@ -1,0 +1,9 @@
+class {
+	function f() {
+		foo(
+			a,
+			// KEEP11
+			b
+		)
+	}
+}

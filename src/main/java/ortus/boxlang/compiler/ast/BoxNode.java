@@ -191,6 +191,48 @@ public abstract class BoxNode implements BoxVisitable {
 	}
 
 	/**
+	 * The node, among this node's descendants, that starts first in the source, skipping annotations, imports and
+	 * comments (which do not take comments). A node can start after its descendants: a chained call is positioned at its
+	 * last segment, and so is its receiver, so the earliest start can be several levels down.
+	 *
+	 * @return the descendant that starts first, or null if there is none with a position
+	 */
+	private BoxNode getFirstPositionedDescendant() {
+		BoxNode first = null;
+		for ( BoxNode child : children ) {
+			if ( child instanceof BoxAnnotation || child instanceof BoxImport || child instanceof BoxComment ) {
+				continue;
+			}
+			BoxNode	candidate	= child;
+			BoxNode	deeper		= child.getFirstPositionedDescendant();
+			if ( deeper != null && ( candidate.getPosition() == null || startsBefore( deeper, candidate ) ) ) {
+				candidate = deeper;
+			}
+			if ( candidate.getPosition() == null ) {
+				continue;
+			}
+			if ( first == null || startsBefore( candidate, first ) ) {
+				first = candidate;
+			}
+		}
+		return first;
+	}
+
+	/**
+	 * Whether a node starts strictly before another in the source, comparing line first and then column.
+	 *
+	 * @param a the node expected to come first; it must have a position
+	 * @param b the node to compare against; it must have a position
+	 *
+	 * @return true when {@code a} starts before {@code b}
+	 */
+	private static boolean startsBefore( BoxNode a, BoxNode b ) {
+		var	aStart	= a.getPosition().getStart();
+		var	bStart	= b.getPosition().getStart();
+		return aStart.getLine() < bStart.getLine() || ( aStart.getLine() == bStart.getLine() && aStart.getColumn() < bStart.getColumn() );
+	}
+
+	/**
 	 * Provided a list of comments, sorted in the order the appeared in the source code.
 	 *
 	 * @param incomingComments the list of comments to associate
@@ -230,10 +272,23 @@ public abstract class BoxNode implements BoxVisitable {
 				}
 			}
 
-			// Grab any comments starting before me
+			// Grab any comments starting before me. A node can start after its descendants: a chained call such as
+			// `a( ... ).run()` is positioned at `.run()`, while its receiver `a( ... )` starts earlier, and a longer chain
+			// does that at every level. Comments before the earliest of them belong to me, but a comment inside the
+			// receiver (between its arguments) is left for the node that holds it.
+			BoxNode	firstDescendant			= null;
+			boolean	firstDescendantKnown	= false;
 			while ( !incomingComments.isEmpty() ) {
-				BoxComment doc = incomingComments.get( 0 );
+				BoxComment	doc		= incomingComments.get( 0 );
+				boolean		grab	= false;
 				if ( doc.isBefore( this ) ) {
+					if ( !firstDescendantKnown ) {
+						firstDescendant			= getFirstPositionedDescendant();
+						firstDescendantKnown	= true;
+					}
+					grab = firstDescendant == null || doc.isBefore( firstDescendant );
+				}
+				if ( grab ) {
 					this.addComment( doc );
 					incomingComments.remove( doc );
 				} else {

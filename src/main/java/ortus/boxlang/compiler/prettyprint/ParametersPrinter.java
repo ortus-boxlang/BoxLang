@@ -37,6 +37,8 @@ public class ParametersPrinter {
 		int length = 2; // for "(" and ")"
 
 		for ( int i = 0; i < params.size(); i++ ) {
+			// Measured as printed, not from the source: the source changes between passes (`quick=false` prints as
+			// `quick = false`), and measuring it made the next pass break the list differently
 			var node = params.get( i );
 
 			if ( node.getRequired() != null && node.getRequired() ) {
@@ -55,11 +57,10 @@ public class ParametersPrinter {
 
 			if ( node.getValue() != null ) {
 				length += 3; // " = "
-				// Estimate the default value length from source text
-				String valueSource = node.getValue().getSourceText();
-				if ( valueSource != null ) {
-					length += valueSource.length();
-				}
+				// The width the default value prints at, not its source length, which can change between passes. A value
+				// that always prints on several lines (a closure with a body) counts as long.
+				int valueWidth = visitor.flatWidth( node.getValue() );
+				length += valueWidth < 0 ? 1000 : valueWidth;
 			}
 
 			if ( i < params.size() - 1 ) {
@@ -70,6 +71,21 @@ public class ParametersPrinter {
 		return length;
 	}
 
+	/**
+	 * Whether the parameters print one per line. Natively, either the count or the length threshold is enough. In cfformat
+	 * compatibility mode both are needed: "No matter how many parameters a function declaration has, if they can be printed
+	 * in this many columns or less, keep them on one line."
+	 */
+	private boolean isMultiline( List<BoxArgumentDeclaration> params ) {
+		var		parameters		= visitor.config.getFunction().getParameters();
+		boolean	byCount			= params.size() >= parameters.getMultilineCount();
+		int		inlineLength	= calculateParameterListLength( params );
+		if ( visitor.config.getCFFormatCompatibility() ) {
+			return byCount && inlineLength > parameters.getMultilineLength();
+		}
+		return byCount || inlineLength >= parameters.getMultilineLength();
+	}
+
 	public void print( List<BoxArgumentDeclaration> params ) {
 		var	currentDoc	= visitor.getCurrentDoc();
 
@@ -78,8 +94,7 @@ public class ParametersPrinter {
 
 		var	size				= params.size();
 		var	padding				= visitor.config.getFunction().getParameters().getPadding() || visitor.config.getParensPadding();
-		var	multiline			= size >= visitor.config.getFunction().getParameters().getMultilineCount()
-		    || calculateParameterListLength( params ) >= visitor.config.getFunction().getParameters().getMultilineLength();
+		var	multiline			= isMultiline( params );
 
 		int	maxParamLeftLength	= 0;
 		if ( multiline && visitor.config.getAlignConsecutiveAssignments() ) {
@@ -175,15 +190,22 @@ public class ParametersPrinter {
 				paramsDoc.append( Line.SOFT );
 			}
 		} else {
+			// An empty list never breaks: a soft line here split `()` into `(` and `)` on a long line
 			if ( visitor.config.getFunction().getParameters().getEmptyPadding() ) {
 				paramsDoc.append( " " );
-			} else {
-				paramsDoc.append( Line.SOFT );
 			}
 		}
 
 		paramsDoc.append( ")" );
-		currentDoc.append( visitor.popDoc() );
+		Doc printed = visitor.popDoc();
+		// cfformat only splits parameters by its element_count and min_length rule, not because the line is long
+		if ( !multiline && visitor.config.getCFFormatCompatibility() ) {
+			printed.propagateWillBreak();
+			if ( !printed.willBreak() ) {
+				printed = printed.flatten();
+			}
+		}
+		currentDoc.append( printed );
 
 	}
 

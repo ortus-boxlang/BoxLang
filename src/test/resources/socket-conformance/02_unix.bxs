@@ -1,0 +1,55 @@
+// socketNew( "unix" ): the same line protocol over a socket file, as BxOS EventBus uses it.
+function expect( actual, expected, label ) {
+	if ( actual != expected ) { throw( "#label# failed: expected [#expected#], got [#actual#]" ); }
+}
+function expectThrows( fn, type, label ) {
+	var caught = "";
+	try { fn(); } catch ( any e ) { caught = e.type; }
+	if ( caught != type ) { throw( "#label# failed: expected #type#, got [#caught#]" ); }
+}
+
+// a socket path is limited to about 100 bytes, and the temp folder on macOS is longer than that
+dir = "/tmp/bxs-" & left( createUUID(), 8 );
+directoryCreate( dir );
+path = dir & "/events.sock";
+
+listener = socketNew( "unix" ).bind( path ).mode( "0600" ).listen();
+expect( listener.isListening(), true, "isListening" );
+expect( listener.type(), "unix", "type" );
+expect( listLast( listener.address().path, "/" ), "events.sock", "address path" );
+expect( fileExists( path ), true, "the socket file exists" );
+
+// answers one request line with one reply line, then waits for the client to hang up
+function answer( client ) {
+	return asyncRun( () => {
+		var line = client.readLine( 5000 );
+		client.writeLine( "ok " & line );
+		var eof = client.readLine( 5000 );
+		client.close();
+		return isNull( eof ) ? "eof" : "data";
+	} );
+}
+accepting = asyncRun( () => {
+	var results = [];
+	for ( var i = 1; i <= 2; i++ ) { results.append( answer( listener.accept( 5000 ) ) ); }
+	return results;
+} );
+
+for ( op in [ "status", "tail" ] ) {
+	client = socketNew( "unix" ).connect( path );
+	expect( client.isConnected(), true, "connected" );
+	expect( client.writeLine( op ).readLine( 5000 ), "ok " & op, "reply for #op#" );
+	client.close();
+}
+for ( f in accepting.get( 5000 ) ) {
+	expect( f.get( 5000 ), "eof", "the server saw the client hang up" );
+}
+
+// the path is taken while the server lives
+expectThrows( () => socketNew( "unix" ).bind( path ).listen(), "BoxSocketException", "binding a taken path" );
+// closing a listening unix socket removes its file
+listener.close();
+expect( fileExists( path ), false, "the socket file is removed on close" );
+// nobody listens there any more
+expectThrows( () => socketNew( "unix" ).connect( path ), "BoxSocketException", "connecting to nothing" );
+directoryDelete( dir, true );

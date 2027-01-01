@@ -1,0 +1,4 @@
+class {
+	public // KEEP297
+		string function g() { return "a" }
+}

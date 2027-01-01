@@ -183,9 +183,18 @@ public class BoxFunctionDeclarationTransformer extends AbstractTransformer {
 		// Arg 1: name (Key)
 		instantiation.addAll( transpiler.createKey( function.getName() ) );
 
-		// Arg 2: arguments (Argument[])
+		// Arg 2: arguments (Argument[]). The Argument objects are built in clinit, but
+		// their declaration spans belong to the function declaration's registration
+		// (pseudo-constructor for instance methods, static init for static methods),
+		// not to class load, so suppress their own marks here and re-emit them when
+		// the declaration is registered.
+		List<AbstractInsnNode> argDeclarationMarks = new ArrayList<>();
 		instantiation.addAll(
-		    AsmHelper.array( Type.getType( Argument.class ), function.getArgs(), ( arg, i ) -> transpiler.transform( arg, safe ) )
+		    AsmHelper.array( Type.getType( Argument.class ), function.getArgs(), ( arg, i ) -> {
+			    List<AbstractInsnNode> argNodes = transpiler.transformWithoutOwnSpanMark( arg, safe );
+			    argDeclarationMarks.addAll( transpiler.emitOwnSpanMark( arg ) );
+			    return argNodes;
+		    } )
 		);
 
 		// Arg 3: returnType (String)
@@ -302,6 +311,7 @@ public class BoxFunctionDeclarationTransformer extends AbstractTransformer {
 		// static component body method (e.g., componentBody_N) but consumed inside the non-static _invoke method,
 		// which has a different context slot. The context loading is deferred to getUDFRegistrations().
 		List<AbstractInsnNode> registrationNodes = new ArrayList<>();
+		registrationNodes.addAll( argDeclarationMarks );
 
 		// udfs.get( Key.of("name") )
 		registrationNodes.add( new FieldInsnNode( Opcodes.GETSTATIC,

@@ -261,8 +261,9 @@ class TaskClusterClaimTest {
 		);
 		cache.set( key, stolen, 60 );
 
-		// The heartbeat notices on its next tick
-		long deadline = System.currentTimeMillis() + 5_000;
+		// The heartbeat notices on its next tick. The maintenance thread beats on the cluster's
+		// heartbeatSeconds cadence (3s for this test node), so allow several ticks for slow CI runners.
+		long deadline = System.currentTimeMillis() + 20_000;
 		while ( !claim.lostClaim() && System.currentTimeMillis() < deadline ) {
 			Thread.sleep( 100 );
 		}

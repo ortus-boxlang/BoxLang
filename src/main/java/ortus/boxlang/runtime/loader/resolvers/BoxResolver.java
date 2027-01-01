@@ -466,15 +466,19 @@ public class BoxResolver extends BaseResolver {
 			    Path absolutePath = findFirstExistingPath( candidates );
 			    if ( absolutePath != null ) {
 				    String mappingName		= entry.getKey().getName();
-				    String mappingDirectory	= entry.getValue().toString();
+				    // Normalize the mapping directory the same way FileSystemUtil.contractPath() does. The boxpiler keys its
+				    // class pools by this path, so a class reached by its full name here and by its short name (relative
+				    // lookup, which goes through contractPath()) must land in the same pool, or it is compiled and loaded
+				    // twice and ends up with two static scopes. Ex: a module under "./modules" gives "/x/./modules/foo".
+				    String mappingDirectory	= Paths.get( entry.getValue().toString() ).normalize().toString().replace( "\\", "/" );
 				    String relativePath;
 
 				    // Java not smart enough to ignore a path part of just / and it will wind up with \\ in windows
 				    if ( mappingName.equals( "/" ) || mappingName.equals( "\\" ) ) {
-					    relativePath = Paths.get( mappingDirectory ).normalize().relativize( absolutePath ).toString();
+					    relativePath = Paths.get( mappingDirectory ).relativize( absolutePath ).toString();
 				    } else {
 					    relativePath = Paths
-					        .get( mappingName, Paths.get( mappingDirectory ).normalize().relativize( absolutePath ).toString() )
+					        .get( mappingName, Paths.get( mappingDirectory ).relativize( absolutePath ).toString() )
 					        .toString();
 				    }
 

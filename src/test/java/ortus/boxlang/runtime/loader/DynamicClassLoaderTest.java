@@ -27,6 +27,11 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -123,6 +128,99 @@ public class DynamicClassLoaderTest {
 			assertThat( e.getMessage() ).contains( "NonExistentClass" );
 		} finally {
 			dynamicClassLoader.close();
+		}
+	}
+
+	@Test
+	@DisplayName( "Concurrent direct findClass lookups define a class only once" )
+	void testConcurrentDirectFindClass() throws Exception {
+		URL[]			urls		= { Paths.get( "src/test/resources/libs/helloworld.jar" ).toAbsolutePath().toUri().toURL() };
+		int				threads		= 24;
+		int				iterations	= 16;
+		ExecutorService	executor	= Executors.newFixedThreadPool( threads );
+		String			targetClass	= "HelloWorld";
+
+		try {
+			for ( int i = 0; i < iterations; i++ ) {
+				try ( DynamicClassLoader loader = new DynamicClassLoader(
+				    Key.of( "ConcurrentDirectFindClassLoader" ),
+				    urls,
+				    getClass().getClassLoader(),
+				    false ) ) {
+					CyclicBarrier			barrier	= new CyclicBarrier( threads );
+					List<Future<Class<?>>>	futures	= new ArrayList<>();
+
+					for ( int t = 0; t < threads; t++ ) {
+						futures.add( executor.submit( () -> {
+							barrier.await( 10, TimeUnit.SECONDS );
+							return loader.findClass( targetClass, false, false );
+						} ) );
+					}
+
+					Class<?> firstClass = null;
+					for ( Future<Class<?>> future : futures ) {
+						Class<?> loadedClass = future.get( 10, TimeUnit.SECONDS );
+						assertThat( loadedClass ).isNotNull();
+						assertThat( loadedClass.getName() ).isEqualTo( targetClass );
+						assertThat( loadedClass.getClassLoader() ).isEqualTo( loader );
+						if ( firstClass == null ) {
+							firstClass = loadedClass;
+						} else {
+							assertThat( loadedClass ).isSameInstanceAs( firstClass );
+						}
+					}
+				}
+			}
+		} finally {
+			executor.shutdownNow();
+		}
+	}
+
+	@Test
+	@DisplayName( "Concurrent findClass and loadClass lookups define a class only once" )
+	void testConcurrentFindClassAndLoadClass() throws Exception {
+		URL[]			urls		= { Paths.get( "src/test/resources/libs/helloworld.jar" ).toAbsolutePath().toUri().toURL() };
+		int				threads		= 24;
+		int				iterations	= 16;
+		ExecutorService	executor	= Executors.newFixedThreadPool( threads );
+		String			targetClass	= "HelloWorld";
+
+		try {
+			for ( int i = 0; i < iterations; i++ ) {
+				try ( DynamicClassLoader loader = new DynamicClassLoader(
+				    Key.of( "ConcurrentFindAndLoadClassLoader" ),
+				    urls,
+				    getClass().getClassLoader(),
+				    false ) ) {
+					CyclicBarrier			barrier	= new CyclicBarrier( threads );
+					List<Future<Class<?>>>	futures	= new ArrayList<>();
+
+					for ( int t = 0; t < threads; t++ ) {
+						boolean useDirectFind = ( t % 2 ) == 0;
+						futures.add( executor.submit( () -> {
+							barrier.await( 10, TimeUnit.SECONDS );
+							return useDirectFind
+							    ? loader.findClass( targetClass, false, false )
+							    : loader.loadClass( targetClass );
+						} ) );
+					}
+
+					Class<?> firstClass = null;
+					for ( Future<Class<?>> future : futures ) {
+						Class<?> loadedClass = future.get( 10, TimeUnit.SECONDS );
+						assertThat( loadedClass ).isNotNull();
+						assertThat( loadedClass.getName() ).isEqualTo( targetClass );
+						assertThat( loadedClass.getClassLoader() ).isEqualTo( loader );
+						if ( firstClass == null ) {
+							firstClass = loadedClass;
+						} else {
+							assertThat( loadedClass ).isSameInstanceAs( firstClass );
+						}
+					}
+				}
+			}
+		} finally {
+			executor.shutdownNow();
 		}
 	}
 

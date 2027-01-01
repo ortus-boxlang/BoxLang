@@ -1,0 +1,26 @@
+/**
+ * Test fixture: a module whose class keeps state in its static scope.
+ *
+ * Used to verify that the short name and the full module name of a class reach one static scope.
+ */
+class {
+
+	this.version		= "1.0.0";
+	this.mapping		= "staticScopeModule";
+	this.author			= "Ortus Solutions";
+	this.description	= "Holds a class with a static counter";
+	this.enabled		= true;
+
+	function configure(){
+		settings					= {};
+		interceptors				= [];
+		customInterceptionPoints	= [];
+	}
+
+	function onLoad(){
+	}
+
+	function onUnload(){
+	}
+
+}

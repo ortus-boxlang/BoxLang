@@ -1,0 +1,5 @@
+class {
+	function f() {
+		foo( 1 /* KEEP259 */, 2 )
+	}
+}

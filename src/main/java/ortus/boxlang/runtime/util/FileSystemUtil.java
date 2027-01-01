@@ -25,7 +25,6 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.ObjectOutputStream;
 import java.io.OutputStream;
-import java.net.HttpURLConnection;
 import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -77,6 +76,8 @@ import ortus.boxlang.runtime.dynamic.casters.BooleanCaster;
 import ortus.boxlang.runtime.dynamic.casters.IntegerCaster;
 import ortus.boxlang.runtime.dynamic.casters.StringCaster;
 import ortus.boxlang.runtime.events.BoxEvent;
+import ortus.boxlang.runtime.net.BoxHttpClient;
+import ortus.boxlang.runtime.net.HttpResponseHelper;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.services.InterceptorService;
 import ortus.boxlang.runtime.types.Array;
@@ -960,25 +961,52 @@ public final class FileSystemUtil {
 
 	/**
 	 * Retrieves the content type of a remote file
+	 * <p>
+	 * The request goes through the shared HTTP stack, not a raw connection of our own, so the BoxLang
+	 * trust store, the proxy settings and the timeouts all apply. A raw {@code HttpURLConnection} would
+	 * consult only the JVM-wide default, so a certificate installed with {@code sslCertificateInstall}
+	 * would not be trusted for this request.
 	 *
-	 * @param src
+	 * @param src The remote URL to ask about
 	 *
-	 * @return
-	 * 
+	 * @return The Content-Type header, or null when the response carries none
 	 */
 	public static String getRemoteFileContentType( String src ) {
 		try {
-			URL					url			= new URI( src ).toURL();
-			HttpURLConnection	connection	= ( HttpURLConnection ) url.openConnection();
-			// Use HEAD to avoid downloading the full content
-			connection.setRequestMethod( "HEAD" );
-			connection.connect();
+			// Parsed first so a malformed URL is reported as such, rather than as a failed request.
+			new URI( src );
 
-			return connection.getHeaderField( "Content-Type" );
+			BoxHttpClient	httpClient	= BoxRuntime.getInstance().getHttpService().getOrBuildClient(
+			    "HTTP/1.1",
+			    true,
+			    BoxHttpClient.DEFAULT_CONNECTION_TIMEOUT,
+			    null, null, null, null,
+			    null, null
+			);
+
+			// A HEAD request, so the content is not downloaded to learn its type.
+			IStruct			result		= ( IStruct ) httpClient
+			    .newRequest( src, BoxRuntime.getInstance().getRuntimeContext() )
+			    .head()
+			    .timeout( BoxHttpClient.DEFAULT_READ_TIMEOUT )
+			    .send();
+
+			// The shared stack reports a failed request as a result rather than an exception, so an error
+			// status is raised here. Without this a handshake failure would look like a response with no
+			// Content-Type, and this method would quietly return null.
+			Object			rawStatus	= result.get( Key.statusCode );
+			int				statusCode	= ( rawStatus == null ) ? 0 : IntegerCaster.cast( rawStatus );
+			if ( statusCode >= 400 ) {
+				throw new BoxRuntimeException( "The request for [" + src + "] returned HTTP [" + statusCode + "]" );
+			}
+
+			return HttpResponseHelper.extractFirstHeaderByName( result.getAsStruct( Key.responseHeader ), Key.contentType );
 		} catch ( URISyntaxException e ) {
 			throw new RuntimeException( "Error parsing URI: " + src, e );
-		} catch ( IOException e ) {
-			throw new BoxIOException( "Error fetching content type for URL: " + src, e );
+		} catch ( Exception e ) {
+			// A failed fetch has always been reported as a BoxIOException here, so the shared HTTP stack's
+			// own failure is carried through as the cause of one rather than changing the type callers see.
+			throw new BoxIOException( "Error fetching content type for URL: " + src, new IOException( e.getMessage(), e ) );
 		}
 	}
 

@@ -56,7 +56,7 @@ public class BinaryEncode extends BIF {
 	 *
 	 * @argument.encoding The encoding to use. Valid values are: Hex, UU, Base64, Base64Url.
 	 *
-	 * @throws BoxRuntimeException If the encoding is not valid.
+	 * @throws ortus.boxlang.runtime.types.exceptions.BoxRuntimeException If the encoding is not valid.
 	 *
 	 * @return The encoded string.
 	 */

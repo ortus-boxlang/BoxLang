@@ -69,7 +69,7 @@ jobs:
           SLACK_CHANNEL: boxlang
           SLACK_COLOR: ${{ job.status }}
           SLACK_ICON_EMOJI: ":bell:"
-          SLACK_MESSAGE: "${{ github.repository }} Cluster Soak FAILED!  A clustered task ran twice, or a node was left without work. The timeline artifact names which."
+          SLACK_MESSAGE: "${{ github.repository }} Cluster Soak job FAILED! Check the job logs for the cause; if the soak ran, the cluster-soak-timeline artifact shows duplicate runs or idle nodes."
           SLACK_TITLE: "${{ github.repository }} Build Failure"
           SLACK_USERNAME: CI
           SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK_URL }}

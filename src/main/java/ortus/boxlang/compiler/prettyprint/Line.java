@@ -21,5 +21,11 @@ public enum Line {
 	LINE,
 	SOFT,
 	HARD,
+	/**
+	 * A hard line break right after the opening brace of a block. Like {@link #HARD}, except that a trailing comment still
+	 * waiting for the end of the line is printed on its own line inside the block: after the brace the next pass would
+	 * read it as the first comment of the block and move it there, so the output would change on every pass.
+	 */
+	BLOCK_START,
 	BREAK_PARENT,
 }

@@ -79,6 +79,24 @@ public class HTTP extends BIF {
 	 * result = http( "https://api.example.com/data" ).throwOnError( true ).send()
 	 * </pre>
 	 *
+	 * Retrying transient failures (BL-2841):
+	 *
+	 * <pre>
+	 * // Retry up to 3 times, waiting 1 second, on 408, 429, 502, 503 and 504 (timeouts are 408, connection failures 502)
+	 * result = http( "https://api.example.com/data" ).withRetry( 3 ).send()
+	 *
+	 * // All options in one struct, mixed with the companion methods. The last call wins per setting.
+	 * result = http( "https://api.example.com/data" )
+	 *     .withRetry( { times : 5, delay : 2, backoff : "exponential", maxDelay : 30, on : [ 429, 503 ] } )
+	 *     .withRetryWhen( ( httpResult ) => httpResult.fileContent contains "try again" )
+	 *     .onRetry( ( attempt, httpResult, waitSeconds ) => println( "Retry #attempt# in #waitSeconds#s" ) )
+	 *     .send()
+	 * </pre>
+	 *
+	 * A <code>Retry-After</code> header sets the wait. If it is longer than <code>maxDelay</code> (default 60), retrying
+	 * stops and that response is returned. <code>onError</code>, <code>onComplete</code> and <code>throwOnError</code>
+	 * apply to the final result only, and the result struct has a <code>retryCount</code> key.
+	 *
 	 * Streaming raw binary responses (New in 1.19.0):
 	 *
 	 * <pre>

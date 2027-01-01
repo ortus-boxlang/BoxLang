@@ -29,6 +29,11 @@ public class BoxUnaryOperation extends BoxExpression {
 
 	private BoxExpression		expr;
 	private BoxUnaryOperator	operator;
+	/**
+	 * The operator as written in the source (`and`, `AND`, `&&`, `eq`, `NOT`, ...), or null when the node was not parsed
+	 * from source. Only the formatter reads it, to keep the written style.
+	 */
+	private String				operatorText;
 
 	/**
 	 *
@@ -55,6 +60,23 @@ public class BoxUnaryOperation extends BoxExpression {
 		replaceChildren( this.expr, expr );
 		this.expr = expr;
 		this.expr.setParent( this );
+	}
+
+	/**
+	 * @return the operator as written in the source, or null when not known
+	 */
+	public String getOperatorText() {
+		return this.operatorText;
+	}
+
+	/**
+	 * @param operatorText the operator as written in the source
+	 *
+	 * @return this node
+	 */
+	public BoxUnaryOperation setOperatorText( String operatorText ) {
+		this.operatorText = operatorText;
+		return this;
 	}
 
 	public void setOperator( BoxUnaryOperator operator ) {

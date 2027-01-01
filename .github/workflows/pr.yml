@@ -1,20 +1,14 @@
 name: Pull Requests
 
+# Only pull requests trigger this workflow. A `push` trigger here made every push to a PR branch start
+# two runs, one of which the concurrency group then cancelled (and it could cancel the PR run instead).
 on:
-  push:
-    branches-ignore:
-      - "main"
-      - "development"
-      - "releases/**"
-      - "hotfix/**"
   pull_request:
     branches:
       - development
       - "releases/**"
 
-#Cancel running builds if another push to branch is made while this build is running
-#The group is keyed on the branch name for both `push` and `pull_request` events, so a push to a PR branch
-#does not run twice: the pull_request run cancels the push run.
+#Cancel running builds if another push to the PR branch is made while this build is running
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true

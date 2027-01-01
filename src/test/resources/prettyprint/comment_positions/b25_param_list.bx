@@ -1,0 +1,7 @@
+class {
+	function f(
+		a, // KEEP26
+		b
+	) {
+	}
+}

@@ -1,0 +1,4 @@
+// KEEP427
+for ( var k in data ) {
+	x = k
+}

@@ -1,0 +1,8 @@
+class {
+	function f() {
+		if ( a // KEEP43
+			&& b ) {
+			foo()
+		}
+	}
+}

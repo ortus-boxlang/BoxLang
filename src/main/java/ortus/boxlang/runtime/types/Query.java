@@ -90,16 +90,16 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 	 * -----------------------------------------------------------
 	 */
 
-	private static final InterceptorService	interceptorService				= BoxRuntime.getInstance().getInterceptorService();
+	private static final InterceptorService	interceptorService							= BoxRuntime.getInstance().getInterceptorService();
 
-	private static final FunctionService	functionService					= BoxRuntime.getInstance().getFunctionService();
+	private static final FunctionService	functionService								= BoxRuntime.getInstance().getFunctionService();
 
-	private static final long				serialVersionUID				= 1L;
+	private static final long				serialVersionUID							= 1L;
 
 	/**
 	 * Flag to allow compat to influence the empty-string-to-null coercion when setting cell values to an empty string on a non-string-typed column.
 	 */
-	public static boolean					queryNullToEmpty				= false;
+	public static boolean					queryNullToEmpty							= false;
 
 	/**
 	 * Flag to allow compat to permit reading from row indexes beyond the current record count,
@@ -108,7 +108,21 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 	 * 
 	 * TODO: Disable this and enable with compat, but we have bugs related to safe access that need fixed first
 	 */
-	public static boolean					allowAccessToNonExistentRows	= true;
+	public static boolean					allowAccessToNonExistentRows				= true;
+
+	/**
+	 * This is usedin the compat module. We don't enforce this when building a query from JDBC since we already have a JSON interceptor in the
+	 * compat module that takes care of that. But we also need to enforce this when getting a query row as a struct and I don't want to fire a potentially
+	 * large number of interceptor calls, so adding this flag here specifically for that. This behavior is very specific to Adobe's handling of JDBC queries.
+	 * It affects
+	 * - row to struct logic
+	 * - only on Adobe
+	 * - only when compat’s transpiler.upperCaseKeys module setting is true  (this is what drives the JSON serialization interceptor logic)
+	 * - only when the query was populated from JDBC
+	 * 
+	 * The compat module is responsible for flipping this flag when the conditions described above are met.
+	 */
+	public static boolean					upperCaseColumnNamesInStructForJDBCQueries	= false;
 
 	/**
 	 * -----------------------------------------------------------
@@ -126,19 +140,19 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 	 * This is an AtomicInteger so that it can be modified from multiple threads
 	 * safely.
 	 */
-	protected AtomicInteger					size							= new AtomicInteger( 0 );
+	protected AtomicInteger					size										= new AtomicInteger( 0 );
 
 	/**
 	 * Actual size of the data list, used to track how many rows have been added
 	 * This is volatile so that it can be updated from multiple threads
 	 * safely.
 	 */
-	private volatile int					actualSize						= 0;
+	private volatile int					actualSize									= 0;
 
 	/**
 	 * Map of column definitions
 	 */
-	private volatile Map<Key, QueryColumn>	columns							= Collections.synchronizedMap( new LinkedHashMap<Key, QueryColumn>() );
+	private volatile Map<Key, QueryColumn>	columns										= Collections.synchronizedMap( new LinkedHashMap<Key, QueryColumn>() );
 
 	/**
 	 * Metadata object
@@ -148,12 +162,19 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 	/**
 	 * Denormalized list of column names for fast access. Initialized on first use.
 	 */
-	private transient String				columnNameList					= null;
+	private transient String				columnNameList								= null;
 
 	/**
 	 * Denormalized array of column names for fast access. Initialized on first use.
 	 */
-	private transient Array					columnNameArray					= null;
+	private transient Array					columnNameArray								= null;
+
+	/**
+	 * This is to be used in conjunction with the upperCaseColumnNamesInStructForJDBCQueries flag
+	 * to determine if column names should be uppercased when populating structs from JDBC queries.
+	 * We can use it for other things if we need, but that's the only original reason for it.
+	 */
+	private boolean							fromJDBC									= false;
 
 	/**
 	 * Create a new query with additional metadata
@@ -222,7 +243,7 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 	 * @param maxRows   Maximum number of rows to fetch, -1 for all rows.
 	 */
 	public static Query fromResultSet( BoxStatement statement, ResultSet resultSet, int maxRows ) {
-		Query query = new Query();
+		Query query = new Query().setFromJDBC( true );
 
 		if ( resultSet == null ) {
 			return query;
@@ -445,7 +466,7 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 	 * @return this query
 	 */
 	public Query addColumn( Key name, QueryColumnType type ) {
-		return addColumn( name, type, null, null );
+		return addColumn( name, type, null, ( Integer ) null );
 	}
 
 	/**
@@ -472,7 +493,7 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 	 * @return this query
 	 */
 	public Query addColumn( Key name, QueryColumnType type, Object[] columnData ) {
-		return addColumn( name, type, columnData, null );
+		return addColumn( name, type, columnData, ( Integer ) null );
 	}
 
 	/**
@@ -487,7 +508,38 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 	 *
 	 * @return this query
 	 */
-	public synchronized Query addColumn( Key name, QueryColumnType type, Object[] columnData, Integer SQLType ) {
+	public Query addColumn( Key name, QueryColumnType type, Object[] columnData, Integer SQLType ) {
+		return addColumn( name, type, columnData, SQLType, null );
+	}
+
+	/**
+	 * Add a column to the query, populated with provided data, casting values using the provided context.
+	 *
+	 * @param name       column name
+	 * @param type       column type
+	 * @param columnData array of data to populate the column with, can be null
+	 * @param context    the context to use for type casting, or null to skip casting
+	 *
+	 * @return this query
+	 */
+	public Query addColumn( Key name, QueryColumnType type, Object[] columnData, IBoxContext context ) {
+		return addColumn( name, type, columnData, null, context );
+	}
+
+	/**
+	 * Add a column to the query, populated with provided data. If the data array is
+	 * shorter than the current number of rows, the remaining rows will be
+	 * populated with nulls.
+	 *
+	 * @param name       column name
+	 * @param type       column type
+	 * @param columnData array of data to populate the column with, can be null
+	 * @param SQLType    original SQL type of the column, can be null
+	 * @param context    the context to use for type casting, or null to skip casting
+	 *
+	 * @return this query
+	 */
+	public synchronized Query addColumn( Key name, QueryColumnType type, Object[] columnData, Integer SQLType, IBoxContext context ) {
 		// check if column name already exists
 		int	index		= -1;
 		int	newColIndex	= getColumns().size();
@@ -500,6 +552,13 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 			}
 		}
 		columns.put( name, createQueryColumn( name, type, newColIndex, SQLType ) );
+		Object[] normalizedColumnData = columnData;
+		if ( columnData != null ) {
+			normalizedColumnData = new Object[ columnData.length ];
+			for ( int i = 0; i < columnData.length; i++ ) {
+				normalizedColumnData[ i ] = transformValue( context, type, columnData[ i ] );
+			}
+		}
 		if ( size.get() > 0 ) {
 			// loop over data and replace each array with a new array having an additional
 			// null at the end
@@ -507,15 +566,15 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 				Object[]	row		= data.get( i );
 				Object[]	newRow	= new Object[ row.length + 1 ];
 				System.arraycopy( row, 0, newRow, 0, row.length );
-				if ( columnData != null && i < columnData.length ) {
-					newRow[ newColIndex ] = columnData[ i ];
+				if ( normalizedColumnData != null && i < normalizedColumnData.length ) {
+					newRow[ newColIndex ] = normalizedColumnData[ i ];
 				}
 				data.set( i, newRow );
 			}
-		} else if ( columnData != null ) {
+		} else if ( normalizedColumnData != null ) {
 			// loop over column data and add that many rows with an array as big as their
 			// are columns
-			for ( Object columnDatum : columnData ) {
+			for ( Object columnDatum : normalizedColumnData ) {
 				Object[] row = new Object[ columns.size() ];
 				row[ newColIndex ] = columnDatum;
 				addRow( row );
@@ -746,7 +805,7 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 			}
 			row = newRow;
 		}
-		return addRow( row );
+		return addRow( row, null );
 	}
 
 	/**
@@ -1016,24 +1075,7 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 		for ( QueryColumn column : columns.values() ) {
 			// Missing values are null
 			Object value = row.containsKey( column.getName() ) ? row.get( column.getName() ) : null;
-			// This allows nulls which were turned into empty strings in the struct to be turned back into nulls
-			if ( queryNullToEmpty && !QueryColumnType.isStringType( column.getType() ) && value instanceof String castValue && castValue.isEmpty() ) {
-				value = null;
-			}
-			rowData[ i ] = context != null
-			    // This method will change things like Clob or Blob which we "hide" from the user to a String, byte[], etc, etc
-			    ? GenericJDBCDriver.transformValueStatic(
-			        column.getType().sqlType,
-			        // This method casts incoming values to the appropriate SQL type, but will leave things like Clob or Blob instances
-			        QueryColumnType.toSQLType(
-			            column.getType(),
-			            value,
-			            context,
-			            null
-			        ),
-			        null
-			    )
-			    : value;
+			rowData[ i ] = transformValue( context, column.getType(), value );
 			i++;
 		}
 		// We're ignoring extra keys in the struct that aren't query columns.
@@ -1056,27 +1098,20 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 			System.arraycopy( row, 0, newRow, 0, row.length );
 			row = newRow;
 		}
-		// Optionally cast if context is provided
+		QueryColumn[] colArray = columns.values().toArray( new QueryColumn[ 0 ] );
+		// Cast if context is provided; otherwise still normalize empty strings on non-string columns
 		if ( context != null ) {
-			Object[]		castRow		= new Object[ columns.size() ];
-			QueryColumn[]	colArray	= columns.values().toArray( new QueryColumn[ 0 ] );
+			Object[] castRow = new Object[ columns.size() ];
 			for ( int i = 0; i < castRow.length; i++ ) {
-				var sqlColType = colArray[ i ].getType();
-				// This method will change things like Clob or Blob which we "hide" from the user to a String, byte[], etc, etc
-				castRow[ i ] = GenericJDBCDriver.transformValueStatic(
-				    sqlColType.sqlType,
-				    // This method casts incoming values to the appropriate SQL type, but will leave things like Clob or Blob instances
-				    QueryColumnType.toSQLType(
-				        sqlColType,
-				        row[ i ],
-				        context,
-				        null
-				    ),
-				    null );
+				castRow[ i ] = transformValue( context, colArray[ i ].getType(), row[ i ] );
 			}
 			return addRow( castRow );
 		}
-		return addRow( row );
+		Object[] normalizedRow = row.clone();
+		for ( int i = 0; i < Math.min( normalizedRow.length, colArray.length ); i++ ) {
+			normalizedRow[ i ] = transformValue( null, colArray[ i ].getType(), normalizedRow[ i ] );
+		}
+		return addRow( normalizedRow );
 	}
 
 	/**
@@ -1099,7 +1134,10 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 			if ( queryNullToEmpty && value == null ) {
 				value = "";
 			}
-			struct.put( column.getName(), value );
+			struct.put(
+			    ( upperCaseColumnNamesInStructForJDBCQueries && this.fromJDBC ) ? Key.of( column.getName().getName().toUpperCase() ) : column.getName(),
+			    value
+			);
 			i++;
 		}
 		return struct;
@@ -1131,6 +1169,35 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 	}
 
 	/**
+	 * Normalizes and converts a value for storage in a query column.
+	 *
+	 * @param context    The context to use for type casting, or null to skip casting
+	 * @param columnType The query column type
+	 * @param value      The value to normalize and convert
+	 *
+	 * @return The normalized and converted value
+	 */
+	public static Object transformValue(
+	    IBoxContext context,
+	    QueryColumnType columnType,
+	    Object value ) {
+		if ( queryNullToEmpty
+		    && !QueryColumnType.isStringType( columnType )
+		    && value instanceof String castValue
+		    && castValue.isEmpty() ) {
+			value = null;
+		}
+
+		return value != null && context != null
+		    ? GenericJDBCDriver.transformValueStatic(
+		        columnType.sqlType,
+		        QueryColumnType.toSQLType( columnType, value, context, null ),
+		        null
+		    )
+		    : value;
+	}
+
+	/**
 	 * Get data for a single cell. 0-based index!
 	 *
 	 * @param columnName column name
@@ -1158,10 +1225,24 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 	 * @return this query
 	 */
 	public Query setCell( Key columnName, int rowIndex, Object value ) {
+		return setCell( columnName, rowIndex, value, null );
+	}
+
+	/**
+	 * Set data for a single cell, casting the value using the provided context. 0-based index!
+	 *
+	 * @param columnName column name
+	 * @param rowIndex   row index, starting at 0
+	 * @param value      the value to set in the cell
+	 * @param context    the context to use for type casting, or null to skip casting
+	 *
+	 * @return this query
+	 */
+	public Query setCell( Key columnName, int rowIndex, Object value, IBoxContext context ) {
 		validateRow( rowIndex );
-		int columnIndex = getColumn( columnName ).getIndex();
+		QueryColumn column = getColumn( columnName );
 		// TODO: validate column type
-		data.get( rowIndex )[ columnIndex ] = value;
+		data.get( rowIndex )[ column.getIndex() ] = transformValue( context, column.getType(), value );
 		return this;
 	}
 
@@ -1534,11 +1615,8 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 	public Object assign( IBoxContext context, Key name, Object value ) {
 		QueryColumn		column		= getColumn( name );
 		QueryColumnType	columnType	= column.getType();
-		if ( Query.queryNullToEmpty && !QueryColumnType.isStringType( columnType ) && value instanceof String castValue && castValue.isEmpty() ) {
-			value = null;
-		}
-		value = GenericJDBCDriver.transformValueStatic( columnType.sqlType, QueryColumnType.toSQLType( columnType, value, context, null ), null );
-		column.setCell( getRowFromContext( context ), value );
+		value = transformValue( context, columnType, value );
+		column.setCellRaw( getRowFromContext( context ), value );
 		return value;
 	}
 
@@ -1762,6 +1840,18 @@ public class Query implements IType, IReferenceable, Collection<IStruct>, Serial
 		for ( QueryColumn col : cols ) {
 			this.columns.put( col.getName(), col );
 		}
+		return this;
+	}
+
+	/**
+	 * Set whether this query is from a JDBC source. This affects how column names are handled when populating structs.
+	 * 
+	 * @param fromJDBC true if the query is from a JDBC source, false otherwise
+	 * 
+	 * @return this query instance for chaining
+	 */
+	public Query setFromJDBC( boolean fromJDBC ) {
+		this.fromJDBC = fromJDBC;
 		return this;
 	}
 

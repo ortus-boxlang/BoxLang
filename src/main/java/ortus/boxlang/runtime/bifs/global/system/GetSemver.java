@@ -41,7 +41,7 @@ public class GetSemver extends BIF {
 
 	/**
 	 * Parses and returns a Semver object version of the passed version string or if you do not pass
-	 * in a version, we will return to you a Semver builder {@link Semver#of()} object, so you can programmaticaly build
+	 * in a version, we will return to you a Semver builder {@link Semver#builder()} object, so you can programmatically build
 	 * a version object.
 	 * <p>
 	 * Semver is a tool that provides useful methods to manipulate versions that follow the "semantic versioning"

@@ -1,0 +1,8 @@
+class {
+	function f() {
+		if (
+			// KEEP281
+			a == b
+		) { foo() }
+	}
+}

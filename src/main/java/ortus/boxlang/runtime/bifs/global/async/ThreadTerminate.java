@@ -46,7 +46,7 @@ public class ThreadTerminate extends BIF {
 	 *
 	 * @argument.threadName The name of the thread to terminate.
 	 *
-	 * @throws BoxRuntimeException If no thread with that name exists.
+	 * @throws ortus.boxlang.runtime.types.exceptions.BoxRuntimeException If no thread with that name exists.
 	 *
 	 * @return Nothing (null).
 	 */

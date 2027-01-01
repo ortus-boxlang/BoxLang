@@ -1,0 +1,5 @@
+class {
+	property name="a"; // KEEP207
+	// KEEP208
+	property name="b";
+}

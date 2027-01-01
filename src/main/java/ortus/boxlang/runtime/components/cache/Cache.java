@@ -119,7 +119,8 @@ public class Cache extends Component {
 		                "optimal",
 		                "content",
 		                "put",
-		                "get" ) ) ),
+		                "get",
+		                "delete" ) ) ),
 		    new Attribute( Key.key, "string" ), // "object identifier"
 		    new Attribute( Key.value, "any" ), // "value"
 		    new Attribute( Key._NAME, "any" ), // "variable or variable name"

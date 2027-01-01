@@ -1,0 +1,6 @@
+class {
+	function f() {
+		if ( !// KEEP265
+			foo() ) { bar() }
+	}
+}

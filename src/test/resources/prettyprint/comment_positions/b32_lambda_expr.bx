@@ -1,0 +1,7 @@
+class {
+	function f() {
+		x = items.map( ( i ) => { // KEEP39
+			return i
+		} )
+	}
+}

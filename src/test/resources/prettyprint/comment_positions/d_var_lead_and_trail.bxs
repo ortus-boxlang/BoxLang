@@ -1,0 +1,2 @@
+// KEEP131
+var gt = find( ">", arguments.text, pos ) // KEEP132

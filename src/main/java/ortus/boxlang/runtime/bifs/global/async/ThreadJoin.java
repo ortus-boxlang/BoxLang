@@ -53,7 +53,7 @@ public class ThreadJoin extends BIF {
 	 * @argument.timeout The maximum time in milliseconds to wait. Defaults to 0, which waits indefinitely. When the timeout elapses, the join is
 	 *                   abandoned without an error.
 	 *
-	 * @throws BoxRuntimeException If a thread name is passed and no thread with that name exists.
+	 * @throws ortus.boxlang.runtime.types.exceptions.BoxRuntimeException If a thread name is passed and no thread with that name exists.
 	 *
 	 * @return Nothing (null).
 	 */

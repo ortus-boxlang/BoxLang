@@ -1,0 +1,13 @@
+class {
+	function f() {
+		switch ( x ) {
+			case 1:
+				foo()
+				break
+			// KEEP221
+			case 2:
+				bar()
+				break
+		}
+	}
+}

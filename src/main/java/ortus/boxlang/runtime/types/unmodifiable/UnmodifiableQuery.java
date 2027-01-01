@@ -20,6 +20,7 @@ package ortus.boxlang.runtime.types.unmodifiable;
 import java.sql.ResultSet;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 
 import ortus.boxlang.runtime.context.IBoxContext;
@@ -71,7 +72,7 @@ public class UnmodifiableQuery extends Query implements IUnmodifiable {
 		this();
 		// add columns
 		for ( Map.Entry<Key, QueryColumn> columnInfo : query.getColumns().entrySet() ) {
-			super.addColumn( columnInfo.getValue().getName(), columnInfo.getValue().getType(), null, columnInfo.getValue().getSQLType() );
+			super.addColumn( columnInfo.getValue().getName(), columnInfo.getValue().getType(), null, columnInfo.getValue().getSQLType(), null );
 		}
 		// then copy data
 		int i = 1;
@@ -136,6 +137,41 @@ public class UnmodifiableQuery extends Query implements IUnmodifiable {
 
 	@Override
 	public Query addColumn( Key name, QueryColumnType type, Object[] columnData, Integer SQLType ) {
+		throw new UnmodifiableException( "Cannot add columns to an UnmodifiableQuery" );
+	}
+
+	/**
+	 * Add a column to the query, populated with provided data, casting values using the provided context.
+	 *
+	 * @param name       column name
+	 * @param type       column type
+	 * @param columnData array of data to populate the column with, can be null
+	 * @param context    the context to use for type casting, or null to skip casting
+	 *
+	 * @return this query
+	 *
+	 * @throws UnmodifiableException always, since this query is unmodifiable
+	 */
+	@Override
+	public Query addColumn( Key name, QueryColumnType type, Object[] columnData, IBoxContext context ) {
+		throw new UnmodifiableException( "Cannot add columns to an UnmodifiableQuery" );
+	}
+
+	/**
+	 * Add a column to the query, populated with provided data, casting values using the provided context.
+	 *
+	 * @param name       column name
+	 * @param type       column type
+	 * @param columnData array of data to populate the column with, can be null
+	 * @param SQLType    original SQL type of the column, can be null
+	 * @param context    the context to use for type casting, or null to skip casting
+	 *
+	 * @return this query
+	 *
+	 * @throws UnmodifiableException always, since this query is unmodifiable
+	 */
+	@Override
+	public synchronized Query addColumn( Key name, QueryColumnType type, Object[] columnData, Integer SQLType, IBoxContext context ) {
 		throw new UnmodifiableException( "Cannot add columns to an UnmodifiableQuery" );
 	}
 
@@ -291,6 +327,200 @@ public class UnmodifiableQuery extends Query implements IUnmodifiable {
 	}
 
 	/**
+	 * Adds data to this query using the provided context.
+	 *
+	 * @param rowData data to add to the query
+	 * @param context context to use for type casting, or null
+	 *
+	 * @return the row number that was added
+	 *
+	 * @throws UnmodifiableException always, since this query is unmodifiable
+	 */
+	@Override
+	public int addData( Object rowData, IBoxContext context ) {
+		throw new UnmodifiableException( "Cannot add data to an UnmodifiableQuery" );
+	}
+
+	/**
+	 * Add a row from an Array.
+	 *
+	 * @param row row data as an array
+	 *
+	 * @return the row number that was added
+	 *
+	 * @throws UnmodifiableException always, since this query is unmodifiable
+	 */
+	@Override
+	public int addRow( Array row ) {
+		throw new UnmodifiableException( "Cannot add rows to an UnmodifiableQuery" );
+	}
+
+	/**
+	 * Add an empty row to this query.
+	 *
+	 * @return the row number that was added
+	 *
+	 * @throws UnmodifiableException always, since this query is unmodifiable
+	 */
+	@Override
+	public int addEmptyRow() {
+		throw new UnmodifiableException( "Cannot add rows to an UnmodifiableQuery" );
+	}
+
+	/**
+	 * Add a row from an Array using the provided context.
+	 *
+	 * @param row     row data as an array
+	 * @param context context to use for type casting, or null
+	 *
+	 * @return the row number that was added
+	 *
+	 * @throws UnmodifiableException always, since this query is unmodifiable
+	 */
+	@Override
+	public int addRow( Array row, IBoxContext context ) {
+		throw new UnmodifiableException( "Cannot add rows to an UnmodifiableQuery" );
+	}
+
+	/**
+	 * Add a row from an IStruct using the provided context.
+	 *
+	 * @param row     row data as a struct
+	 * @param context context to use for type casting, or null
+	 *
+	 * @return the row number that was added
+	 *
+	 * @throws UnmodifiableException always, since this query is unmodifiable
+	 */
+	@Override
+	public int addRow( IStruct row, IBoxContext context ) {
+		throw new UnmodifiableException( "Cannot add rows to an UnmodifiableQuery" );
+	}
+
+	/**
+	 * Add a row from an Object array using the provided context.
+	 *
+	 * @param row     row data as an object array
+	 * @param context context to use for type casting, or null
+	 *
+	 * @return the row number that was added
+	 *
+	 * @throws UnmodifiableException always, since this query is unmodifiable
+	 */
+	@Override
+	public int addRow( Object[] row, IBoxContext context ) {
+		throw new UnmodifiableException( "Cannot add rows to an UnmodifiableQuery" );
+	}
+
+	/**
+	 * Add a row, filling missing values with nulls.
+	 *
+	 * @param row row data as an object array
+	 *
+	 * @return the row number that was added
+	 *
+	 * @throws UnmodifiableException always, since this query is unmodifiable
+	 */
+	@Override
+	public int addRowDefaultMissing( Object[] row ) {
+		throw new UnmodifiableException( "Cannot add rows to an UnmodifiableQuery" );
+	}
+
+	/**
+	 * Replace the data list for this query.
+	 *
+	 * @param data list of row arrays
+	 *
+	 * @throws UnmodifiableException always, since this query is unmodifiable
+	 */
+	@Override
+	public void setData( List<Object[]> data ) {
+		throw new UnmodifiableException( "Cannot set data on an UnmodifiableQuery" );
+	}
+
+	/**
+	 * Replace this query's columns map.
+	 *
+	 * @param columns map of column names to columns
+	 *
+	 * @return this query
+	 *
+	 * @throws UnmodifiableException always, since this query is unmodifiable
+	 */
+	@Override
+	public Query setColumns( Map<Key, QueryColumn> columns ) {
+		throw new UnmodifiableException( "Cannot set columns on an UnmodifiableQuery" );
+	}
+
+	/**
+	 * Set the column names for this query.
+	 *
+	 * @param names new column names
+	 *
+	 * @return this query
+	 *
+	 * @throws UnmodifiableException always, since this query is unmodifiable
+	 */
+	@Override
+	public synchronized Query setColumnNames( Array names ) {
+		throw new UnmodifiableException( "Cannot set column names on an UnmodifiableQuery" );
+	}
+
+	/**
+	 * Sort the raw query data using the provided comparator.
+	 *
+	 * @param comparator comparator used to sort the rows
+	 *
+	 * @throws UnmodifiableException always, since this query is unmodifiable
+	 */
+	@Override
+	public void sortData( Comparator<? super Object[]> comparator ) {
+		throw new UnmodifiableException( "Cannot sort an UnmodifiableQuery" );
+	}
+
+	/**
+	 * Truncate the query to the specified number of rows.
+	 *
+	 * @param rows maximum number of rows to keep
+	 *
+	 * @return this query
+	 *
+	 * @throws UnmodifiableException always, since this query is unmodifiable
+	 */
+	@Override
+	public Query truncate( long rows ) {
+		throw new UnmodifiableException( "Cannot truncate an UnmodifiableQuery" );
+	}
+
+	/**
+	 * Merge metadata into this query's metadata.
+	 *
+	 * @param meta metadata to merge
+	 *
+	 * @return this query
+	 *
+	 * @throws UnmodifiableException always, since this query is unmodifiable
+	 */
+	@Override
+	public Query setMetadata( IStruct meta ) {
+		throw new UnmodifiableException( "Cannot set metadata on an UnmodifiableQuery" );
+	}
+
+	/**
+	 * Set whether this query is from a JDBC source.
+	 *
+	 * @param fromJDBC true if the query came from JDBC
+	 *
+	 * @return this query
+	 *
+	 * @throws UnmodifiableException always, since this query is unmodifiable
+	 */
+	@Override
+	public Query setFromJDBC( boolean fromJDBC ) {
+		throw new UnmodifiableException( "Cannot change the JDBC source flag on an UnmodifiableQuery" );
+	}
+
+	/**
 	 * Set data for a single cell. 0-based index!
 	 *
 	 * @param columnName column name
@@ -300,6 +530,23 @@ public class UnmodifiableQuery extends Query implements IUnmodifiable {
 	 */
 	@Override
 	public UnmodifiableQuery setCell( Key columnName, int rowIndex, Object value ) {
+		throw new UnmodifiableException( "Cannot set cells in an UnmodifiableQuery" );
+	}
+
+	/**
+	 * Set data for a single cell, casting the value using the provided context. 0-based index!
+	 *
+	 * @param columnName column name
+	 * @param rowIndex   row index, starting at 0
+	 * @param value      the value to set in the cell
+	 * @param context    the context to use for type casting, or null to skip casting
+	 *
+	 * @return this query
+	 *
+	 * @throws UnmodifiableException always, since this query is unmodifiable
+	 */
+	@Override
+	public UnmodifiableQuery setCell( Key columnName, int rowIndex, Object value, IBoxContext context ) {
 		throw new UnmodifiableException( "Cannot set cells in an UnmodifiableQuery" );
 	}
 
@@ -385,7 +632,7 @@ public class UnmodifiableQuery extends Query implements IUnmodifiable {
 	/**
 	 * Duplicate the current query.
 	 * 
-	 * @param deep If true, nested objects will be duplicated as well.
+	 * @param context The box context.
 	 *
 	 * @return A copy of the current query.
 	 */

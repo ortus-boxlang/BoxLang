@@ -1,0 +1,1 @@
+local.items = foo( /* KEEP269 */ 1 )

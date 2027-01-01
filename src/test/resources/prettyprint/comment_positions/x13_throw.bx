@@ -1,0 +1,6 @@
+class {
+	function f() {
+		throw( type = "x", // KEEP227
+			message = "y" )
+	}
+}

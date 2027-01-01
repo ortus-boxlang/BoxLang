@@ -1,0 +1,9 @@
+class {
+	function f() {
+		switch ( x ) {
+			default:
+				foo()
+				// KEEP219
+		}
+	}
+}

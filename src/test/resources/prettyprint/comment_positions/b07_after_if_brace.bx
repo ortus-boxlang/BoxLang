@@ -1,0 +1,7 @@
+class {
+	function f() {
+		if ( x ) { // KEEP7
+			foo()
+		}
+	}
+}

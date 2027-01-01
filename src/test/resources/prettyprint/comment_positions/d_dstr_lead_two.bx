@@ -1,0 +1,7 @@
+class {
+	function f() {
+		// KEEP320
+		// KEEP321
+		var { a, b } = foo()
+	}
+}

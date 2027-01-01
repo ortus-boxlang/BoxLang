@@ -8,6 +8,8 @@ import java.lang.management.ManagementFactory
 // https://docs.gradle.org/current/userguide/building_java_projects.html#sec:java_packaging
 plugins {
     id "java"
+	// Code coverage, only active when -Pcoverage is passed
+	id "jacoco"
     // Apply the application plugin to add support for building a CLI application in Java.
 	// This produces the distributions and scripts for any OS
 	id "application"
@@ -17,17 +19,17 @@ plugins {
 	// Shadow
 	id "com.gradleup.shadow" version "9.6.1"
 	// For dependency updates
-	id 'com.github.ben-manes.versions' version '0.54.0'
+	id 'com.github.ben-manes.versions' version '0.67.0'
 	// For building service loader files
     id "com.github.harbby.gradle.serviceloader" version "1.1.9"
 	// Maven Publisher
 	id 'maven-publish'
 	id 'signing'
-	id 'com.gradleup.nmcp.aggregation' version "1.4.4"
+	id 'com.gradleup.nmcp.aggregation' version "1.6.2"
     // Download task
     id "de.undercouch.download" version "5.7.0"
 	// CycloneDX SBOM
-	id "org.cyclonedx.bom" version "3.5.1"
+	id "org.cyclonedx.bom" version "3.6.1"
 }
 
 /**
@@ -143,7 +145,7 @@ dependencies {
 	// https://mvnrepository.com/artifact/com.fasterxml.jackson.jr/jackson-jr-objects
 	implementation 'com.fasterxml.jackson.jr:jackson-jr-objects:2.21.7'
 	// https://mvnrepository.com/artifact/com.fasterxml.jackson.jr/jackson-jr-extension-javatime
-	implementation 'com.fasterxml.jackson.jr:jackson-jr-extension-javatime:2.21.7'
+	implementation 'com.fasterxml.jackson.jr:jackson-jr-extension-javatime:2.23.0'
 	// https://mvnrepository.com/artifact/com.fasterxml.jackson.jr/jackson-jr-stree
 	implementation 'com.fasterxml.jackson.jr:jackson-jr-stree:2.23.0'
 	// https://mvnrepository.com/artifact/com.fasterxml.jackson.jr/jackson-jr-annotation-support
@@ -1774,7 +1776,23 @@ task createHeapDump {
     }
 }
 
+// Code coverage: ./gradlew test jacocoTestReport -Pcoverage
+// The agent is only attached when -Pcoverage is set so normal runs pay no instrumentation cost.
+jacoco {
+	toolVersion = "0.8.14"
+}
+
+jacocoTestReport {
+	onlyIf { project.hasProperty( 'coverage' ) }
+	reports {
+		xml.required = true
+		html.required = true
+		csv.required = false
+	}
+}
+
 test {
+	extensions.getByType( JacocoTaskExtension ).enabled = project.hasProperty( 'coverage' )
 	// IMPORTANT: Do not leave this uncommented and commit or all tests locally will run on the specified compiler
 	// systemProperty 'boxlang.experimental.compiler', System.getProperty('boxlang.experimental.compiler', "java")
 	useJUnitPlatform()

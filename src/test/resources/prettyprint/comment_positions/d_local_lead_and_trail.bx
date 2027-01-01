@@ -1,0 +1,6 @@
+class {
+	function f() {
+		// KEEP255
+		local.items = foo( 1 ) // KEEP256
+	}
+}

@@ -27,6 +27,25 @@ public class ArrayLiteralPrinter {
 		this.visitor = visitor;
 	}
 
+	/**
+	 * Whether an array prints one element per line. Natively, when it has more than {@code element_count} elements. With
+	 * cfformat compatibility, cfformat's rule: at least {@code element_count} elements and at least {@code min_length}
+	 * long ("No matter how many elements an array has, if it is shorter than this length, keep it on one line").
+	 *
+	 * @param arrayNode the array literal
+	 *
+	 * @return true to print one element per line
+	 */
+	boolean isMultiline( BoxArrayLiteral arrayNode ) {
+		var	multiline	= visitor.config.getArray().getMultiline();
+		int	size		= arrayNode.getValues().size();
+		if ( visitor.config.getCFFormatCompatibility() ) {
+			int length = visitor.helperPrinter.literalWidth( arrayNode.getValues(), false, visitor.config.getArray().getPadding(), "" );
+			return size > 0 && size >= multiline.getElementCount() && length >= multiline.getMinLength();
+		}
+		return multiline.getElementCount() < size;
+	}
+
 	public void print( BoxArrayLiteral arrayNode ) {
 		visitor.printPreComments( arrayNode );
 
@@ -37,7 +56,7 @@ public class ArrayLiteralPrinter {
 
 		var	values		= arrayNode.getValues();
 		var	size		= values.size();
-		var	multiline	= visitor.config.getArray().getMultiline().getElementCount() < size;
+		var	multiline	= isMultiline( arrayNode );
 
 		if ( size > 0 ) {
 			var contentsDoc = visitor.pushDoc( DocType.INDENT );
@@ -83,7 +102,7 @@ public class ArrayLiteralPrinter {
 		}
 
 		arrayDoc.append( "]" );
-		currentDoc.append( visitor.popDoc() );
+		currentDoc.append( visitor.structLiteralPrinter.keepInlineForCFFormat( visitor.popDoc(), multiline ) );
 
 		visitor.printPostComments( arrayNode );
 	}

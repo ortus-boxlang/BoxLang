@@ -1,0 +1,7 @@
+class {
+	function f() {
+		var gt = find( ">", arguments.text, pos )
+		// KEEP109
+		x = 1
+	}
+}

@@ -22,13 +22,15 @@ import java.util.Set;
 import ortus.boxlang.runtime.components.Attribute;
 import ortus.boxlang.runtime.components.BoxComponent;
 import ortus.boxlang.runtime.components.Component;
-import ortus.boxlang.runtime.context.IBoxContext;
 import ortus.boxlang.runtime.context.FunctionBoxContext;
-import ortus.boxlang.runtime.scopes.IScope;
+import ortus.boxlang.runtime.context.IBoxContext;
 import ortus.boxlang.runtime.dynamic.ExpressionInterpreter;
+import ortus.boxlang.runtime.scopes.IScope;
 import ortus.boxlang.runtime.scopes.Key;
-import ortus.boxlang.runtime.types.IStruct;
 import ortus.boxlang.runtime.types.Function;
+import ortus.boxlang.runtime.types.IStruct;
+import ortus.boxlang.runtime.types.exceptions.BoxValidationException;
+import ortus.boxlang.runtime.util.ValidationUtil;
 import ortus.boxlang.runtime.validation.Validator;
 
 @BoxComponent( description = "Define and validate parameters with default values" )
@@ -77,6 +79,11 @@ public class Param extends Component {
 		String		varName			= attributes.getAsString( Key._NAME );
 		Function	defaultValue	= attributes.getAsFunction( Key._DEFAULT );
 		Object		existingValue	= ExpressionInterpreter.getVariable( context, varName, defaultValue != null );
+		String		type			= attributes.getAsString( Key.type );
+		Object		min				= attributes.get( Key.min );
+		Object		max				= attributes.get( Key.max );
+		Object		pattern			= attributes.get( Key.pattern );
+
 		if ( existingValue == null && defaultValue != null ) {
 			// The generated closure defers an expression, not a new user function scope.
 			// Preserve explicit local/arguments references and assignment targets from the caller.
@@ -97,13 +104,36 @@ public class Param extends Component {
 					return context.getDefaultAssignmentScope();
 				}
 			} );
+			validateValue( context, varName, type, value, min, max, pattern );
 			ExpressionInterpreter.setVariable( context, varName, value );
+		} else if ( existingValue != null ) {
+			validateValue( context, varName, type, existingValue, min, max, pattern );
 		}
-
-		// TODO: Enforce validation here
-		// BL types can be passed to GenericCaster
-		// Other type delegate to isValid()
 
 		return DEFAULT_RETURN;
 	}
+
+	/**
+	 * Validates a parameter value against the requested type and optional constraints before it is used.
+	 *
+	 * @param context The context in which the component is being invoked
+	 * @param varName The name of the parameter being validated
+	 * @param type    The requested type, or null/blank for any value
+	 * @param value   The value to validate
+	 * @param min     The optional minimum value for range or fallback pattern for regex types
+	 * @param max     The optional maximum value for range types
+	 * @param pattern The optional regular expression pattern for regex types
+	 *
+	 * @throws BoxValidationException When the value is not valid for the requested type
+	 */
+	private void validateValue( IBoxContext context, String varName, String type, Object value, Object min, Object max, Object pattern ) {
+		if ( type == null || type.isBlank() || type.trim().equalsIgnoreCase( "any" ) ) {
+			return;
+		}
+		if ( !ValidationUtil.isValid( context, type, value, min, max, pattern ) ) {
+			throw new BoxValidationException(
+			    "The parameter [" + varName + "] with value [" + value + "] is not a valid [" + type + "] value." );
+		}
+	}
+
 }

@@ -1,0 +1,9 @@
+class {
+	function f() {
+		if ( x ) {
+			foo()
+		} else { // KEEP6
+			bar()
+		}
+	}
+}

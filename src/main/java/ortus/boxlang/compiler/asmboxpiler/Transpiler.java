@@ -701,6 +701,82 @@ public abstract class Transpiler implements ITranspiler {
 	}
 
 	/**
+	 * Node whose own generic span mark is currently suppressed during a scoped
+	 * transform (see {@link #transformWithoutOwnSpanMark}). Null when no
+	 * transform is currently suppressing its own mark.
+	 */
+	private BoxNode suppressOwnSpanMarkFor = null;
+
+	/**
+	 * Transform a node while suppressing the generic span mark that would
+	 * normally be emitted for the node itself. Nested nodes (for example a
+	 * lazily compiled default expression) still emit their own marks.
+	 *
+	 * @param node    the node to transform
+	 * @param context the transformer context
+	 *
+	 * @return the transformed bytecode without the node's own span mark
+	 */
+	public List<AbstractInsnNode> transformWithoutOwnSpanMark( BoxNode node, TransformerContext context ) {
+		BoxNode previous = this.suppressOwnSpanMarkFor;
+		this.suppressOwnSpanMarkFor = node;
+		try {
+			return transform( node, context );
+		} finally {
+			this.suppressOwnSpanMarkFor = previous;
+		}
+	}
+
+	/**
+	 * Whether the generic span mark hook is suppressed for the given node.
+	 *
+	 * @param node the node being transformed
+	 *
+	 * @return true when this node's own span mark must be skipped
+	 */
+	public boolean isOwnSpanMarkSuppressed( BoxNode node ) {
+		return node == this.suppressOwnSpanMarkFor;
+	}
+
+	/**
+	 * Claim and emit the profiler mark for a node's own span, including an
+	 * atomic shell group headed by that span. Emits nothing when profiling is
+	 * disabled, the node has no mapped span, or its span was already claimed.
+	 *
+	 * @param node the node whose own span should be marked
+	 *
+	 * @return the mark instructions, or an empty list when nothing is emitted
+	 */
+	public List<AbstractInsnNode> emitOwnSpanMark( BoxNode node ) {
+		if ( !isProfilingEnabled() || node == null || node.getPosition() == null || node instanceof BoxStaticInitializer ) {
+			return List.of();
+		}
+		long	packed	= ( ( long ) node.getPosition().getStart().getLine() << 32 )
+		    | ( node.getPosition().getStart().getColumn() & 0xFFFFFFFFL );
+		int		spanId	= getSpanId( packed );
+		if ( spanId < 0 || isShellSelfMarked( spanId ) ) {
+			return List.of();
+		}
+		int[] group = takeSpanGroup( spanId );
+		if ( group != null ) {
+			List<Integer> fresh = new ArrayList<>();
+			for ( int member : group ) {
+				if ( claimSpanMark( member ) ) {
+					fresh.add( member );
+				}
+			}
+			if ( !fresh.isEmpty() ) {
+				return emitMarkVarargs( fresh.stream().mapToInt( Integer::intValue ).toArray() );
+			}
+			return List.of();
+		}
+		if ( claimSpanMark( spanId ) ) {
+			return emitMark( spanId );
+		}
+		return List.of();
+	}
+
+	/**
 	 * The property-DEFAULT span ids of the current class, collected in Pass A.
 	 * Property defaults are HOISTED — {@code BoxClassSupport.defaultProperties()}
 	 * applies them in the pseudo-constructor — so the class transformer emits ONE

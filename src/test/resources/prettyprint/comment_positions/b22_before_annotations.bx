@@ -1,0 +1,6 @@
+/**
+ * KEEP23 docblock
+ */
+@singleton
+class {
+}

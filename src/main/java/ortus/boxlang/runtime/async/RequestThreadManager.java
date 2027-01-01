@@ -98,10 +98,7 @@ public class RequestThreadManager {
 	/**
 	 * Constructor
 	 *
-	 * @param name
-	 * @param context
-	 *
-	 * @return
+	 * @param context The request context associated with this manager
 	 */
 	public RequestThreadManager( RequestBoxContext context ) {
 		this.context = context;

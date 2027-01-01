@@ -1,0 +1,12 @@
+class {
+	function f() {
+		it(
+			title: "x",
+			body: () => {
+				foo()
+				// KEEP10
+				bar()
+			}
+		)
+	}
+}

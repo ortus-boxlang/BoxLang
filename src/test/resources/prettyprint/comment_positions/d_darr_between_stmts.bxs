@@ -1,0 +1,3 @@
+var [ a, b ] = foo()
+// KEEP352
+x = 1

@@ -1,0 +1,2 @@
+// KEEP344
+var [ a, b ] = foo()

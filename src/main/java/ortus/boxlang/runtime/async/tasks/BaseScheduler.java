@@ -283,6 +283,10 @@ public class BaseScheduler implements IScheduler {
 	 * @return a ScheduledTask object so you can work on the registration of the task
 	 */
 	public ScheduledTask task( String name, String group ) {
+		// A task is looked up, logged and reported by its name
+		if ( name == null || name.isBlank() ) {
+			throw new BoxRuntimeException( "A scheduled task needs a name, but scheduler [" + this.name + "] was given an empty one" );
+		}
 		// A shutdown in progress means nothing may be added to a pool that is being torn down
 		if ( this.shuttingDown ) {
 			throw new BoxRuntimeException(
@@ -310,7 +314,15 @@ public class BaseScheduler implements IScheduler {
 				    "Scheduler [" + this.name + "] is shutting down and cannot register task [" + name + "]"
 				);
 			}
-			this.tasks.put( name, new TaskRecord( name, group, oTask ) );
+			TaskRecord replaced = this.tasks.put( name, new TaskRecord( name, group, oTask ) );
+			if ( replaced != null ) {
+				// Two tasks cannot share a name. Keep the new one, and stop the old one: left alone it would keep
+				// running with nothing referencing it
+				this.logger.warn( "Scheduler [{}] already had a task named [{}]: the new task replaces it", this.name, name );
+				if ( replaced.future != null ) {
+					replaced.future.cancel( false );
+				}
+			}
 		}
 
 		return oTask;
@@ -586,6 +598,15 @@ public class BaseScheduler implements IScheduler {
 			    this.name,
 			    taskName
 			);
+			return taskRecord;
+		}
+
+		// Without something to call, every tick would fail with no useful message. Say so now, and keep
+		// starting the scheduler's other tasks
+		if ( taskRecord.task.getTask() == null ) {
+			taskRecord.error		= true;
+			taskRecord.errorMessage	= "Task [" + taskName + "] has no callable. Register a closure, function or object with call() before starting it";
+			this.logger.error( "X Scheduler ({}) cannot schedule task ({}) => {}", this.name, taskName, taskRecord.errorMessage );
 			return taskRecord;
 		}
 

@@ -1,0 +1,1 @@
+/* KEEP333 */ var { a, b } = foo()

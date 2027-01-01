@@ -1,0 +1,6 @@
+class {
+	function f() {
+		items.each( // KEEP255
+			function( i ) { foo( i ) } )
+	}
+}

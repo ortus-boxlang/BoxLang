@@ -523,8 +523,12 @@ public class CacheService extends BaseService {
 	 * Get an array of registered providers as strings
 	 */
 	public Array getRegisteredProviders() {
-		return this.providers.keySet()
-		    .stream()
+		// The core providers are built from CoreProviderType and are never in the custom map, so list both
+		return java.util.stream.Stream.concat(
+		    java.util.Arrays.stream( CoreProviderType.values() ).map( CoreProviderType::getKey ),
+		    this.providers.keySet().stream()
+		)
+		    .distinct()
 		    .map( Key::getName )
 		    .collect( BLCollector.toArray() );
 	}
@@ -544,7 +548,7 @@ public class CacheService extends BaseService {
 	 * @param provider The provider to check
 	 */
 	public boolean hasProvider( Key provider ) {
-		return this.providers.containsKey( provider );
+		return CoreProviderType.isCore( provider ) || this.providers.containsKey( provider );
 	}
 
 	/**
@@ -566,6 +570,10 @@ public class CacheService extends BaseService {
 	 * @return The provider class
 	 */
 	public Class<? extends ICacheProvider> getProvider( Key provider ) {
+		if ( CoreProviderType.isCore( provider ) ) {
+			return CoreProviderType.getValueByKey( provider ).getProviderClass();
+		}
+
 		Class<? extends ICacheProvider> results = this.providers.get( provider );
 
 		if ( results == null ) {
@@ -599,8 +607,8 @@ public class CacheService extends BaseService {
 	 * @return The CacheService
 	 */
 	public CacheService registerProvider( Key name, Class<? extends ICacheProvider> provider ) {
-		// If it exists throw an exception
-		if ( this.providers.containsKey( name ) ) {
+		// If it exists throw an exception. A core provider always wins when a cache is built, so a custom one with its name would be ignored
+		if ( hasProvider( name ) ) {
 			throw new BoxRuntimeException( "Custom Provider [" + name + "] already exists." );
 		}
 
@@ -668,9 +676,17 @@ public class CacheService extends BaseService {
 	 */
 	public void clearAllCaches() {
 		// Do it async using a stream
+		// clearAll(), not clear(): a bare clear() resolves to the varargs clear( String... keys ) with no keys, which removes nothing
+		// A cache that cannot be cleared (a file store whose directory is gone, say) must not leave the other caches full: log it and go on
 		this.caches.values()
 		    .parallelStream()
-		    .forEach( ICacheProvider::clear );
+		    .forEach( cache -> {
+			    try {
+				    cache.clearAll();
+			    } catch ( Exception e ) {
+				    this.logger.error( "Could not clear the cache [{}]: {}", cache.getName().getName(), e.getMessage(), e );
+			    }
+		    } );
 	}
 
 	/**

@@ -41,6 +41,7 @@ import ortus.boxlang.runtime.scopes.IScope;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.scopes.VariablesScope;
 import ortus.boxlang.runtime.types.Struct;
+import ortus.boxlang.runtime.types.exceptions.BoxValidationException;
 import ortus.boxlang.runtime.types.exceptions.KeyNotFoundException;
 
 public class ParamTest {
@@ -191,9 +192,9 @@ public class ParamTest {
 	private static Stream<Arguments> paramStatements() {
 		return Stream.of( BoxSourceType.BOXSCRIPT, BoxSourceType.CFSCRIPT ).flatMap( sourceType -> Stream.of(
 		    "param result = getDefault();",
-		    "param String result = getDefault();",
+		    "param Any result = getDefault();",
 		    "param variables.result = getDefault();",
-		    "param String variables.result = getDefault();"
+		    "param Any variables.result = getDefault();"
 		).map( statement -> Arguments.of( statement, sourceType ) ) );
 	}
 
@@ -449,6 +450,95 @@ public class ParamTest {
 		      """,
 		    context );
 		assertThat( variables.getAsStruct( result ) ).isEqualTo( Struct.of( "foo", "bar" ) );
+	}
+
+	private static Stream<Arguments> paramTypes() {
+		return Stream.of(
+		    Arguments.of( "any", "", "\"anything\"", null ),
+		    Arguments.of( "array", "", "[]", "{}" ),
+		    Arguments.of( "binary", "", "toBinary( toBase64( \"boxlang\" ) )", "\"boxlang\"" ),
+		    Arguments.of( "boolean", "", "true", "[]" ),
+		    Arguments.of( "creditcard", "", "\"4111111111111111\"", "\"41111111111111114\"" ),
+		    Arguments.of( "date", "", "\"2024-01-26\"", "\"2024-01-26777\"" ),
+		    Arguments.of( "email", "", "\"a@ortus.solutions.com\"", "\"@example.com\"" ),
+		    Arguments.of( "eurodate", "", "\"31/01/2024\"", "\"01/31/2024\"" ),
+		    Arguments.of( "float", "", "1.23", "\"xyz\"" ),
+		    Arguments.of( "guid", "", "\"00000000-0000-0000-0000-000000000000\"", "\"not-a-guid\"" ),
+		    Arguments.of( "integer", "", "123", "\"3.5\"" ),
+		    Arguments.of( "numeric", "", "123.45", "\"3x\"" ),
+		    Arguments.of( "query", "", "queryNew( \"id,name\", \"varchar,varchar\" )", "{}" ),
+		    Arguments.of( "range", "min=1 max=5", "3", "99" ),
+		    Arguments.of( "regex", "pattern=\"[abc]{3}\"", "\"abc\"", "\"ABC\"" ),
+		    Arguments.of( "regular_expression", "pattern=\"[abc]{3}\"", "\"abc\"", "\"ABC\"" ),
+		    Arguments.of( "social_security_number", "", "\"123-45-6789\"", "\"123-00-6789\"" ),
+		    Arguments.of( "ssn", "", "\"123-45-6789\"", "\"123-00-6789\"" ),
+		    Arguments.of( "string", "", "\"hello\"", "{}" ),
+		    Arguments.of( "struct", "", "{}", "[]" ),
+		    Arguments.of( "telephone", "", "\"1.678.256.3011\"", "\"234-567\"" ),
+		    Arguments.of( "time", "", "\"10:45\"", "\"\"" ),
+		    Arguments.of( "url", "", "\"https://ortussolutions.com\"", "\"ortussolutions.com\"" ),
+		    Arguments.of( "usdate", "", "\"1/31/2024\"", "\"31/1/2024\"" ),
+		    Arguments.of( "uuid", "", "\"8BC22B08-53A4-4876-A4E08CD9690DBF2C\"", "\"8BC22B08-53A4-4876-A4E08CD9690DBF2C111\"" ),
+		    Arguments.of( "variablename", "", "\"foo\"", "\"123\"" ),
+		    Arguments.of( "xml", "", "\"<xml></xml>\"", "\"<>\"" ),
+		    Arguments.of( "zipcode", "", "\"12345\"", "\"123\"" )
+		);
+	}
+
+	@DisplayName( "It rejects an invalid cfparam tag default before setting it" )
+	@Test
+	public void testParamTagRejectsInvalidDefault() {
+		assertThrows( BoxValidationException.class, () -> instance.executeSource(
+		    """
+		    <cfparam name="test" default="sdf" type="numeric">
+		    """,
+		    context, BoxSourceType.CFTEMPLATE ) );
+		assertThat( variables.containsKey( Key.of( "test" ) ) ).isFalse();
+	}
+
+	@DisplayName( "It validates a default value for every param type before setting it" )
+	@ParameterizedTest
+	@MethodSource( "paramTypes" )
+	public void testParamValidatesDefaultForEveryType( String type, String extraAttributes, String validExpression, String invalidExpression ) {
+		String extra = extraAttributes.isEmpty() ? "" : " " + extraAttributes;
+		instance.executeSource( "param name=\"result\" type=\"" + type + "\"" + extra + " default=" + validExpression + ";", context );
+		assertThat( variables.containsKey( result ) ).isTrue();
+	}
+
+	@DisplayName( "It validates an existing value for every param type" )
+	@ParameterizedTest
+	@MethodSource( "paramTypes" )
+	public void testParamValidatesExistingValueForEveryType( String type, String extraAttributes, String validExpression, String invalidExpression ) {
+		String extra = extraAttributes.isEmpty() ? "" : " " + extraAttributes;
+		instance.executeSource( "variables.result = " + validExpression + ";", context );
+		instance.executeSource( "param name=\"result\" type=\"" + type + "\"" + extra + ";", context );
+		assertThat( variables.containsKey( result ) ).isTrue();
+	}
+
+	@DisplayName( "It rejects an invalid default value for every param type before setting it" )
+	@ParameterizedTest
+	@MethodSource( "paramTypes" )
+	public void testParamRejectsInvalidDefaultForEveryType( String type, String extraAttributes, String validExpression, String invalidExpression ) {
+		if ( invalidExpression == null ) {
+			return;
+		}
+		String extra = extraAttributes.isEmpty() ? "" : " " + extraAttributes;
+		assertThrows( BoxValidationException.class,
+		    () -> instance.executeSource( "param name=\"result\" type=\"" + type + "\"" + extra + " default=" + invalidExpression + ";", context ) );
+		assertThat( variables.containsKey( result ) ).isFalse();
+	}
+
+	@DisplayName( "It rejects an invalid existing value for every param type" )
+	@ParameterizedTest
+	@MethodSource( "paramTypes" )
+	public void testParamRejectsInvalidExistingValueForEveryType( String type, String extraAttributes, String validExpression, String invalidExpression ) {
+		if ( invalidExpression == null ) {
+			return;
+		}
+		String extra = extraAttributes.isEmpty() ? "" : " " + extraAttributes;
+		instance.executeSource( "variables.result = " + invalidExpression + ";", context );
+		assertThrows( BoxValidationException.class,
+		    () -> instance.executeSource( "param name=\"result\" type=\"" + type + "\"" + extra + ";", context ) );
 	}
 
 }

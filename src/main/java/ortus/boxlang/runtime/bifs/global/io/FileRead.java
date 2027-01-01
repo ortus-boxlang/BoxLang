@@ -25,6 +25,7 @@ import ortus.boxlang.runtime.scopes.ArgumentsScope;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.types.Argument;
 import ortus.boxlang.runtime.types.BoxFile;
+import ortus.boxlang.runtime.types.exceptions.BoxValidationException;
 import ortus.boxlang.runtime.types.util.StringUtil;
 import ortus.boxlang.runtime.util.FileSystemUtil;
 
@@ -56,7 +57,7 @@ public class FileRead extends BIF {
 	 *
 	 * @argument.charsetOrBufferSize Optional. Either the charset to use when reading a text file, or, if it is a number, the buffer size.
 	 *
-	 * @argument.buffersize Optional. The number of bytes or characters to read. Only applies to a file object.
+	 * @argument.buffersize Optional. The number of bytes or characters to read. Only applies to a file object, and must be greater than zero.
 	 *
 	 * @param context   The context in which the BIF is being invoked.
 	 * @param arguments Argument scope for the BIF.
@@ -99,6 +100,12 @@ public class FileRead extends BIF {
 
 		if ( boxFile != null ) {
 			if ( bufferSize != null ) {
+				// The second argument doubles as a charset for path-based reads, so a buffer size is only really a
+				// buffer size once we know we're reading from an open file object — which is where it's validated.
+				if ( bufferSize < 1 ) {
+					throw new BoxValidationException(
+					    "The buffer size argument to fileRead() must be greater than zero when reading from a file object, but was [" + bufferSize + "]." );
+				}
 				return boxFile.read( bufferSize );
 			}
 			return boxFile.readAll();

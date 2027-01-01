@@ -1,0 +1,6 @@
+class {
+	function f() {
+		if ( a ) // KEEP324
+			foo()
+	}
+}

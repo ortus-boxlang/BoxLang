@@ -1,0 +1,3 @@
+local.items = foo( 1 )
+// KEEP265
+x = 1

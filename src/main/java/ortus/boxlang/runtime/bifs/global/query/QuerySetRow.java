@@ -73,13 +73,13 @@ public class QuerySetRow extends BIF {
 
 		List<Key>	columns		= query.getColumns().keySet().stream().collect( Collectors.toList() );
 		Object[]	rowValues	= new Object[ columns.size() ];
-		fillRowValues( query, rowData, columns, rowValues );
+		fillRowValues( query, context, rowData, columns, rowValues );
 
 		updateQueryData( query, rowNumber, rowValues );
 		return query;
 	}
 
-	private void fillRowValues( Query query, Object rowData, List<Key> columns, Object[] rowValues ) {
+	private void fillRowValues( Query query, IBoxContext context, Object rowData, List<Key> columns, Object[] rowValues ) {
 		if ( rowData instanceof IStruct ) {
 			IStruct rowDataStruct = StructCaster.cast( rowData );
 			columns.forEach( key -> rowValues[ columns.indexOf( key ) ] = rowDataStruct.getOrDefault( key, query.getCell( key, columns.indexOf( key ) ) ) );
@@ -90,6 +90,9 @@ public class QuerySetRow extends BIF {
 			}
 		} else {
 			throw new BoxRuntimeException( "Invalid row data type: " + rowData.getClass().getSimpleName() );
+		}
+		for ( int i = 0; i < columns.size(); i++ ) {
+			rowValues[ i ] = Query.transformValue( context, query.getColumn( columns.get( i ) ).getType(), rowValues[ i ] );
 		}
 	}
 

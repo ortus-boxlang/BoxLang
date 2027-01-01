@@ -1,0 +1,9 @@
+class {
+	function f() {
+		x = [
+			1,
+			// KEEP13
+			2
+		]
+	}
+}

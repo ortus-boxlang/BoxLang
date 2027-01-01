@@ -1,0 +1,6 @@
+class {
+	function f() {
+		return foo() // KEEP317
+		
+	}
+}

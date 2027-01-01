@@ -359,4 +359,39 @@ public class BoxCacheProviderTest {
 		assertThat( boxCache.getCachedObjectMetadata( "testKey" ).get( "hits" ) ).isEqualTo( 0L );
 	}
 
+	@Test
+	@DisplayName( "The stats report the live number of entries" )
+	void testStatsObjectCount() {
+		assertThat( boxCache.getStats().objectCount() ).isEqualTo( 0 );
+
+		boxCache.set( "one", 1 );
+		boxCache.set( "two", 2 );
+
+		assertThat( boxCache.getStats().objectCount() ).isEqualTo( 2 );
+		assertThat( boxCache.getStats().toStruct().get( Key.of( "objectCount" ) ) ).isEqualTo( 2 );
+
+		boxCache.clear( "one" );
+
+		assertThat( boxCache.getStats().objectCount() ).isEqualTo( 1 );
+	}
+
+	@Test
+	@DisplayName( "The stats count an expired entry until it is removed, without counting a hit or a miss" )
+	void testStatsExpiredCount() throws InterruptedException {
+		boxCache.set( "fresh", "v" );
+		boxCache.set( "stale", "v", 1 );
+		assertThat( boxCache.getStats().expiredCount() ).isEqualTo( 0 );
+
+		Thread.sleep( 1300 );
+
+		assertThat( boxCache.getStats().expiredCount() ).isEqualTo( 1 );
+		assertThat( boxCache.getStats().objectCount() ).isEqualTo( 2 );
+		assertThat( boxCache.getStats().hits() ).isEqualTo( 0L );
+		assertThat( boxCache.getStats().misses() ).isEqualTo( 0L );
+
+		boxCache.reap();
+
+		assertThat( boxCache.getStats().expiredCount() ).isEqualTo( 0 );
+		assertThat( boxCache.getStats().objectCount() ).isEqualTo( 1 );
+	}
 }

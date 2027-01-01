@@ -30,6 +30,11 @@ public class BoxBinaryOperation extends BoxExpression {
 	private BoxExpression		left;
 	private BoxExpression		right;
 	private BoxBinaryOperator	operator;
+	/**
+	 * The operator as written in the source (`and`, `AND`, `&&`, `eq`, `NOT`, ...), or null when the node was not parsed
+	 * from source. Only the formatter reads it, to keep the written style.
+	 */
+	private String				operatorText;
 
 	/**
 	 * Creates the AST node
@@ -75,6 +80,23 @@ public class BoxBinaryOperation extends BoxExpression {
 		if ( this.right != null ) {
 			this.right.setParent( this );
 		}
+	}
+
+	/**
+	 * @return the operator as written in the source, or null when not known
+	 */
+	public String getOperatorText() {
+		return this.operatorText;
+	}
+
+	/**
+	 * @param operatorText the operator as written in the source
+	 *
+	 * @return this node
+	 */
+	public BoxBinaryOperation setOperatorText( String operatorText ) {
+		this.operatorText = operatorText;
+		return this;
 	}
 
 	public void setOperator( BoxBinaryOperator operator ) {

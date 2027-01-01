@@ -1,0 +1,7 @@
+class {
+	function f() {
+		foo( a,
+			b // KEEP315
+		)
+	}
+}

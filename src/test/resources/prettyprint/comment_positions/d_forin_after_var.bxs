@@ -1,0 +1,3 @@
+for ( var /* KEEP432 */ k in data ) {
+	x = k
+}

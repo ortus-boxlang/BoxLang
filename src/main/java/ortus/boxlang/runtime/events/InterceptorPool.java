@@ -687,20 +687,20 @@ public class InterceptorPool {
 	/**
 	 * Announce an event with the provided {@link IStruct} of data and context
 	 *
-	 * @param state        The state key to announce
-	 * @param dataProducer A supplier that produces the data to announce
-	 * @param context      The context to pass to the interceptors
+	 * @param state   The state key to announce
+	 * @param data    The data to announce
+	 * @param context The context to pass to the interceptors
 	 */
 	public void announce( Key state, IStruct data, IBoxContext context ) {
 		announce( state, () -> data, context );
 	}
 
 	/**
-	 * Announce an event with the provided {@link IStruct} of data and context
+	 * Announce an event with data produced by the supplier and the provided context
 	 *
-	 * @param state   The state key to announce
-	 * @param data    The data to announce
-	 * @param context The context to pass to the interceptors
+	 * @param state        The state key to announce
+	 * @param dataProducer A supplier that produces the data to announce
+	 * @param context      The context to pass to the interceptors
 	 */
 	public void announce( Key state, Supplier<IStruct> dataProducer, IBoxContext context ) {
 		var interceptorState = getState( state );

@@ -60,7 +60,7 @@ public class Cache extends BIF {
 	 *
 	 * @argument.cacheName The name of the cache to retrieve. Defaults to the "default" cache.
 	 *
-	 * @throws BoxValidationException If the cache does not exist.
+	 * @throws ortus.boxlang.runtime.types.exceptions.BoxValidationException If the cache does not exist.
 	 *
 	 * @return The cache provider instance that was requested by name.
 	 */

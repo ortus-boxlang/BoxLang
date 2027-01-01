@@ -1,0 +1,3 @@
+// Test fixture: included through a mapping, it reaches Baz by its short name (relative lookup)
+shortBaz		= new Baz();
+shortBump	= Baz::bump();

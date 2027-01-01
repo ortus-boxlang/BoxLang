@@ -42,8 +42,6 @@ public class CurrencyFormat extends NumberFormat {
 	 *                code, for example `USD`) or `none` (no symbol). Any other value throws an exception.
 	 *
 	 * @argument.locale Optional. The locale (a common name or ISO code) used to format the number. Defaults to the locale of the current context.
-	 *
-	 * @return The formatted currency string.
 	 */
 	public CurrencyFormat() {
 		super();

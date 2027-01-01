@@ -1,0 +1,9 @@
+class {
+	function f() {
+		try {
+			foo()
+		} catch ( any e ) {
+			// KEEP233
+		}
+	}
+}

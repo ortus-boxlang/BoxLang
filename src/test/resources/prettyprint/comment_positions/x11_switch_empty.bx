@@ -1,0 +1,7 @@
+class {
+	function f() {
+		switch ( x ) {
+			// KEEP223
+		}
+	}
+}

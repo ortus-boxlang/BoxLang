@@ -223,6 +223,9 @@ public class ASMBoxpiler extends Boxpiler {
 													}
 												};
 
+		// Generated methods can exceed ASM's default frame-computation budgets.
+		classWriter.setComputeLimits( Integer.MAX_VALUE, Long.MAX_VALUE );
+
 		try {
 			if ( DEBUG ) {
 				classNode.accept( new CheckClassAdapter( new TraceClassVisitor( classWriter, new PrintWriter( System.out ) ) ) );
@@ -247,14 +250,20 @@ public class ASMBoxpiler extends Boxpiler {
 			    e.getMethodName(), e.getCodeSize() ) );
 		} catch ( Exception e ) {
 			StringWriter out = new StringWriter();
-			classNode.accept( new CheckClassAdapter( new TraceClassVisitor( classWriter, new PrintWriter( out ) ) ) );
-
 			try {
-				e.printStackTrace( new PrintWriter( out ) );
-				logger.error( out.toString() );
-			} catch ( Exception ex ) {
-				logger.error( "Unable to output ASM error info: " + ex.getMessage() );
+				classNode.accept( new TraceClassVisitor( null, new PrintWriter( out ) ) );
+			} catch ( Exception traceException ) {
+				if ( traceException != e ) {
+					e.addSuppressed( traceException );
+				}
 			}
+			logger.error(
+			    "Unable to generate bytecode for [{}] (source: [{}]). ASM trace:\n{}",
+			    fqn,
+			    classInfo.resolvedFilePath() == null ? "<inline>" : classInfo.resolvedFilePath().absolutePath(),
+			    out.toString(),
+			    e
+			);
 			throw e;
 		}
 	}

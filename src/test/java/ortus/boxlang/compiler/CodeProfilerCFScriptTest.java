@@ -2639,17 +2639,19 @@ class CodeProfilerCFScriptTest {
 		// ---- ProfilerStaticOnlyCF.cfc : static ran, instance + members RED ----
 		String	staticKey	= keyFor( "src/test/resources/profiler/ProfilerStaticOnlyCF.cfc" );
 		var		staticBlue	= service.trackedBlueprints().get( staticKey );
-		assertThat( staticBlue.spans().stream().filter( Blueprint.SpanDef::executable ).count() ).isEqualTo( 18 );
+		assertThat( staticBlue.spans().stream().filter( Blueprint.SpanDef::executable ).count() ).isEqualTo( 22 );
 		assertThat( service.spanAt( staticKey, 7, 2 ).stats().count() ).isEqualTo( 1 );  // complexSeed
 		assertThat( service.spanAt( staticKey, 8, 2 ).stats().count() ).isEqualTo( 1 );  // staticInitRan
 		assertThat( service.spanAt( staticKey, 11, 1 ).stats().count() ).isEqualTo( 0 ); // instanceInit (no instance)
 		assertThat( service.spanAt( staticKey, 13, 1 ).stats().count() ).isEqualTo( 0 ); // doubleIt shell (no instance)
 		assertThat( service.spanAt( staticKey, 18, 2 ).stats().count() ).isEqualTo( 0 ); // member sleep
+		assertThat( service.spanAt( staticKey, 23, 2 ).stats().count() ).isEqualTo( 0 ); // uncalled static myStatic body
 		assertThat( service.spanAt( staticKey, 4, 35 ).stats().count() ).isEqualTo( 0 ); // threshold default RED
 		assertThat( service.lineAt( staticKey, 8 ).covered() ).isTrue();
 		assertThat( service.lineAt( staticKey, 8 ).count() ).isEqualTo( 1 );
 		assertThat( service.lineAt( staticKey, 11 ).covered() ).isFalse();
 		assertThat( service.lineAt( staticKey, 18 ).covered() ).isFalse();
+		assertThat( service.lineAt( staticKey, 23 ).covered() ).isFalse();
 
 		// ---- ProfilerGhostCF.cfc : compiled but NEVER run -> ALL spans RED ----
 		String	ghostKey	= keyFor( "src/test/resources/profiler/ProfilerGhostCF.cfc" );

@@ -308,7 +308,6 @@ public class HttpResponseHelper {
 	 * @param headers           The parsed response headers struct
 	 * @param httpVersionString The HTTP version string (e.g., "HTTP/1.1" or "HTTP/2")
 	 * @param statusCode        The HTTP status code
-	 * @param statusText        The HTTP status text/reason phrase
 	 */
 	public static void populateResponseMetadata(
 	    IStruct httpResult,

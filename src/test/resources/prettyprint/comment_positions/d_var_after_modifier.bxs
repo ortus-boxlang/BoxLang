@@ -1,0 +1,1 @@
+var /* KEEP126 */ gt = find( ">", arguments.text, pos )

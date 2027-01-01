@@ -1,0 +1,8 @@
+class {
+	function f() {
+		do {
+			foo()
+			// KEEP213
+		} while ( x )
+	}
+}

@@ -1,0 +1,2 @@
+/** KEEP119 */
+var gt = find( ">", arguments.text, pos )

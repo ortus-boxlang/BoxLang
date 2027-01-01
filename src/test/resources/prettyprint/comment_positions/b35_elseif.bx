@@ -1,0 +1,9 @@
+class {
+	function f() {
+		if ( a ) {
+			foo()
+		} else if ( b ) { // KEEP42
+			bar()
+		}
+	}
+}

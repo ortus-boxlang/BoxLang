@@ -23,12 +23,11 @@ import java.net.PasswordAuthentication;
 import java.net.ProxySelector;
 import java.net.http.HttpClient;
 import java.security.KeyStore;
-import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 
+import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
-import javax.net.ssl.SSLContext;
 
 import ortus.boxlang.runtime.BoxRuntime;
 import ortus.boxlang.runtime.async.executors.BoxExecutor;
@@ -38,6 +37,7 @@ import ortus.boxlang.runtime.dynamic.Attempt;
 import ortus.boxlang.runtime.logging.BoxLangLogger;
 import ortus.boxlang.runtime.net.BoxHttpClient;
 import ortus.boxlang.runtime.net.soap.BoxSoapClient;
+import ortus.boxlang.runtime.net.ssl.TrustStoreManager;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.types.Array;
 import ortus.boxlang.runtime.types.IStruct;
@@ -98,6 +98,11 @@ public class HttpService extends BaseService {
 	private BoxExecutor			httpExecutor;
 
 	/**
+	 * Owns the trust stores BoxLang reads beyond the JVM default, and the trust managers derived from them
+	 */
+	private TrustStoreManager	trustStoreManager;
+
+	/**
 	 * --------------------------------------------------------------------------
 	 * Constructors
 	 * --------------------------------------------------------------------------
@@ -123,8 +128,9 @@ public class HttpService extends BaseService {
 	 */
 	@Override
 	public void onConfigurationLoad() {
-		this.logger			= runtime.getLoggingService().HTTP_LOGGER;
-		this.httpExecutor	= runtime.getAsyncService().newVirtualExecutor( "httpClients" );
+		this.logger				= runtime.getLoggingService().HTTP_LOGGER;
+		this.httpExecutor		= runtime.getAsyncService().newVirtualExecutor( "httpClients" );
+		this.trustStoreManager	= new TrustStoreManager( runtime );
 	}
 
 	@Override
@@ -137,6 +143,8 @@ public class HttpService extends BaseService {
 			this.httpExecutor.shutdownAndAwaitTermination( SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS );
 		}
 		this.httpClientCache.clearAll();
+		// Shuts the certificate resolver down without waiting, so a stuck lookup cannot delay shutdown.
+		this.trustStoreManager.shutdown();
 		this.logger.info( "+ Http Service shutdown complete" );
 	}
 
@@ -185,6 +193,15 @@ public class HttpService extends BaseService {
 	 */
 	public BoxLangLogger getLogger() {
 		return this.logger;
+	}
+
+	/**
+	 * Get the manager for the trust stores BoxLang adds to the lookup chain
+	 *
+	 * @return The TrustStoreManager instance
+	 */
+	public TrustStoreManager getTrustStoreManager() {
+		return this.trustStoreManager;
 	}
 
 	/**
@@ -408,9 +425,12 @@ public class HttpService extends BaseService {
 				}
 			}
 
-			// Configure client certificate (SSL/TLS)
-			if ( clientCertPath != null ) {
-				try {
+			// Configure SSL/TLS: an optional client certificate for identity, and the BoxLang trust
+			// store for what is accepted from the server.
+			try {
+				KeyManager[] keyManagers = null;
+
+				if ( clientCertPath != null ) {
 					// Verify the certificate file exists before attempting to load
 					java.io.File certFile = new java.io.File( clientCertPath );
 					if ( !certFile.exists() ) {
@@ -430,22 +450,17 @@ public class HttpService extends BaseService {
 
 					KeyManagerFactory keyManagerFactory = KeyManagerFactory.getInstance( KeyManagerFactory.getDefaultAlgorithm() );
 					keyManagerFactory.init( keyStore, clientCertPass != null ? clientCertPass.toCharArray() : null );
-
-					SSLContext sslContext = SSLContext.getInstance( "TLS" );
-					sslContext.init( keyManagerFactory.getKeyManagers(), null, new SecureRandom() );
-
-					builder.sslContext( sslContext );
-				} catch ( BoxRuntimeException e ) {
-					// Re-throw BoxRuntimeException as-is (these are our validation errors)
-					this.logger.error( "Client certificate configuration error: {}", e.getMessage() );
-					throw e;
-				} catch ( Exception e ) {
-					this.logger.error( "Failed to configure client certificate: {}", clientCertPath, e );
-					throw new BoxRuntimeException(
-					    "Failed to configure client certificate: " + clientCertPath,
-					    e
-					);
+					keyManagers = keyManagerFactory.getKeyManagers();
 				}
+
+				builder.sslContext( this.trustStoreManager.createSSLContext( keyManagers ) );
+			} catch ( BoxRuntimeException e ) {
+				// Re-throw BoxRuntimeException as-is (these are our validation errors)
+				this.logger.error( "SSL/TLS configuration error: {}", e.getMessage() );
+				throw e;
+			} catch ( Exception e ) {
+				this.logger.error( "Failed to configure SSL/TLS", e );
+				throw new BoxRuntimeException( "Failed to configure SSL/TLS", e );
 			}
 
 			// Create our BoxHttpClient wrapper and cache it

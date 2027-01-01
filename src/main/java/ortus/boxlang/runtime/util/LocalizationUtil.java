@@ -34,9 +34,9 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.FormatStyle;
+import java.time.temporal.ChronoField;
 import java.time.temporal.TemporalAccessor;
 import java.time.temporal.TemporalQuery;
-import java.time.temporal.ChronoField;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -1419,6 +1419,22 @@ public final class LocalizationUtil {
 				"description", "European date-month-year (02-Apr-2024)"
 			) );
 
+			// Pattern for "02-Apr-2024 10:30 AM" - European format with dashes and time with AM/PM
+			add( Map.of(
+				"regexPattern",
+				"^\\d{2}-[A-Za-z]{3}-\\d{4}\\s+\\d{1,2}:\\d{2}\\s+[APap][Mm]$",
+				"datePattern", "dd-MMM-yyyy h:mm a",
+				"description", "European date with time and AM/PM (02-Apr-2024 10:30 AM)"
+			) );
+
+			// Pattern for "02-Apr-24 10:30 AM" - European format with two-digit year and time with AM/PM
+			add( Map.of(
+				"regexPattern",
+				"^\\d{2}-[A-Za-z]{3}-\\d{2}\\s+\\d{1,2}:\\d{2}\\s+[APap][Mm]$",
+				"datePattern", "dd-MMM-yy hh:mm a",
+				"description", "European date with two-digit year and time with AM/PM (02-Apr-24 10:30 AM)"
+			) );
+
 			// Pattern for medium format with narrow no-break space "Nov 20, 2025 10:40:09 AM"
 			add( Map.of(
 				"regexPattern",
@@ -2212,7 +2228,7 @@ public final class LocalizationUtil {
 	 * Gets a cached DateTimeFormatter for the specified pattern using the default locale.
 	 * Uses memory-sensitive caching with SoftReference to allow garbage collection under memory pressure.
 	 * 
-	 * Supports flexible delimiter syntax: patterns like "yyyy<-/.>MM<-/.>dd" will match dates with
+	 * Supports flexible delimiter syntax: patterns like {@code yyyy<-/.>MM<-/.>dd} will match dates with
 	 * dash, slash, or dot separators.
 	 *
 	 * @param pattern the date/time pattern string
@@ -2235,7 +2251,7 @@ public final class LocalizationUtil {
 	 * Gets a cached DateTimeFormatter for the specified pattern and locale.
 	 * Uses memory-sensitive caching with SoftReference to allow garbage collection under memory pressure.
 	 * 
-	 * Supports flexible delimiter syntax: patterns like "yyyy<-/.>MM<-/.>dd" will match dates with
+	 * Supports flexible delimiter syntax: patterns like {@code yyyy<-/.>MM<-/.>dd} will match dates with
 	 * dash, slash, or dot separators.
 	 *
 	 * @param pattern the date/time pattern string

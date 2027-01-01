@@ -1,0 +1,4 @@
+class {
+	static // KEEP299
+		function g() { return 1 }
+}

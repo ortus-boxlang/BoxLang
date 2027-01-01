@@ -1,0 +1,133 @@
+// Devices, simulated: a lab analyzer that speaks a line protocol with ACK and NAK (the shape of ASTM and HL7 links),
+// and an instrument with a framed binary protocol that has a checksum.
+// The device side is a server with handlers. The host side uses the blocking calls and handlers too.
+function expect( actual, expected, label ) {
+	if ( actual != expected ) { throw( "#label# failed: expected [#expected#], got [#actual#]" ); }
+}
+
+function hex2( n ) {
+	var h = lcase( formatBaseN( n, 16 ) );
+	return repeatString( "0", 2 - len( h ) ) & h;
+}
+// the checksum of a payload given as hex: the sum of its bytes, modulo 256
+function checksum( payloadHex ) {
+	var sum = 0;
+	for ( var i = 1; i <= len( payloadHex ); i += 2 ) {
+		sum += inputBaseN( mid( payloadHex, i, 2 ), 16 );
+	}
+	return sum % 256;
+}
+// STX, length, payload, ETX, checksum
+function frame( payloadHex ) {
+	return "02" & hex2( len( payloadHex ) / 2 ) & payloadHex & "03" & hex2( checksum( payloadHex ) );
+}
+
+// ---- 1. a lab analyzer: records are acknowledged, a damaged record is refused, and the device reports on its own ----
+analyzer = socketNew( "tcp" ).bind( "127.0.0.1", 0 ).listen( ( host ) => {
+	var session = { records: 0 };
+	host.onLine( ( line, socket ) => {
+		var fields = line.listToArray( "|" );
+		switch ( fields[ 1 ] ) {
+			case "ENQ":
+				socket.writeLine( "ACK" );
+				break;
+			case "R":
+				// R|test|value|check: the check is the sum of the digits of the value
+				var digits = reReplace( fields[ 3 ], "[^0-9]", "", "all" );
+				var sum = 0;
+				for ( var i = 1; i <= len( digits ); i++ ) { sum += int( mid( digits, i, 1 ) ); }
+				if ( sum == fields[ 4 ] ) {
+					session.records++;
+					socket.writeLine( "ACK" );
+				} else {
+					socket.writeLine( "NAK" );
+				}
+				break;
+			case "L":
+				socket.writeLine( "ACK" );
+				// the device speaks on its own after the session ends
+				socket.writeLine( "ALARM|reagent low|" & session.records );
+				break;
+			default:
+				socket.writeLine( "NAK" );
+		}
+	} );
+} );
+
+// the host collects everything the device says
+inbox = { lines: [] };
+alarm = futureNew();
+device = socketNew( "tcp" ).connect( "127.0.0.1", analyzer.address().port );
+device.onLine( ( line ) => {
+	inbox.lines.append( line );
+	if ( line.startsWith( "ALARM" ) ) { alarm.complete( line ); }
+} );
+
+function waitFor( count ) {
+	for ( var tries = 1; tries <= 100 && inbox.lines.len() < count; tries++ ) { sleep( 50 ); }
+	return inbox.lines.len() >= count;
+}
+
+device.writeLine( "ENQ" );
+expect( waitFor( 1 ), true, "the device answered ENQ" );
+expect( inbox.lines[ 1 ], "ACK", "ENQ is acknowledged" );
+device.writeLine( "R|glucose|5.4|9" );
+expect( waitFor( 2 ), true, "the device answered the record" );
+expect( inbox.lines[ 2 ], "ACK", "a good record is acknowledged" );
+device.writeLine( "R|glucose|5.4|8" );
+expect( waitFor( 3 ), true, "the device answered the damaged record" );
+expect( inbox.lines[ 3 ], "NAK", "a damaged record is refused" );
+device.writeLine( "R|glucose|5.4|9" );
+expect( waitFor( 4 ), true, "the device answered the repeated record" );
+expect( inbox.lines[ 4 ], "ACK", "the repeated record is acknowledged" );
+device.writeLine( "L" );
+expect( alarm.get( 5000 ), "ALARM|reagent low|2", "the device reported on its own, after two good records" );
+expect( inbox.lines[ 5 ], "ACK", "the end of the session is acknowledged before the alarm" );
+device.close();
+analyzer.close();
+
+// ---- 2. a framed binary instrument: STX, length, payload, ETX, checksum; answers 06 (ACK) or 15 (NAK) ----
+instrument = socketNew( "tcp" ).bind( "127.0.0.1", 0 ).listen( ( host ) => {
+	var buffer = { hex: "" };
+	host.onData( ( bytes, socket ) => {
+		buffer.hex = buffer.hex & binaryEncode( bytes, "hex" );
+		// a frame is complete when its length says so; frames may arrive in pieces or together
+		while ( len( buffer.hex ) >= 4 ) {
+			var size = inputBaseN( mid( buffer.hex, 3, 2 ), 16 );
+			var total = 8 + size * 2;
+			if ( len( buffer.hex ) < total ) { break; }
+			var payload = mid( buffer.hex, 5, size * 2 );
+			var etx = mid( buffer.hex, 5 + size * 2, 2 );
+			var check = mid( buffer.hex, 7 + size * 2, 2 );
+			buffer.hex = mid( buffer.hex, total + 1, len( buffer.hex ) );
+			var good = left( frame( payload ), 2 ) == "02" && etx == "03" && check == hex2( checksum( payload ) );
+			socket.write( binaryDecode( good ? "06" : "15", "hex" ) );
+		}
+	} );
+} );
+host = socketNew( "tcp", { timeout: 5000 } ).connect( "127.0.0.1", instrument.address().port );
+function answer() {
+	return binaryEncode( host.read( 1 ), "hex" );
+}
+
+host.write( binaryDecode( frame( "414243" ), "hex" ) );
+expect( answer(), "06", "a good frame is acknowledged" );
+
+damaged = frame( "414243" );
+damaged = left( damaged, len( damaged ) - 2 ) & "00";
+host.write( binaryDecode( damaged, "hex" ) );
+expect( answer(), "15", "a frame with a wrong checksum is refused" );
+
+// one frame in two pieces
+piece = frame( "0102030405" );
+host.write( binaryDecode( left( piece, 6 ), "hex" ) );
+sleep( 100 );
+host.write( binaryDecode( mid( piece, 7, len( piece ) ), "hex" ) );
+expect( answer(), "06", "a frame that arrives in two pieces is acknowledged once" );
+
+// two frames in one write
+host.write( binaryDecode( frame( "aa" ) & frame( "bbcc" ), "hex" ) );
+expect( answer() & answer(), "0606", "two frames in one write are both acknowledged" );
+
+host.close();
+instrument.close();

@@ -1,0 +1,6 @@
+class {
+	function f() {
+		x = a + // KEEP275
+			b
+	}
+}

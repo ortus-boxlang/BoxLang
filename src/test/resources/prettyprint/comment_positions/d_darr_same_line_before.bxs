@@ -1,0 +1,1 @@
+/* KEEP351 */ var [ a, b ] = foo()

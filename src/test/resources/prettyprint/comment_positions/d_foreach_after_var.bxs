@@ -1,0 +1,3 @@
+for ( var /* KEEP443 */ gt in data ) {
+	x = gt
+}

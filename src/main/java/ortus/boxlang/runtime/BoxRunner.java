@@ -721,8 +721,7 @@ public class BoxRunner {
 					printScheduleReport( runtime );
 					return 0;
 				}
-				runScheduler( options.cliArgs().getFirst(), runtime );
-				break;
+				return runScheduler( options.cliArgs().getFirst(), runtime );
 			default :
 				throw new BoxRuntimeException( "Unknown action command: " + options.actionCommand() );
 		}
@@ -743,26 +742,45 @@ public class BoxRunner {
 	}
 
 	/**
+	 * Stops the scheduler when the process is asked to exit (Ctrl+C or SIGTERM). The shutdown is graceful, so tasks that are
+	 * running get {@code scheduler.shutdownGraceSeconds} to finish before they are interrupted. A forced shutdown skipped
+	 * that wait and cut every running task off at once.
+	 *
+	 * @param scheduler The scheduler to stop
+	 */
+	static void stopSchedulerForExit( IScheduler scheduler ) {
+		scheduler.shutdown();
+	}
+
+	/**
 	 * Run the passed in scheduler path. Block, show a message and wait for the
 	 * user to ctrl+c to exit.
 	 *
 	 * @param schedulerPath The path to the scheduler to run
 	 * @param runtime       The BoxRuntime object
+	 *
+	 * @return 0 when the scheduler ran and was stopped, 1 when it could not be started
 	 */
-	private static void runScheduler( String schedulerPath, BoxRuntime runtime ) {
-		// Check if the scheduler path is valid
+	static int runScheduler( String schedulerPath, BoxRuntime runtime ) {
+		// Check if the scheduler path is valid. These are usage mistakes: say so in one line, with no stack trace
 		if ( !Strings.CI.endsWithAny( schedulerPath, ".bx" ) ) {
-			throw new BoxRuntimeException( "Scheduler must be a .bx file, found: " + schedulerPath );
+			System.err.println( "Scheduler must be a .bx file, found: " + schedulerPath );
+			return 1;
 		}
 
 		// Prep the execution
-		Path				targetSchedulerPath	= Paths.get( schedulerPath ).normalize().toAbsolutePath();
+		Path targetSchedulerPath = Paths.get( schedulerPath ).normalize().toAbsolutePath();
+		if ( !Files.isRegularFile( targetSchedulerPath ) ) {
+			System.err.println( "Scheduler file not found: " + targetSchedulerPath );
+			return 1;
+		}
 		IBoxContext			runtimeContext		= runtime.getRuntimeContext();
 		RequestBoxContext	scriptingContext	= new ScriptingRequestBoxContext( runtimeContext, false );
 		RequestBoxContext.setCurrent( scriptingContext );
 		scriptingContext.loadApplicationDescriptor( targetSchedulerPath.toUri() );
 		BaseApplicationListener	listener			= scriptingContext.getApplicationListener();
 		Throwable				errorToHandle		= null;
+		boolean					failed				= false;
 		SchedulerService		schedulerService	= runtime.getSchedulerService();
 
 		// FIRE!
@@ -801,8 +819,7 @@ public class BoxRunner {
 				Runtime.getRuntime().addShutdownHook( new Thread( () -> {
 					System.out.println( "- Shutting down scheduler..." );
 					try {
-						// Force shut it down
-						boxScheduler.shutdown( true );
+						stopSchedulerForExit( boxScheduler );
 					} catch ( Exception e ) {
 						e.printStackTrace();
 					} finally {
@@ -844,6 +861,7 @@ public class BoxRunner {
 			scriptingContext.flushBuffer( false );
 
 			if ( errorToHandle != null ) {
+				failed = true;
 				// Log it
 				runtime.getLoggingService().getExceptionLogger().error( errorToHandle.getMessage(), errorToHandle );
 
@@ -860,6 +878,8 @@ public class BoxRunner {
 			scriptingContext.flushBuffer( false );
 			RequestBoxContext.removeCurrent();
 		}
+		// A failure the application listener handled is still a failure: do not report success to the shell
+		return failed ? 1 : 0;
 	}
 
 	/**

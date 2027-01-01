@@ -1,0 +1,4 @@
+class {
+	property name="a" // KEEP211
+		type="string";
+}

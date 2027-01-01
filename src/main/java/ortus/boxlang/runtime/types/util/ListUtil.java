@@ -793,7 +793,7 @@ public class ListUtil {
 	 * @return The boolean value as to whether the test is met
 	 *
 	 * @deprecated Since 1.5.0 Use
-	 *             {@link #some(Array, Function, IBoxContext, Boolean, Integer, Boolean)}
+	 *             {@link #some(Array, Function, IBoxContext, Boolean, Integer, boolean)}
 	 *             instead.
 	 */
 	@Deprecated
@@ -980,7 +980,7 @@ public class ListUtil {
 	 * @param parallel        Whether to process the filter in parallel
 	 * @param maxThreads      Optional max threads for parallel execution
 	 *
-	 * @deprecated Since 1.5.0 Use {@link #filter(Array, Function, IBoxContext, Boolean, Integer, Boolean)} instead.
+	 * @deprecated Since 1.5.0 Use {@link #filter(Array, Function, IBoxContext, Boolean, Integer, boolean)} instead.
 	 *
 	 * @return A filtered array
 	 */
@@ -1183,7 +1183,7 @@ public class ListUtil {
 	 * @return The boolean value as to whether the test is met
 	 *
 	 * @deprecated Since 1.5.0 Use
-	 *             {@link #map(Array, Function, IBoxContext, Boolean, Integer, Boolean)}
+	 *             {@link #map(Array, Function, IBoxContext, Boolean, Integer, boolean)}
 	 *             instead.
 	 */
 	@Deprecated

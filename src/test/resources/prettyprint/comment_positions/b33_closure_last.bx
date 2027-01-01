@@ -1,0 +1,8 @@
+class {
+	function f() {
+		items.each( function( i ) {
+			foo( i )
+			// KEEP40
+		} )
+	}
+}

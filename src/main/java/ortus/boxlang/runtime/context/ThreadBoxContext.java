@@ -61,9 +61,7 @@ public class ThreadBoxContext extends BaseBoxContext implements IJDBCCapableCont
 	 * Creates a new execution context with a bounded function instance and parent
 	 * context
 	 *
-	 * @param parent        The parent context
-	 * @param threadManager The thread manager
-	 * @param threadName    The name of the thread
+	 * @param parent The parent context
 	 */
 	public ThreadBoxContext( IBoxContext parent ) {
 		super( parent );

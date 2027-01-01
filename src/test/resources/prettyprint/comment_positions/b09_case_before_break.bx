@@ -1,0 +1,10 @@
+class {
+	function f() {
+		switch ( x ) {
+			case 1:
+				foo()
+				// KEEP9
+				break
+		}
+	}
+}

@@ -21,6 +21,7 @@ package ortus.boxlang.runtime.bifs.global.io;
 
 import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assert.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.BufferedInputStream;
 import java.io.IOException;
@@ -40,6 +41,7 @@ import ortus.boxlang.runtime.context.ScriptingRequestBoxContext;
 import ortus.boxlang.runtime.scopes.IScope;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.scopes.VariablesScope;
+import ortus.boxlang.runtime.types.exceptions.BoxValidationException;
 import ortus.boxlang.runtime.util.FileSystemUtil;
 
 public class FileReadTest {
@@ -335,6 +337,166 @@ public class FileReadTest {
 		    """,
 		    context );
 		assertThat( variables.get( result ) ).isEqualTo( "" );
+	}
+
+	@DisplayName( "It reads a counted number of bytes from a readBinary file object" )
+	@Test
+	public void testBinaryFileReadWithFileObjectCounted() throws IOException {
+		String	binaryFile	= tmpDirectory + "/binary-counted.bin";
+		byte[]	contents	= new byte[ 4096 ];
+		for ( int i = 0; i < contents.length; i++ ) {
+			contents[ i ] = ( byte ) ( i % 256 );
+		}
+		Files.write( Path.of( binaryFile ), contents );
+
+		variables.put( Key.of( "testFile" ), Path.of( binaryFile ).toAbsolutePath().toString() );
+		instance.executeSource(
+		    """
+		    fileObj = fileOpen( testFile, "readBinary" );
+		    result = fileRead( fileObj, 8 );
+		    fileClose( fileObj );
+		    """,
+		    context );
+		Object result = variables.get( Key.of( "result" ) );
+		assertThat( result ).isInstanceOf( byte[].class );
+		assertThat( ( byte[] ) result ).isEqualTo( new byte[] { 0, 1, 2, 3, 4, 5, 6, 7 } );
+	}
+
+	@DisplayName( "It returns only the remaining bytes for a counted read near EOF of a readBinary file object" )
+	@Test
+	public void testBinaryFileReadWithFileObjectNearEOF() throws IOException {
+		// The original report was a JPEG completeness check: seek to the last two bytes and read the trailing marker
+		String	binaryFile	= tmpDirectory + "/binary-trailing.bin";
+		byte[]	contents	= new byte[ 64 ];
+		for ( int i = 0; i < contents.length; i++ ) {
+			contents[ i ] = ( byte ) ( i % 256 );
+		}
+		Files.write( Path.of( binaryFile ), contents );
+
+		variables.put( Key.of( "testFile" ), Path.of( binaryFile ).toAbsolutePath().toString() );
+		instance.executeSource(
+		    """
+		    fileObj = fileOpen( testFile, "readBinary" );
+		    fileSeek( fileObj, 62 );
+		    result = fileReadBinary( fileObj, 2 );
+		    oversized = fileRead( fileObj, 500 );
+		    fileClose( fileObj );
+		    """,
+		    context );
+		assertThat( ( byte[] ) variables.get( Key.of( "result" ) ) ).isEqualTo( new byte[] { 62, 63 } );
+		assertThat( ( byte[] ) variables.get( Key.of( "oversized" ) ) ).isEmpty();
+	}
+
+	@DisplayName( "It returns an empty byte array for a counted read of a readBinary file object at EOF" )
+	@Test
+	public void testBinaryFileReadWithFileObjectAtEOF() throws IOException {
+		String binaryFile = tmpDirectory + "/binary-eof.bin";
+		Files.write( Path.of( binaryFile ), new byte[] { 1, 2, 3 } );
+
+		variables.put( Key.of( "testFile" ), Path.of( binaryFile ).toAbsolutePath().toString() );
+		instance.executeSource(
+		    """
+		    fileObj = fileOpen( testFile, "readBinary" );
+		    discard = fileRead( fileObj );
+		    result = fileRead( fileObj, 4 );
+		    fileClose( fileObj );
+		    """,
+		    context );
+		Object result = variables.get( Key.of( "result" ) );
+		assertThat( result ).isInstanceOf( byte[].class );
+		assertThat( ( byte[] ) result ).isEmpty();
+	}
+
+	@DisplayName( "It returns only the remaining characters for a counted text read at EOF of a file object" )
+	@Test
+	public void testTextFileReadWithFileObjectNearEOF() {
+		String streamFile = tmpDirectory + "/stream-short-read.txt";
+		variables.put( Key.of( "testFile" ), Path.of( streamFile ).toAbsolutePath().toString() );
+		instance.executeSource(
+		    """
+		    fileWrite( testFile, "abcdefgh" );
+		    fileObj = fileOpen( testFile, "read" );
+		    fileSeek( fileObj, 6 );
+		    result = fileRead( fileObj, 50 );
+		    fileClose( fileObj );
+		    """,
+		    context );
+		assertThat( variables.getAsString( Key.of( "result" ) ) ).isEqualTo( "gh" );
+	}
+
+	@DisplayName( "It throws a validation exception when a file object is read with a zero buffer size" )
+	@Test
+	public void testThrowsExceptionForZeroBufferSizeWithFileObject() throws IOException {
+		String binaryFile = tmpDirectory + "/binary-zero-buffer.bin";
+		Files.write( Path.of( binaryFile ), new byte[] { 1, 2, 3 } );
+		variables.put( Key.of( "testFile" ), Path.of( binaryFile ).toAbsolutePath().toString() );
+
+		assertThrows( BoxValidationException.class, () -> {
+			instance.executeSource(
+			    """
+			    fileObj = fileOpen( testFile, "readBinary" );
+			    try {
+			    	result = fileRead( fileObj, 0 );
+			    } finally {
+			    	fileClose( fileObj );
+			    }
+			    """,
+			    context );
+		} );
+	}
+
+	@DisplayName( "It throws a validation exception when a file object is read with a negative buffer size" )
+	@Test
+	public void testThrowsExceptionForNegativeBufferSizeWithFileObject() throws IOException {
+		String binaryFile = tmpDirectory + "/binary-negative-buffer.bin";
+		Files.write( Path.of( binaryFile ), new byte[] { 1, 2, 3 } );
+		variables.put( Key.of( "testFile" ), Path.of( binaryFile ).toAbsolutePath().toString() );
+
+		assertThrows( BoxValidationException.class, () -> {
+			instance.executeSource(
+			    """
+			    fileObj = fileOpen( testFile, "readBinary" );
+			    try {
+			    	result = fileRead( fileObj, -4 );
+			    } finally {
+			    	fileClose( fileObj );
+			    }
+			    """,
+			    context );
+		} );
+	}
+
+	@DisplayName( "It throws a validation exception when a file object is read with a negative named buffersize" )
+	@Test
+	public void testThrowsExceptionForNegativeNamedBufferSizeWithFileObject() throws IOException {
+		String textFile = tmpDirectory + "/named-negative-buffer.txt";
+		Files.write( Path.of( textFile ), "abcdef".getBytes( "UTF-8" ) );
+		variables.put( Key.of( "testFile" ), Path.of( textFile ).toAbsolutePath().toString() );
+
+		assertThrows( BoxValidationException.class, () -> {
+			instance.executeSource(
+			    """
+			    fileObj = fileOpen( testFile, "read" );
+			    try {
+			    	result = fileRead( filepath=fileObj, buffersize=-4 );
+			    } finally {
+			    	fileClose( fileObj );
+			    }
+			    """,
+			    context );
+		} );
+	}
+
+	@DisplayName( "It does not constrain the buffer size argument for path-based reads" )
+	@Test
+	public void testPathBasedReadIgnoresBufferSizeValidation() {
+		variables.put( Key.of( "testFile" ), Path.of( testTextFile ).toAbsolutePath().toString() );
+		instance.executeSource(
+		    """
+		    result = fileRead( variables.testFile, 0 );
+		    """,
+		    context );
+		assertThat( variables.getAsString( Key.of( "result" ) ) ).isEqualTo( "file read test!" );
 	}
 
 }

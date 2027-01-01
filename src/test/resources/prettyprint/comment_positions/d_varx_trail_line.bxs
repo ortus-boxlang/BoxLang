@@ -1,0 +1,1 @@
+var items = foo( 1 ) // KEEP170

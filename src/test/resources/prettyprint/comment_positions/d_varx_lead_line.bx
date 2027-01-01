@@ -1,0 +1,6 @@
+class {
+	function f() {
+		// KEEP149
+		var items = foo( 1 )
+	}
+}

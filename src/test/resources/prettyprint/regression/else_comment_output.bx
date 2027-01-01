@@ -1,0 +1,27 @@
+class {
+
+	function run( a ){
+		if ( a ) {
+			x = 1;
+		}
+		// Normal params
+		else {
+			x = 2;
+		}
+		if ( a ) {
+			x = 1;
+		}
+		/* inline */ else {
+			x = 2;
+		}
+		if ( a ) {
+			x = 1;
+		}
+		// before else if
+		else if ( !a ) {
+			x = 3;
+		}
+		return x;
+	}
+
+}

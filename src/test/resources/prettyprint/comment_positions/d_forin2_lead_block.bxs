@@ -1,0 +1,4 @@
+/* KEEP434 */
+for ( k in data ) {
+	x = k
+}

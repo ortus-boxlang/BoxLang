@@ -1,0 +1,5 @@
+class {
+	function f() {
+		final limit /* KEEP207 */ = 10
+	}
+}

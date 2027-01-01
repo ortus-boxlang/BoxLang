@@ -184,7 +184,7 @@ public class HTTPTest {
 			String			requestId		= startMessage.substring( "Starting HTTP REQUEST ".length(), startMessage.indexOf( " {" ) );
 			assertThat( startMessage ).isEqualTo( "Starting HTTP REQUEST " + requestId + " {URL='" + requestUrl + "', method='GET'}" );
 			assertThat( messages.stream().anyMatch(
-			    message -> message.matches( "HTTP REQUEST " + requestId + " completed  \\{Status Code=200 ,Time taken=\\d+ms}" )
+			    message -> message.matches( "HTTP REQUEST " + requestId + " completed \\{Status Code=200, Time taken=\\d+ms}" )
 			) ).isTrue();
 			assertThat( logAppender.list.stream()
 			    .filter( event -> event.getFormattedMessage().contains( "HTTP REQUEST " + requestId ) )

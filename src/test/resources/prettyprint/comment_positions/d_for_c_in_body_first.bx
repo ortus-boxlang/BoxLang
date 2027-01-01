@@ -1,0 +1,8 @@
+class {
+	function f() {
+		for ( var i = 0; i < 3; i++ ) {
+					// KEEP401
+					x = i
+		}
+	}
+}

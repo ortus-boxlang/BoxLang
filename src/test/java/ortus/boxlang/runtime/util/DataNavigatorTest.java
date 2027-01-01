@@ -20,8 +20,11 @@ package ortus.boxlang.runtime.util;
 import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assert.assertThrows;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -268,9 +271,20 @@ public class DataNavigatorTest {
 	void testGetOrThrow() {
 		Navigator nav = DataNavigator.of( "src/modules/test/box.json" );
 		assertThat( nav.getOrThrow( "boxlang", "settings" ) ).isNotNull();
-		assertThrows( BoxRuntimeException.class, () -> {
+		BoxRuntimeException e = assertThrows( BoxRuntimeException.class, () -> {
 			nav.getOrThrow( "bogus" );
 		} );
+		assertThat( e.getMessage() ).contains( "The key [bogus] does not exist" );
+		assertThat( e.getMessage() ).doesNotContain( "[Ljava" );
+	}
+
+	@DisplayName( "getOrThrow() with multiple varargs keys reports them dot-joined" )
+	@Test
+	void testGetOrThrowMultiKeyMessage() {
+		Navigator			nav	= DataNavigator.of( "src/modules/test/box.json" );
+		BoxRuntimeException	e	= assertThrows( BoxRuntimeException.class, () -> nav.getOrThrow( "boxlang", "settings", "bogus" ) );
+		assertThat( e.getMessage() ).contains( "The key [boxlang.settings.bogus] does not exist" );
+		assertThat( e.getMessage() ).doesNotContain( "[Ljava" );
 	}
 
 	@DisplayName( "Can getOrDefault() from path and return fallback when missing" )
@@ -474,7 +488,8 @@ public class DataNavigatorTest {
 	void testGetOrThrowWithPath() {
 		Navigator nav = DataNavigator.of( "src/modules/test/box.json" );
 		assertThat( nav.getOrThrow( "boxlang.settings.hello" ) ).isEqualTo( "luis" );
-		assertThrows( BoxRuntimeException.class, () -> nav.getOrThrow( "bogus.missing" ) );
+		BoxRuntimeException e = assertThrows( BoxRuntimeException.class, () -> nav.getOrThrow( "bogus.missing" ) );
+		assertThat( e.getMessage() ).contains( "bogus.missing" );
 	}
 
 	// -------------------------------------------------------------------------
@@ -822,6 +837,201 @@ public class DataNavigatorTest {
 		assertThat( variables.get( Key.of( "arrayResult" ) ) ).isEqualTo( "deep_value" );
 		assertThat( variables.get( Key.of( "modernHas" ) ) ).isEqualTo( true );
 		assertThat( variables.get( Key.of( "arrayHas" ) ) ).isEqualTo( true );
+	}
+
+	// -------------------------------------------------------------------------
+	// Filter operators, from() scoping, multi-key walks, ifPresent and file input
+	// -------------------------------------------------------------------------
+
+	/**
+	 * Builds the items used by the filter tests: three structs with a name, an active flag and a priority.
+	 *
+	 * @return A navigator over {@code { items: [ ... ] }}
+	 */
+	private Navigator filterItems() {
+		return DataNavigator.of(
+		    Map.of(
+		        "items", List.of(
+		            Map.of( "name", "alpha", "active", true, "priority", 3, "tag", "a&&b" ),
+		            Map.of( "name", "beta", "active", false, "priority", 1 ),
+		            Map.of( "name", "gamma", "active", true, "priority", 2 )
+		        )
+		    )
+		);
+	}
+
+	/**
+	 * Verifies that {@code !=} is the opposite of {@code ==} for numbers: the filter literal is a Double and the data holds
+	 * Integers, so a plain {@code Objects.equals} check used to make every element pass.
+	 */
+	@DisplayName( "query() filter != excludes numerically equal values" )
+	@Test
+	void testQueryFilterNotEqualsNumber() {
+		Array result = filterItems().query( "items[?(@.priority != 3)].name" );
+		assertThat( result ).containsExactly( "beta", "gamma" ).inOrder();
+	}
+
+	/**
+	 * Verifies {@code !=} on numbers parsed from JSON in BoxLang code, the case that used to match every element.
+	 */
+	@DisplayName( "BoxLang: query() filter != on JSON numbers" )
+	@Test
+	void testQueryFilterNotEqualsNumberBoxLang() {
+		// @formatter:off
+		instance.executeSource("""
+			nav = dataNavigate( '{"items":[{"n":"p","pr":3},{"n":"q","pr":1}]}' )
+			result = nav.query( "items[?(@.pr != 3)].n" )
+			""", context );
+		// @formatter:on
+
+		assertThat( variables.getAsArray( result ) ).containsExactly( "q" );
+	}
+
+	/**
+	 * Verifies that filter conditions combine with {@code &&} and {@code ||}, with {@code &&} binding tighter.
+	 */
+	@DisplayName( "query() filter supports && and ||" )
+	@Test
+	void testQueryFilterAndOr() {
+		Navigator nav = filterItems();
+		assertThat( nav.query( "items[?(@.active == true && @.priority > 2)].name" ) ).containsExactly( "alpha" );
+		assertThat( nav.query( "items[?(@.priority == 1 || @.priority == 2)].name" ) ).containsExactly( "beta", "gamma" ).inOrder();
+		// && binds tighter than ||: beta, or (active and priority 2)
+		assertThat( nav.query( "items[?(@.name == 'beta' || @.active == true && @.priority == 2)].name" ) )
+		    .containsExactly( "beta", "gamma" ).inOrder();
+		assertThat( nav.has( "items[?(@.active == false && @.priority > 1)]" ) ).isFalse();
+	}
+
+	/**
+	 * Verifies the negated existence check {@code !@.key}, which matches elements that do not have the key.
+	 */
+	@DisplayName( "query() filter supports !@.key" )
+	@Test
+	void testQueryFilterNotExists() {
+		Navigator nav = filterItems();
+		assertThat( nav.query( "items[?(!@.tag)].name" ) ).containsExactly( "beta", "gamma" ).inOrder();
+		assertThat( nav.query( "items[?(!@.tag && @.priority > 1)].name" ) ).containsExactly( "gamma" );
+	}
+
+	/**
+	 * Verifies that operators and separators inside quoted filter values are treated as text.
+	 */
+	@DisplayName( "query() filter ignores operators inside quoted values" )
+	@Test
+	void testQueryFilterQuotedOperators() {
+		Navigator nav = filterItems();
+		assertThat( nav.query( "items[?(@.tag == 'a&&b')].name" ) ).containsExactly( "alpha" );
+		// A missing key never passes a comparison, so only alpha (the one with a tag) is considered
+		assertThat( nav.query( "items[?(@.tag != \"x&&y\" && @.priority > 2)].name" ) ).containsExactly( "alpha" );
+		assertThat( nav.query( "items[?(@.name == 'x==y' || @.name == 'beta')].name" ) ).containsExactly( "beta" );
+	}
+
+	/**
+	 * Verifies that {@code from()} follows a path expression, and gives an empty navigator for a missing path.
+	 */
+	@DisplayName( "from() follows a path expression" )
+	@Test
+	void testFromPathExpression() {
+		Navigator nav = DataNavigator.of( "src/modules/test/box.json" );
+		assertThat( nav.from( "boxlang.settings" ).get( "hello" ) ).isEqualTo( "luis" );
+		assertThat( nav.from( "..settings" ).get( "hello" ) ).isEqualTo( "luis" );
+		assertThat( nav.from( "boxlang.bogus" ).isEmpty() ).isTrue();
+		assertThrows( BoxRuntimeException.class, () -> nav.from( "keywords[1]" ) );
+	}
+
+	/**
+	 * Verifies that {@code from()} returns a new navigator scoped from the current segment, leaving the original unchanged,
+	 * so calls chain and a shared navigator keeps its scope.
+	 */
+	@DisplayName( "from() returns a new navigator relative to the current segment" )
+	@Test
+	void testFromReturnsNewRelativeNavigator() {
+		Navigator	nav			= DataNavigator.of( "src/modules/test/box.json" );
+		Navigator	settings	= nav.from( "boxlang" ).from( "settings" );
+		assertThat( settings.get( "hello" ) ).isEqualTo( "luis" );
+		assertThat( nav.getAsString( "name" ) ).isEqualTo( "BoxLang Test Module" );
+		assertThat( settings ).isNotSameInstanceAs( nav );
+		assertThat( nav.from( "boxlang" ).from( "bogus" ).isEmpty() ).isTrue();
+	}
+
+	/**
+	 * Verifies {@code from()} chaining and scope isolation from BoxLang code.
+	 */
+	@DisplayName( "BoxLang: from() chains and keeps the original navigator" )
+	@Test
+	void testFromChainingBoxLang() {
+		// @formatter:off
+		instance.executeSource("""
+			nav = dataNavigate( { app: { db: { host: "localhost" } }, name: "root" } )
+			host = nav.from( "app" ).from( "db" ).get( "host" )
+			pathHost = nav.from( "app.db" ).get( "host" )
+			name = nav.get( "name" )
+			""", context );
+		// @formatter:on
+
+		assertThat( variables.get( Key.of( "host" ) ) ).isEqualTo( "localhost" );
+		assertThat( variables.get( Key.of( "pathHost" ) ) ).isEqualTo( "localhost" );
+		assertThat( variables.get( Key.of( "name" ) ) ).isEqualTo( "root" );
+	}
+
+	/**
+	 * Verifies that a multi-key {@code get()} or {@code has()} stops when a key before the last one is not a struct,
+	 * instead of continuing to look up the remaining keys at the same level.
+	 */
+	@DisplayName( "get() and has() with several keys stop at a value that is not a struct" )
+	@Test
+	void testVarargsStopAtNonStruct() {
+		// @formatter:off
+		instance.executeSource("""
+			nav = dataNavigate( { c: "x", pr: "3" } )
+			got = nav.get( "c", "pr" )
+			hasIt = nav.has( "c", "pr" )
+			""", context );
+		// @formatter:on
+		assertThat( variables.get( Key.of( "got" ) ) ).isNull();
+		assertThat( variables.get( Key.of( "hasIt" ) ) ).isEqualTo( false );
+
+		Navigator nav = DataNavigator.of( Map.of( "c", "x", "pr", "3", "a", Map.of( "b", 1 ) ) );
+		// From Java, two Strings bind to get( key, defaultValue ), so pass the keys as an array
+		assertThat( nav.get( new String[] { "c", "pr" } ) ).isNull();
+		assertThat( nav.has( "c", "pr" ) ).isFalse();
+		assertThat( nav.get( new String[] { "a", "b" } ) ).isEqualTo( 1 );
+		assertThat( nav.has( "a", "b" ) ).isTrue();
+	}
+
+	/**
+	 * Verifies that {@code ifPresent()} and {@code ifPresentOrElse()} pass the value of the exact key they checked, not
+	 * the value of a path with the same spelling.
+	 */
+	@DisplayName( "ifPresent() passes the value of the exact key" )
+	@Test
+	void testIfPresentUsesExactKey() {
+		Navigator				nav		= DataNavigator.of( Struct.of( "a", Struct.of( "b", "path" ), "a.b", "literal" ) );
+		AtomicReference<Object>	seen	= new AtomicReference<>();
+		nav.ifPresent( "a.b", seen::set );
+		assertThat( seen.get() ).isEqualTo( "literal" );
+		nav.ifPresentOrElse( "a.b", value -> seen.set( value + "!" ), () -> seen.set( "else" ) );
+		assertThat( seen.get() ).isEqualTo( "literal!" );
+	}
+
+	/**
+	 * Verifies that a JSON file whose top level is not an object fails with a clear error, instead of a
+	 * {@code NullPointerException} on the first call.
+	 *
+	 * @throws Exception If the temporary file cannot be written
+	 */
+	@DisplayName( "A JSON file that is not an object fails with a clear error" )
+	@Test
+	void testFileWithNonObjectJson() throws Exception {
+		Path file = Files.createTempFile( "data-navigator", ".json" );
+		try {
+			Files.writeString( file, "[1,2]" );
+			BoxRuntimeException error = assertThrows( BoxRuntimeException.class, () -> DataNavigator.of( file ) );
+			assertThat( error.getMessage() ).contains( "must be a Map" );
+			assertThat( error.getMessage() ).contains( file.toString() );
+		} finally {
+			Files.deleteIfExists( file );
+		}
 	}
 
 }

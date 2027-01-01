@@ -1,0 +1,111 @@
+// socketNew( "tcp" ): a server, clients, line protocol, EOF, addresses and binary data.
+function expect( actual, expected, label ) {
+	if ( actual != expected ) { throw( "#label# failed: expected [#expected#], got [#actual#]" ); }
+}
+
+// echo server: one future per client, each answers "echo: <line>" until its client hangs up
+function serve( client ) {
+	return asyncRun( () => {
+		var line = client.readLine( 5000 );
+		while ( !isNull( line ) ) {
+			client.writeLine( "echo: " & line );
+			line = client.readLine( 5000 );
+		}
+		client.close();
+		return "served";
+	} );
+}
+function acceptClients( listener, count ) {
+	return asyncRun( () => {
+		var served = [];
+		for ( var i = 1; i <= count; i++ ) {
+			served.append( serve( listener.accept( 5000 ) ) );
+		}
+		return served;
+	} );
+}
+
+listener = socketNew( "tcp" ).bind( "127.0.0.1", 0 ).listen();
+port = listener.address().port;
+expect( listener.isListening(), true, "isListening" );
+expect( listener.isConnected(), false, "a listener is not connected" );
+expect( listener.type(), "tcp", "type" );
+expect( listener.address().host, "127.0.0.1", "listener host" );
+expect( port > 0, true, "an ephemeral port was chosen" );
+
+accepting = acceptClients( listener, 3 );
+
+// one client, several lines
+a = socketNew( "tcp" ).connect( "127.0.0.1", port );
+expect( a.isConnected(), true, "isConnected" );
+expect( a.remoteAddress().port, port, "remoteAddress port" );
+expect( a.writeLine( "one" ).readLine( 5000 ), "echo: one", "first line" );
+expect( a.writeLine( "two" ).readLine( 5000 ), "echo: two", "second line" );
+// several lines written at once come back one by one
+a.write( "x" & char( 10 ) & "y" & char( 10 ) );
+expect( a.readLine( 5000 ), "echo: x", "pipelined line 1" );
+expect( a.readLine( 5000 ), "echo: y", "pipelined line 2" );
+// a carriage return before the line feed is dropped
+a.write( "crlf" & char( 13 ) & char( 10 ) );
+expect( a.readLine( 5000 ), "echo: crlf", "CRLF" );
+// text keeps its characters
+a.writeLine( "héllo ✓" );
+expect( a.readLine( 5000 ), "echo: héllo ✓", "UTF-8" );
+a.close();
+expect( a.isOpen(), false, "closed" );
+
+// two more clients at the same time
+b = socketNew( "tcp" ).connect( "127.0.0.1", port );
+c = socketNew( "tcp" ).connect( "127.0.0.1", port );
+b.writeLine( "from b" );
+c.writeLine( "from c" );
+expect( c.readLine( 5000 ), "echo: from c", "client c" );
+expect( b.readLine( 5000 ), "echo: from b", "client b" );
+b.close();
+c.close();
+
+// the clients hung up, so each server side saw the end of the stream and finished
+for ( f in accepting.get( 5000 ) ) {
+	expect( f.get( 5000 ), "served", "a server side ended on EOF" );
+}
+
+// the end of the stream: readLine returns null, and a partial last line is still returned
+listener2 = socketNew( "tcp" ).bind( "127.0.0.1", 0 ).listen();
+port2 = listener2.address().port;
+reader = asyncRun( () => {
+	var peer = listener2.accept( 5000 );
+	var first = peer.readLine( 5000 );
+	var second = peer.readLine( 5000 );
+	var third = peer.readLine( 5000 );
+	peer.close();
+	return [ first, second, isNull( third ) ? "<null>" : third ];
+} );
+sender = socketNew( "tcp" ).connect( "127.0.0.1", port2 );
+sender.write( "complete" & char( 10 ) & "partial" );
+sender.close();
+result = reader.get( 5000 );
+expect( result[ 1 ], "complete", "line before the end" );
+expect( result[ 2 ], "partial", "a partial last line is returned" );
+expect( result[ 3 ], "<null>", "null at the end of the stream" );
+
+// binary data: read( maxBytes ) returns what has arrived, up to the limit
+listener3 = socketNew( "tcp" ).bind( "127.0.0.1", 0 ).listen();
+port3 = listener3.address().port;
+echoer = asyncRun( () => {
+	var peer = listener3.accept( 5000 );
+	var bytes = peer.read( 1024, 5000 );
+	peer.write( bytes );
+	peer.close();
+} );
+bin = socketNew( "tcp" ).connect( "127.0.0.1", port3 );
+bin.write( binaryDecode( "00ff10", "hex" ) );
+back = bin.read( 1024, 5000 );
+expect( binaryEncode( back, "hex" ), "00ff10", "binary round trip" );
+expect( isNull( bin.read( 1024, 5000 ) ), true, "read returns null at the end of the stream" );
+echoer.get( 5000 );
+bin.close();
+
+listener.close();
+listener2.close();
+listener3.close();
+expect( listener.isOpen(), false, "server closed" );

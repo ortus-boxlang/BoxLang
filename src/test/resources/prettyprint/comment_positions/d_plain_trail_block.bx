@@ -1,0 +1,5 @@
+class {
+	function f() {
+		items = foo( 1 ) /* KEEP359 */
+	}
+}

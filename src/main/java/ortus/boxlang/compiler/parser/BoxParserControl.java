@@ -193,10 +193,10 @@ public abstract class BoxParserControl extends Parser {
 	 *
 	 * <p>
 	 * Returns true when the next tokens are an IDENTIFIER whose text is "sb" or
-	 * "stringbuilder" (case-insensitive), followed by {@code \{}.
+	 * "stringbuilder" (case-insensitive), followed by an opening brace.
 	 *
 	 * 
-	<p>
+	 * <p>
 	 * Only used in the Box parser grammar — the CF grammar does not support this syntax.
 	 */
 	protected boolean isSBStringLiteral( TokenStream input ) {
@@ -216,12 +216,12 @@ public abstract class BoxParserControl extends Parser {
 	 *
 	 * <p>
 	 * Returns true when the next tokens are an IDENTIFIER whose text is "set"
-	 * (case-insensitive) followed by {@code {}, which means we should parse a
+	 * (case-insensitive) followed by an opening brace, which means we should parse a
 	 * Set literal here rather than treating "set" as a plain identifier.
 	 *
 	 * 
 	 * 
-	<p>
+	 * <p>
 	 * Keeping "set" a soft keyword (not a reserved word) preserves backward
 	 * compatibility — variables and functions named {@code set} continue to work.
 	 */

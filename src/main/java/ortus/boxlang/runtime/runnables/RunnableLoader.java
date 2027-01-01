@@ -210,7 +210,7 @@ public class RunnableLoader {
 	/**
 	 * Select the Boxpiler implementation to use when generating bytecode
 	 *
-	 * @param boxpiler The Boxpiler interface to use
+	 * @param name The name of the Boxpiler implementation to use
 	 */
 	public void selectBoxPiler( Key name ) {
 		this.boxpiler = getBoxpiler( name );

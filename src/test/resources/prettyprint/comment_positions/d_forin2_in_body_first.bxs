@@ -1,0 +1,4 @@
+for ( k in data ) {
+	// KEEP436
+	x = k
+}

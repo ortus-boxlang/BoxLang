@@ -17,15 +17,21 @@ package ortus.boxlang.compiler;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
 import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.Label;
+import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
@@ -79,6 +85,75 @@ public class ASMTest {
 	public void setupEach() {
 		context		= new ScriptingRequestBoxContext( instance.getRuntimeContext() );
 		variables	= context.getScopeNearby( VariablesScope.name );
+	}
+
+	@EnabledIf( "tools.CompilerUtils#isASMBoxpiler" )
+	@Test
+	public void testBytecodeTraceFailurePreservesOriginalException() throws Exception {
+		ASMBoxpiler			boxpiler		= ( ASMBoxpiler ) RunnableLoader.getInstance().getBoxpiler();
+		ClassInfo			classInfo		= ClassInfo.forScript( "", BoxSourceType.BOXSCRIPT, boxpiler );
+		RuntimeException	original		= new RuntimeException( "bytecode generation failed" );
+		RuntimeException	traceFailure	= new RuntimeException( "bytecode trace failed" );
+		ClassNode			classNode		= new ClassNode( Opcodes.ASM9 ) {
+
+												private boolean firstVisit = true;
+
+												@Override
+												public void accept( ClassVisitor visitor ) {
+													if ( this.firstVisit ) {
+														this.firstVisit = false;
+														throw original;
+													}
+													throw traceFailure;
+												}
+											};
+		Method				convert			= ASMBoxpiler.class.getDeclaredMethod( "convertClassNodeToBytes", String.class, ClassNode.class, ClassInfo.class );
+		convert.setAccessible( true );
+
+		InvocationTargetException thrown = assertThrows(
+		    InvocationTargetException.class,
+		    () -> convert.invoke( boxpiler, classInfo.fqn().toString(), classNode, classInfo )
+		);
+		assertSame( original, thrown.getCause() );
+		assertEquals( 1, original.getSuppressed().length );
+		assertSame( traceFailure, original.getSuppressed()[ 0 ] );
+	}
+
+	@EnabledIf( "tools.CompilerUtils#isASMBoxpiler" )
+	@Test
+	public void testLargeFrameComputation() throws Exception {
+		ASMBoxpiler	boxpiler	= ( ASMBoxpiler ) RunnableLoader.getInstance().getBoxpiler();
+		ClassInfo	classInfo	= ClassInfo.forScript( "", BoxSourceType.BOXSCRIPT, boxpiler );
+		ClassNode	classNode	= new ClassNode();
+		classNode.visit( Opcodes.V21, Opcodes.ACC_PUBLIC, "LargeFrameRegression", null, "java/lang/Object", null );
+		MethodVisitor method = classNode.visitMethod( Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "result", "()I", null, null );
+		method.visitCode();
+		method.visitInsn( Opcodes.ICONST_0 );
+		method.visitVarInsn( Opcodes.ISTORE, 99 );
+		method.visitInsn( Opcodes.ICONST_0 );
+		Label target = new Label();
+		method.visitJumpInsn( Opcodes.IFEQ, target );
+		for ( int i = 0; i < 47000; i++ ) {
+			method.visitInsn( Opcodes.NOP );
+		}
+		method.visitLabel( target );
+		method.visitInsn( Opcodes.ICONST_1 );
+		method.visitInsn( Opcodes.IRETURN );
+		method.visitMaxs( 0, 0 );
+		method.visitEnd();
+		classNode.visitEnd();
+
+		Method convert = ASMBoxpiler.class.getDeclaredMethod( "convertClassNodeToBytes", String.class, ClassNode.class, ClassInfo.class );
+		convert.setAccessible( true );
+		byte[] bytes = ( byte[] ) convert.invoke( boxpiler, "LargeFrameRegression", classNode, classInfo );
+		class GeneratedClassLoader extends ClassLoader {
+
+			Class<?> define() {
+				return defineClass( null, bytes, 0, bytes.length );
+			}
+		}
+		Class<?> generated = new GeneratedClassLoader().define();
+		assertEquals( 1, generated.getMethod( "result" ).invoke( null ) );
 	}
 
 	@Test

@@ -48,18 +48,13 @@ public class SchedulerGet extends BIF {
 	 *
 	 * @argument.name The name of the scheduler to get. Required and must not be empty.
 	 *
-	 * @throws IllegalArgumentException if no scheduler is registered with the given name.
+	 * @throws ortus.boxlang.runtime.types.exceptions.BoxRuntimeException if no scheduler is registered with the given name.
 	 *
 	 * @return The scheduler object registered under the given name.
 	 */
 	@Override
 	public Object _invoke( IBoxContext context, ArgumentsScope arguments ) {
-		Key schedulerName = Key.of( arguments.get( Key._name ) );
-		if ( this.schedulerService.hasScheduler( schedulerName ) ) {
-			return this.schedulerService.getScheduler( schedulerName );
-		}
-
-		throw new IllegalArgumentException( "Scheduler not found: " + schedulerName );
+		return this.schedulerService.getSchedulerOrFail( Key.of( arguments.get( Key._name ) ) );
 	}
 
 }

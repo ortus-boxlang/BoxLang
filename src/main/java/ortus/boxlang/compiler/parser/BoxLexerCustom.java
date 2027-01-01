@@ -454,8 +454,8 @@ public class BoxLexerCustom extends BoxLexer {
 					} else if ( ( nextTokenType == VAR || nextTokenType == FINAL || nextTokenType == STATIC ) && !lastTokenWas( DOT )
 					    && ( nextNonWhiteSpaceIsAnyChar() || nextNonWhiteSpaceCharIs( '\'' ) || nextNonWhiteSpaceCharIs( '"'
 					    ) || nextNonWhiteSpaceCharIs( '{' ) )
-					    && !nextNonWhiteSpaceCharsAre( operatorStartingChars )
-					    && ( lastToken != null && !operatorEndingTokens.contains( lastToken.getType() ) ) ) {
+					    && ( !nextNonWhiteSpaceCharsAre( operatorStartingChars ) || nextWordIsDeclaredName() )
+					    && ( lastToken == null || !operatorEndingTokens.contains( lastToken.getType() ) ) ) {
 						// var foo = "bar"
 						// final foo = "bar"
 						// static foo = "bar"
@@ -964,6 +964,33 @@ public class BoxLexerCustom extends BoxLexer {
 	}
 
 	/**
+	 * Is the next word a name being declared? In <code>var gt = 1</code> the word operator <code>gt</code> is the name of the variable, not a
+	 * comparison of a variable called <code>var</code>: a comparison needs a right operand, so the word can not be followed by a single
+	 * <code>=</code>. In a <code>for</code> header the word can also be followed by <code>in</code>.
+	 *
+	 * @return true if the next token is a word followed by an assignment or, in a for header, by <code>in</code>
+	 */
+	private boolean nextWordIsDeclaredName() {
+		int	pos			= skipWhiteSpace( 1 );
+		int	nextChar	= getInputStream().LA( pos );
+		if ( !Character.isLetter( nextChar ) ) {
+			return false;
+		}
+		while ( Character.isLetterOrDigit( nextChar ) || nextChar == '_' || nextChar == '$' ) {
+			nextChar = getInputStream().LA( ++pos );
+		}
+		pos			= skipWhiteSpace( pos );
+		nextChar	= getInputStream().LA( pos );
+		int following = getInputStream().LA( pos + 1 );
+		// for ( var gt in data )
+		if ( this.inForParen && Character.toUpperCase( nextChar ) == 'I' && Character.toUpperCase( following ) == 'N'
+		    && Character.isWhitespace( getInputStream().LA( pos + 2 ) ) ) {
+			return true;
+		}
+		return nextChar == '=' && following != '=' && following != '>';
+	}
+
+	/**
 	 * Check if the next non-whitespace characters in the input stream match any operator
 	 * sequence defined in the given character map (a trie structure).
 	 *
@@ -974,6 +1001,10 @@ public class BoxLexerCustom extends BoxLexer {
 	private boolean nextNonWhiteSpaceCharsAre( Map<Integer, Object> charMap ) {
 		int	pos			= skipWhiteSpace( 1 );
 		int	nextChar	= Character.toUpperCase( getInputStream().LA( pos++ ) );
+		// A comment is not an operator: "continue // note" must keep continue a keyword
+		if ( nextChar == '/' && ( getInputStream().LA( pos ) == '/' || getInputStream().LA( pos ) == '*' ) ) {
+			return false;
+		}
 
 		// Start matching from the first non-whitespace character
 		return matchOperator( getInputStream(), pos, charMap, nextChar, false );
@@ -1226,12 +1257,15 @@ public class BoxLexerCustom extends BoxLexer {
 	}
 
 	/**
-	 * Given a position in the input stream, skip over any whitespace characters
-	 * and return the position of the next non-whitespace character.
+	 * Given a position in the input stream, skip over any whitespace characters and comments
+	 * and return the position of the next significant character.
+	 * <p>
+	 * Comments are skipped so a keyword followed by a comment is still read as the keyword: in an {@code else}
+	 * followed by a line or block comment and then a block, the {@code /} starts the comment, not a division.
 	 *
 	 * @param pos the position in the input stream
 	 *
-	 * @return the position of the next non-whitespace character
+	 * @return the position of the next non-whitespace, non-comment character
 	 */
 	private int skipWhiteSpace( int pos ) {
 		int nextChar = getInputStream().LA( pos );
@@ -1240,6 +1274,28 @@ public class BoxLexerCustom extends BoxLexer {
 		while ( Character.isWhitespace( nextChar ) ) {
 			nextChar = getInputStream().LA( ++pos );
 		}
+
+		// skip single line comments
+		if ( nextChar == '/' && getInputStream().LA( pos + 1 ) == '/' ) {
+			pos++;
+			while ( nextChar != '\n' && nextChar != '\r' && nextChar != CharStream.EOF ) {
+				nextChar = getInputStream().LA( ++pos );
+			}
+			return skipWhiteSpace( pos );
+		}
+
+		// skip multi-line comments
+		if ( nextChar == '/' && getInputStream().LA( pos + 1 ) == '*' ) {
+			pos++;
+			nextChar = getInputStream().LA( ++pos );
+			while ( nextChar != CharStream.EOF ) {
+				nextChar = getInputStream().LA( ++pos );
+				if ( nextChar == '*' && getInputStream().LA( pos + 1 ) == '/' ) {
+					return skipWhiteSpace( pos + 2 );
+				}
+			}
+		}
+
 		return pos;
 	}
 

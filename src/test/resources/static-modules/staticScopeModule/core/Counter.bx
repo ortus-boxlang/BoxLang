@@ -1,0 +1,27 @@
+/**
+ * Test fixture: a counter held in the static scope, bumped through two different names.
+ */
+class {
+
+	static {
+		count = 0;
+	}
+
+	/** Adds one through the short name of the class. */
+	static function bumpByShortName() {
+		Counter::count++;
+		return Counter::count;
+	}
+
+	/** Adds one through the static scope. */
+	static function bumpByStatic() {
+		static.count++;
+		return static.count;
+	}
+
+	/** Creates an instance through the short name of the class, from inside the module. */
+	static function makeByShortName() {
+		return new Counter();
+	}
+
+}

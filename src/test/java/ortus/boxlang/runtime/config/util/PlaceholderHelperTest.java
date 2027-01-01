@@ -77,15 +77,77 @@ public class PlaceholderHelperTest {
 		assertThat( resolved ).isEqualTo( expected );
 	}
 
-	@DisplayName( "PlaceholderHelper.resolve() should not resolve unknown placeholders" )
+	@DisplayName( "PlaceholderHelper.resolve() replaces unknown placeholders with an empty string" )
 	@Test
 	public void testResolveWithUnknownPlaceholder() {
 		String	input		= "Unknown placeholder: ${unknown-placeholder}";
-		String	expected	= "Unknown placeholder: ${unknown-placeholder}";
+		String	expected	= "Unknown placeholder: ";
 
 		String	resolved	= PlaceholderHelper.resolve( input );
 
 		assertThat( resolved ).isEqualTo( expected );
+	}
+
+	@DisplayName( "PlaceholderHelper.resolvePreservingUnresolved() leaves unknown placeholders intact" )
+	@Test
+	public void testResolvePreservingUnresolved() {
+		String	input		= "Unknown placeholder: ${unknown-placeholder}";
+		String	expected	= "Unknown placeholder: ${unknown-placeholder}";
+
+		String	resolved	= PlaceholderHelper.resolvePreservingUnresolved( input, PlaceholderHelper.getPlaceholderMap() );
+
+		assertThat( resolved ).isEqualTo( expected );
+	}
+
+	@DisplayName( "PlaceholderHelper.resolve() replaces a missing placeholder and an empty default with an empty string" )
+	@Test
+	public void testResolveWithEmptyDefault() {
+		IStruct map = Struct.of( "present", "value" );
+
+		assertThat( PlaceholderHelper.resolve( "before${missing}after", map ) ).isEqualTo( "beforeafter" );
+		assertThat( PlaceholderHelper.resolve( "before${missing:}after", map ) ).isEqualTo( "beforeafter" );
+		assertThat( PlaceholderHelper.resolve( "before${present:}after", map ) ).isEqualTo( "beforevalueafter" );
+		assertThat( PlaceholderHelper.resolve( "before${missing:}after${missing}end", map ) ).isEqualTo( "beforeafterend" );
+	}
+
+	@DisplayName( "PlaceholderHelper.resolve() uses a default only when the placeholder has no value" )
+	@Test
+	public void testResolveWithDefaultValue() {
+		IStruct map = Struct.of( "present", "value", "blank", "" );
+
+		assertThat( PlaceholderHelper.resolve( "${missing:fallback}", map ) ).isEqualTo( "fallback" );
+		assertThat( PlaceholderHelper.resolve( "${present:fallback}", map ) ).isEqualTo( "value" );
+		// A default may itself contain colons
+		assertThat( PlaceholderHelper.resolve( "${missing:a:b}", map ) ).isEqualTo( "a:b" );
+		// An empty value wins over the default
+		assertThat( PlaceholderHelper.resolve( "${blank:fallback}", map ) ).isEqualTo( "" );
+	}
+
+	@DisplayName( "PlaceholderHelper.resolvePreservingUnresolved() leaves a missing placeholder and an empty default intact" )
+	@Test
+	public void testResolvePreservingUnresolvedMissing() {
+		IStruct map = Struct.of( "present", "value" );
+
+		assertThat( PlaceholderHelper.resolvePreservingUnresolved( "before${missing}after", map ) ).isEqualTo( "before${missing}after" );
+		assertThat( PlaceholderHelper.resolvePreservingUnresolved( "before${missing:}after", map ) ).isEqualTo( "before${missing:}after" );
+		// An explicit default is still honoured, and a present value still wins
+		assertThat( PlaceholderHelper.resolvePreservingUnresolved( "${missing:fallback}", map ) ).isEqualTo( "fallback" );
+		assertThat( PlaceholderHelper.resolvePreservingUnresolved( "${present:fallback}", map ) ).isEqualTo( "value" );
+	}
+
+	@DisplayName( "PlaceholderHelper.resolvePreservingUnresolved() decrypts each replacement value" )
+	@Test
+	public void testResolvePreservingUnresolvedWithDecryptor() {
+		// Mirrors ConfigSecretUtil.decryptIfEncrypted: transform the values it understands and
+		// hand everything else back untouched, which keeps unresolved placeholders intact.
+		IStruct	map			= Struct.of( "present", "value", "encrypted", "bxsecret:value" );
+
+		String	resolved	= PlaceholderHelper.resolvePreservingUnresolved(
+		    "${encrypted}/${present}/${missing}",
+		    map,
+		    value -> value.startsWith( "bxsecret:" ) ? value.substring( "bxsecret:".length() ) : value );
+
+		assertThat( resolved ).isEqualTo( "value/value/${missing}" );
 	}
 
 	@DisplayName( "PlaceholderHelper.resolve() should not resolve placeholders with invalid syntax" )
@@ -93,7 +155,7 @@ public class PlaceholderHelperTest {
 	public void testResolveWithMixedPlaceholders() {
 		String	input		= "User home directory: ${boxlang-home}, Unknown placeholder: ${unknown-placeholder}";
 		String	expected	= "User home directory: " + System.getProperty( "user.home" ) + File.separator + ".boxlang"
-		    + ", Unknown placeholder: ${unknown-placeholder}";
+		    + ", Unknown placeholder: ";
 
 		String	resolved	= PlaceholderHelper.resolve( input );
 		assertThat( resolved ).isEqualTo( expected );
@@ -114,7 +176,7 @@ public class PlaceholderHelperTest {
 	@Test
 	public void testResolveWithCustomMap() {
 		String				input		= "User home directory: ${test1}, Temp directory: ${test2} and ${test3}";
-		String				expected	= "User home directory: test, Temp directory: love and ${test3}";
+		String				expected	= "User home directory: test, Temp directory: love and ";
 		Map<String, String>	map			= Map.of( "test1", "test", "test2", "love" );
 
 		String				resolved	= PlaceholderHelper.resolve( input, map );
@@ -132,6 +194,31 @@ public class PlaceholderHelperTest {
 		String				resolved	= PlaceholderHelper.resolve( input, map );
 
 		assertThat( resolved ).isEqualTo( expected );
+	}
+
+	@DisplayName( "resolveAll() replaces missing values with an empty string in struct keys, arrays and nested structs" )
+	@Test
+	public void testResolveAllMissingValues() {
+		IStruct	input		= Struct.of(
+		    "missing", "before${missing}after",
+		    "emptyDefault", "${missing:}",
+		    "emptyDefaultWithValue", "${present:}",
+		    "default", "${missing:fallback}",
+		    "nested", Array.of( "${missing}", "${present}" ),
+		    "deep", Struct.of( "inner", "${missing}" ),
+		    "${keyMissing}", "value"
+		);
+		IStruct	map			= Struct.of( "present", "value" );
+
+		IStruct	resolved	= PlaceholderHelper.resolveAll( input, map, null );
+
+		assertThat( resolved.get( "missing" ) ).isEqualTo( "beforeafter" );
+		assertThat( resolved.get( "emptyDefault" ) ).isEqualTo( "" );
+		assertThat( resolved.get( "emptyDefaultWithValue" ) ).isEqualTo( "value" );
+		assertThat( resolved.get( "default" ) ).isEqualTo( "fallback" );
+		assertThat( ( Array ) resolved.get( "nested" ) ).containsExactly( "", "value" ).inOrder();
+		assertThat( ( ( IStruct ) resolved.get( "deep" ) ).get( "inner" ) ).isEqualTo( "" );
+		assertThat( resolved.get( "" ) ).isEqualTo( "value" );
 	}
 
 	@DisplayName( "Placeholder can replace more than one placeholder of the same name" )

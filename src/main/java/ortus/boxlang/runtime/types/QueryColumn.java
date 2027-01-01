@@ -26,7 +26,6 @@ import ortus.boxlang.runtime.dynamic.Referencer;
 import ortus.boxlang.runtime.dynamic.casters.CastAttempt;
 import ortus.boxlang.runtime.dynamic.casters.NumberCaster;
 import ortus.boxlang.runtime.interop.DynamicInteropService;
-import ortus.boxlang.runtime.jdbc.drivers.GenericJDBCDriver;
 import ortus.boxlang.runtime.scopes.IntKey;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
@@ -355,9 +354,32 @@ public class QueryColumn implements IReferenceable, Serializable {
 	 * @return This QueryColumn
 	 */
 	public QueryColumn setCell( int row, Object value ) {
+		return setCell( row, value, null );
+	}
+
+	/**
+	 * Set the value of a cell in this column, casting the value using the provided context.
+	 *
+	 * @param row     The row to set, 0-based index
+	 * @param value   The value to set
+	 * @param context The context to use for type casting, or null to skip casting
+	 *
+	 * @return This QueryColumn
+	 */
+	public QueryColumn setCell( int row, Object value, IBoxContext context ) {
+		setCellRaw( row, Query.transformValue( context, getType(), value ) );
+		return this;
+	}
+
+	/**
+	 * Set the raw cell value without any type conversion or normalization.
+	 *
+	 * @param row   The row to set, 0-based index
+	 * @param value The already-normalized value to set
+	 */
+	void setCellRaw( int row, Object value ) {
 		query.validateRow( row );
 		query.getData().get( row )[ index ] = value;
-		return this;
 	}
 
 	/**
@@ -516,10 +538,10 @@ public class QueryColumn implements IReferenceable, Serializable {
 		// Check if the key is numeric
 		int				index		= getIntFromKey( name, true );
 		QueryColumnType	columnType	= getType();
-		value = GenericJDBCDriver.transformValueStatic( columnType.sqlType, QueryColumnType.toSQLType( columnType, value, context, null ), null );
+		value = Query.transformValue( context, columnType, value );
 		// If assign a query column with a number like qry.col[1]='new value', then we ALWAYS get the value from that row
 		if ( index > 0 ) {
-			setCell( index - 1, value );
+			setCellRaw( index - 1, value );
 			return value;
 		}
 
