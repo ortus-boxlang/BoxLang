@@ -167,7 +167,7 @@ dependencies {
 
 	// Compile Only Dependencies
 	// Java Annotations Checks, this are for compile documentation only. It's not included in the final build
-	compileOnly 'org.checkerframework:checker-qual:3.54.0'
+	compileOnly 'org.checkerframework:checker-qual:4.5.0'
 	// Javassist is only used for its bytecode opcode constants (ACONST_NULL, GOTO, etc.)
 	// in a few asmboxpiler transformers. Previously supplied transitively by the symbol
 	// solver; declared explicitly as compileOnly so it stays out of the shipped JAR.
