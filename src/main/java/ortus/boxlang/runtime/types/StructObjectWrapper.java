@@ -490,7 +490,7 @@ public class StructObjectWrapper implements IStruct, Serializable {
 	 * @return The getter's value, or a {@link NullValue} when it returns null
 	 */
 	private Object invokeGetter( Member member, IBoxContext context ) {
-		IBoxContext	ctx			= contextOrDefault( context );
+		IBoxContext	ctx	= contextOrDefault( context );
 		Object		value;
 		if ( member.onClassObject() ) {
 			// A Class object member, such as getName(), is an instance method on the Class value itself
