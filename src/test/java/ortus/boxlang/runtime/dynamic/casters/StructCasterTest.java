@@ -26,10 +26,12 @@ import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import TestCases.interop.GetterSideEffects;
 import ortus.boxlang.runtime.scopes.ArgumentsScope;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.types.IStruct;
 import ortus.boxlang.runtime.types.Struct;
+import ortus.boxlang.runtime.types.StructObjectWrapper;
 
 public class StructCasterTest {
 
@@ -76,6 +78,32 @@ public class StructCasterTest {
 		assertThat( casted ).containsKey( Key.of( "age" ) );
 		assertThat( casted.getAsInteger( Key.of( "age" ) ) ).isEqualTo( 45 );
 
+	}
+
+	@DisplayName( "It casts a POJO to a struct view that reads only the requested key" )
+	@Test
+	void testItCastsAPojoToALiveView() {
+		GetterSideEffects	target	= new GetterSideEffects();
+		IStruct				casted	= StructCasterLoose.cast( target );
+
+		assertThat( casted ).isInstanceOf( StructObjectWrapper.class );
+		assertThat( casted.containsKey( Key.of( "name" ) ) ).isTrue();
+		assertThat( casted.containsKey( Key.of( "nope" ) ) ).isFalse();
+
+		// Reading one key must not run the other getters
+		assertThat( casted.get( Key.of( "name" ) ) ).isEqualTo( "luis" );
+		assertThat( target.nameCalls ).isEqualTo( 1 );
+		assertThat( target.otherCalls ).isEqualTo( 0 );
+		assertThat( target.valueCalls ).isEqualTo( 0 );
+	}
+
+	@DisplayName( "It keeps the same struct view behavior for a Throwable, which gathers eagerly" )
+	@Test
+	void testItStillGathersThrowables() {
+		IStruct casted = StructCasterLoose.cast( new RuntimeException( "boom" ) );
+
+		assertThat( casted ).isNotInstanceOf( StructObjectWrapper.class );
+		assertThat( casted.containsKey( Key.of( "message" ) ) ).isTrue();
 	}
 
 	public static class myObject {

@@ -145,6 +145,20 @@ public class StructKeyExistsTest {
 		    context );
 	}
 
+	@DisplayName( "It works on a Java object and only reads the requested key" )
+	@Test
+	public void testStructKeyExistsJavaObject() {
+		instance.executeSource(
+		    """
+		    	s = createObject( "java", "java.lang.System" )
+		    	hasOut = structKeyExists( s, "out" )
+		    	hasFoo = structKeyExists( s, "foo" )
+		    """,
+		    context );
+		assertThat( variables.getAsBoolean( Key.of( "hasOut" ) ) ).isTrue();
+		assertThat( variables.getAsBoolean( Key.of( "hasFoo" ) ) ).isFalse();
+	}
+
 	@Test
 	public void testStructKeyExistsClosure() {
 

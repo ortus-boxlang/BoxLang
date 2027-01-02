@@ -23,16 +23,75 @@ package TestCases.interop;
 public class GetterSideEffects {
 
 	/** Number of times {@link #getName()} has been called. */
-	public int	nameCalls		= 0;
+	public int		nameCalls		= 0;
 
 	/** Number of times {@link #getOther()} has been called. */
-	public int	otherCalls		= 0;
+	public int		otherCalls		= 0;
 
 	/** Number of times the no-argument {@link #getValue()} has been called. */
-	public int	valueCalls		= 0;
+	public int		valueCalls		= 0;
 
 	/** Number of times {@link #getNothing()} has been called. */
-	public int	nothingCalls	= 0;
+	public int		nothingCalls	= 0;
+
+	/** Number of times the {@link #getSetterValue()} / {@link #setSetterValue(String)} pair has been written. */
+	public int		setterCalls		= 0;
+
+	/** Public field that a getter of the same name also exposes; the field must win. */
+	public String	dualField		= "field";
+
+	/** Backing value for the getter and setter pair that has no public field. */
+	private String	setterValue		= "start";
+
+	/**
+	 * Returns a value that also exists as the public {@link #dualField} field.
+	 *
+	 * @return the getter value, which must not be the value read for the key
+	 */
+	public String getDualField() {
+		return "getter";
+	}
+
+	/**
+	 * Getter with no matching no-argument overload, so the key must not exist.
+	 *
+	 * @param size ignored size
+	 *
+	 * @return the size as text
+	 */
+	public String getSized( int size ) {
+		return String.valueOf( size );
+	}
+
+	/**
+	 * Getter that always fails, used to prove an explicit read surfaces the error while keyExists does not.
+	 *
+	 * @return never returns
+	 *
+	 * @throws IllegalStateException always
+	 */
+	public String getBoom() {
+		throw new IllegalStateException( "boom" );
+	}
+
+	/**
+	 * Returns the setter-backed value.
+	 *
+	 * @return the current value
+	 */
+	public String getSetterValue() {
+		return this.setterValue;
+	}
+
+	/**
+	 * Writes the setter-backed value and records the write.
+	 *
+	 * @param value the value to store
+	 */
+	public void setSetterValue( String value ) {
+		this.setterCalls++;
+		this.setterValue = value;
+	}
 
 	/**
 	 * Returns the fixture name and records the call.

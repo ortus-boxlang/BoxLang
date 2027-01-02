@@ -54,7 +54,6 @@ import ortus.boxlang.runtime.bifs.MemberDescriptor;
 import ortus.boxlang.runtime.context.ClassBoxContext;
 import ortus.boxlang.runtime.context.IBoxContext;
 import ortus.boxlang.runtime.context.RequestBoxContext;
-import ortus.boxlang.runtime.dynamic.Attempt;
 import ortus.boxlang.runtime.dynamic.IReferenceable;
 import ortus.boxlang.runtime.dynamic.casters.ArrayCaster;
 import ortus.boxlang.runtime.dynamic.casters.BooleanCaster;
@@ -63,6 +62,7 @@ import ortus.boxlang.runtime.dynamic.casters.DateTimeCaster;
 import ortus.boxlang.runtime.dynamic.casters.GenericCaster;
 import ortus.boxlang.runtime.dynamic.casters.KeyCaster;
 import ortus.boxlang.runtime.dynamic.casters.StringCaster;
+import ortus.boxlang.runtime.dynamic.casters.StructCasterLoose;
 import ortus.boxlang.runtime.dynamic.casters.TimeCaster;
 import ortus.boxlang.runtime.dynamic.javaproxy.InterfaceProxyService;
 import ortus.boxlang.runtime.events.BoxEvent;
@@ -84,6 +84,7 @@ import ortus.boxlang.runtime.types.IType;
 import ortus.boxlang.runtime.types.JavaMethod;
 import ortus.boxlang.runtime.types.Struct;
 import ortus.boxlang.runtime.types.StructMapWrapper;
+import ortus.boxlang.runtime.types.StructObjectWrapper;
 import ortus.boxlang.runtime.types.exceptions.AbstractClassException;
 import ortus.boxlang.runtime.types.exceptions.BoxCastException;
 import ortus.boxlang.runtime.types.exceptions.BoxLangException;
@@ -98,7 +99,6 @@ import ortus.boxlang.runtime.types.meta.BoxMeta;
 import ortus.boxlang.runtime.types.meta.GenericMeta;
 import ortus.boxlang.runtime.types.util.BooleanRef;
 import ortus.boxlang.runtime.types.util.ObjectRef;
-import ortus.boxlang.runtime.types.util.StructUtil;
 import ortus.boxlang.runtime.types.util.TypeUtil;
 
 /**
@@ -1003,8 +1003,22 @@ public class DynamicInteropService {
 	 * @param value          The value to set the field to
 	 */
 	public static void setField( Class<?> targetClass, Object targetInstance, String fieldName, Object value ) {
-		// Discover the field with no case sensitivity
-		Field			field	= findField( targetClass, fieldName );
+		// Discover the field with no case sensitivity, then delegate to the resolved-field overload
+		setField( targetClass, targetInstance, findField( targetClass, fieldName ), value );
+	}
+
+	/**
+	 * Set the value of a public or public static field that has already been resolved, skipping the field
+	 * discovery that {@link #setField(Class, Object, String, Object)} performs. Use this when the caller
+	 * already holds the {@link Field} and does not want to pay for looking it up again.
+	 *
+	 * @param targetClass    The class the field belongs to
+	 * @param targetInstance The instance you want to set the field on
+	 * @param field          The already resolved field to set
+	 * @param value          The value to set the field to
+	 */
+	public static void setField( Class<?> targetClass, Object targetInstance, Field field, Object value ) {
+		String			fieldName	= field.getName();
 		MethodHandle	fieldHandle;
 		try {
 			fieldHandle = METHOD_LOOKUP.unreflectSetter( field );
@@ -2253,9 +2267,12 @@ public class DynamicInteropService {
 		}
 
 		// For Java objects, we also allow accessing the getName() method as obj.name, etc
-		Attempt<Object> keyLookup = StructUtil.lookupObjectKey( targetInstance != null ? targetInstance : targetClass, name, context );
-		if ( keyLookup.isPresent() ) {
-			return Struct.unWrapNull( keyLookup.get() );
+		CastAttempt<IStruct> structAttempt = StructCasterLoose.attempt( targetInstance != null ? targetInstance : targetClass );
+		if ( structAttempt.wasSuccessful() ) {
+			IStruct struct = structAttempt.get();
+			if ( struct.containsKey( name ) ) {
+				return struct.get( name );
+			}
 		}
 
 		if ( safe ) {
@@ -2555,6 +2572,12 @@ public class DynamicInteropService {
 			// If it's a raw Map, then we use the original value as the key
 			( ( Map<Object, Object> ) targetInstance ).put( name.getOriginalValue(), value );
 			return value;
+		}
+
+		// Java objects write through their struct view, so a matching setter is used when there is no field
+		CastAttempt<IStruct> structAttempt = StructCasterLoose.attempt( targetInstance != null ? targetInstance : targetClass );
+		if ( structAttempt.wasSuccessful() && structAttempt.get() instanceof StructObjectWrapper structView && structView.containsKey( name ) ) {
+			return structView.assign( context, name, value );
 		}
 
 		try {

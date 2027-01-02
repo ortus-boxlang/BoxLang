@@ -25,6 +25,7 @@ import ortus.boxlang.runtime.interop.DynamicObject;
 import ortus.boxlang.runtime.types.IStruct;
 import ortus.boxlang.runtime.types.Query;
 import ortus.boxlang.runtime.types.Struct;
+import ortus.boxlang.runtime.types.StructObjectWrapper;
 import ortus.boxlang.runtime.types.exceptions.BoxCastException;
 import ortus.boxlang.runtime.types.util.StructUtil;
 import ortus.boxlang.runtime.types.util.TypeUtil;
@@ -96,9 +97,14 @@ public class StructCasterLoose implements IBoxCaster {
 			return query.isEmpty() ? new Struct() : query.getRowAsStruct( 0 );
 		}
 
-		// If it's a random Java class, then turn it into a struct!!
+		// If it's a random Java class, then present it as a struct without copying it!!
 		if ( canWeTurnThisClassIntoAGenericStruct( object ) ) {
-			return StructUtil.objectToStruct( object, BoxRuntime.getInstance().getRuntimeContext() );
+			// Throwables always gather into a real struct. ExceptionUtil builds the exception struct by
+			// writing tagContext, stackTrace, cause and type onto it, and a Java object has no such members
+			if ( object instanceof Throwable ) {
+				return StructUtil.objectToStruct( object, BoxRuntime.getInstance().getRuntimeContext() );
+			}
+			return new StructObjectWrapper( object, false );
 		}
 
 		if ( fail ) {
