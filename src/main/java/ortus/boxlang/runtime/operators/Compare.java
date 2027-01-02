@@ -243,8 +243,15 @@ public class Compare implements IOperator {
 		left	= DynamicObject.unWrap( left );
 		right	= DynamicObject.unWrap( right );
 
-		// Date comparison - when at least one operand is a known date class
-		if ( DateTimeCaster.isKnownDateClass( left ) || DateTimeCaster.isKnownDateClass( right ) ) {
+		// Two Integers compare as the numeric branch below would, without the casts
+		if ( left instanceof Integer leftInt && right instanceof Integer rightInt ) {
+			return Integer.compare( leftInt, rightInt );
+		}
+
+		// Date comparison - when at least one operand is a known date class.
+		// String and Number are never known date classes, so skip the class checks for the most common operands.
+		if ( ! ( isStringOrNumber( left ) && isStringOrNumber( right ) )
+		    && ( DateTimeCaster.isKnownDateClass( left ) || DateTimeCaster.isKnownDateClass( right ) ) ) {
 			CastAttempt<DateTime>	ref		= DateTimeCaster.attempt( left, context );
 			CastAttempt<DateTime>	target	= DateTimeCaster.attempt( right, context );
 
@@ -360,6 +367,17 @@ public class Compare implements IOperator {
 		}
 
 		return null;
+	}
+
+	/**
+	 * Tells whether a value is a String or a Number, two types that are never a known date class.
+	 *
+	 * @param value The value to check
+	 *
+	 * @return True if the value is a String or a Number
+	 */
+	private static boolean isStringOrNumber( Object value ) {
+		return value instanceof String || value instanceof Number;
 	}
 
 	/**

@@ -618,9 +618,11 @@ public class Array implements List<Object>, IType, IReferenceable, IListenable<A
 	}
 
 	/**
-	 * Verifies equality with the following rules:
-	 * - Same object
-	 * - Super class
+	 * Verifies equality with the rules of {@link List#equals(Object)}: the other object is a list of the same size whose elements
+	 * are equal, in order, by {@link java.util.Objects#equals(Object, Object)}.
+	 * <p>
+	 * Two arrays are compared on a snapshot of each, without the iterator and synchronized list calls of the general path, since
+	 * {@code ==} on arrays of structs is common in BoxLang code.
 	 *
 	 * @param obj The object to compare
 	 *
@@ -629,6 +631,27 @@ public class Array implements List<Object>, IType, IReferenceable, IListenable<A
 	@Override
 	@BoxMemberExpose
 	public boolean equals( Object obj ) {
+		if ( obj == this ) {
+			return true;
+		}
+		if ( obj instanceof Array other ) {
+			if ( this.wrapped.size() != other.size() ) {
+				return false;
+			}
+			// Sizes can change between the check and the snapshots, so the snapshot lengths are compared too
+			Object[]	mine	= this.wrapped.toArray();
+			Object[]	theirs	= other.toArray();
+			if ( mine.length != theirs.length ) {
+				return false;
+			}
+			for ( int i = 0; i < mine.length; i++ ) {
+				Object x = mine[ i ];
+				if ( x != theirs[ i ] && ( x == null || !x.equals( theirs[ i ] ) ) ) {
+					return false;
+				}
+			}
+			return true;
+		}
 		return wrapped.equals( obj );
 	}
 

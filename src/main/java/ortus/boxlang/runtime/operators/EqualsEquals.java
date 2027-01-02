@@ -18,6 +18,8 @@
 package ortus.boxlang.runtime.operators;
 
 import ortus.boxlang.runtime.context.IBoxContext;
+import ortus.boxlang.runtime.types.Array;
+import ortus.boxlang.runtime.types.Struct;
 
 /**
  * Performs {@code EQ or ==} comparison
@@ -33,6 +35,10 @@ public class EqualsEquals implements IOperator {
 	 * @return True if operands are equal
 	 */
 	public static Boolean invoke( IBoxContext context, Object left, Object right ) {
+		// Compare can not order two arrays or two structs and ends in equals() after failed casts, so go there directly
+		if ( isSameCollectionType( left, right ) ) {
+			return left.equals( right );
+		}
 		Integer comparison = Compare.attempt( context, left, right, false );
 
 		if ( comparison == null ) {
@@ -51,6 +57,10 @@ public class EqualsEquals implements IOperator {
 	 * @return True if operands are equal
 	 */
 	public static Boolean invoke( IBoxContext context, Object left, Object right, boolean caseSensitive ) {
+		// Compare can not order two arrays or two structs and ends in equals() after failed casts, so go there directly
+		if ( isSameCollectionType( left, right ) ) {
+			return left.equals( right );
+		}
 		Integer comparison = Compare.attempt( context, left, right, caseSensitive );
 
 		if ( comparison == null ) {
@@ -58,6 +68,19 @@ public class EqualsEquals implements IOperator {
 		}
 
 		return comparison == 0;
+	}
+
+	/**
+	 * Tells whether both operands are arrays or both are structs. {@link Compare} has no ordering for those and falls back to
+	 * {@link Object#equals(Object)}, after trying date, number, boolean and string casts that can not succeed.
+	 *
+	 * @param left  The left operand
+	 * @param right The right operand
+	 *
+	 * @return True if both are {@link Array} or both are {@link Struct}
+	 */
+	private static boolean isSameCollectionType( Object left, Object right ) {
+		return ( left instanceof Array && right instanceof Array ) || ( left instanceof Struct && right instanceof Struct );
 	}
 
 	/**
