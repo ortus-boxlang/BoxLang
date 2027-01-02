@@ -126,6 +126,8 @@ public class StructObjectWrapper implements IStruct, Serializable {
 	 * @param setterIsStatic True when the setter is static
 	 * @param valueType      The type of the value for error messages: the field type when there is a field,
 	 *                       otherwise the getter's return type or the setter's parameter type
+	 * @param onClassObject  True when the member belongs to the Class object itself rather than to the class
+	 *                       it represents, so it is read and written on the Class object
 	 */
 	private record Member(
 	    String name,
@@ -135,7 +137,8 @@ public class StructObjectWrapper implements IStruct, Serializable {
 	    boolean fieldIsStatic,
 	    boolean getterIsStatic,
 	    boolean setterIsStatic,
-	    Class<?> valueType ) {
+	    Class<?> valueType,
+	    boolean onClassObject ) {
 
 		/**
 		 * Whether this key can be read.
@@ -195,13 +198,19 @@ public class StructObjectWrapper implements IStruct, Serializable {
 	}
 
 	/**
-	 * Returns the getter and setter index, building it on first use.
+	 * Returns the getter and setter index, building it on first use. For a Class target the members of the
+	 * Class object itself are merged in behind the represented class's own members, so keys like
+	 * {{name}} and {{simpleName}} keep working on a Class value the way they always have.
 	 *
 	 * @return The getters and setters this object exposes, keyed by lowercase name
 	 */
 	private Map<String, Member> methodIndex() {
 		if ( this.methodIndex == null ) {
-			this.methodIndex = resolveMethods( targetClass(), this.targetIsClass, this.limited );
+			Map<String, Member> resolved = resolveMethods( targetClass(), this.targetIsClass, this.limited );
+			if ( this.targetIsClass ) {
+				resolveClassObjectMethods( this.limited ).forEach( resolved::putIfAbsent );
+			}
+			this.methodIndex = resolved;
 		}
 		return this.methodIndex;
 	}
@@ -268,7 +277,7 @@ public class StructObjectWrapper implements IStruct, Serializable {
 			String	key			= field.getName().toLowerCase();
 			Member	existing	= result.get( key );
 			if ( existing == null || ( !existing.fieldIsStatic() && isStatic ) ) {
-				result.put( key, new Member( field.getName(), field, null, null, isStatic, false, false, field.getType() ) );
+				result.put( key, new Member( field.getName(), field, null, null, isStatic, false, false, field.getType(), false ) );
 			}
 		}
 
@@ -313,16 +322,51 @@ public class StructObjectWrapper implements IStruct, Serializable {
 			Member	existing	= result.get( key );
 			if ( isGet ) {
 				if ( existing == null || ( !existing.getterIsStatic() && isStatic ) ) {
-					result.put( key, new Member( name, null, method, null, false, isStatic, false, method.getReturnType() ) );
+					result.put( key, new Member( name, null, method, null, false, isStatic, false, method.getReturnType(), false ) );
 				}
 			} else {
 				if ( existing == null ) {
-					result.put( key, new Member( name, null, null, method, false, false, isStatic, method.getParameterTypes()[ 0 ] ) );
+					result.put( key, new Member( name, null, null, method, false, false, isStatic, method.getParameterTypes()[ 0 ], false ) );
 				} else if ( existing.setter() == null || ( !existing.setterIsStatic() && isStatic ) ) {
 					result.put( key, new Member( existing.name(), existing.field(), existing.getter(), method, existing.fieldIsStatic(),
-					    existing.getterIsStatic(), isStatic, existing.valueType() ) );
+					    existing.getterIsStatic(), isStatic, existing.valueType(), false ) );
 				}
 			}
+		}
+
+		return result;
+	}
+
+	/**
+	 * Scans the members of the Class object itself, which is what a Class value exposes beyond the static
+	 * members of the class it represents: getName, getSimpleName, getPackage and so on. These are invoked on
+	 * the Class object, not on the represented class.
+	 *
+	 * @param limited True to hide getters declared on Object, Enum and Class, which hides all of them
+	 *
+	 * @return The Class object's getters, keyed by lowercase name and ordered by name
+	 */
+	private static Map<String, Member> resolveClassObjectMethods( boolean limited ) {
+		Map<String, Member> result = new TreeMap<>();
+
+		for ( Method method : DynamicInteropService.getMethodsAsStream( Class.class, true )
+		    .filter( Method.class::isInstance )
+		    .map( Method.class::cast )
+		    .toList() ) {
+			if ( !Modifier.isPublic( method.getModifiers() ) || Modifier.isStatic( method.getModifiers() ) || method.getName().length() < 4 ) {
+				continue;
+			}
+			String	name	= method.getName();
+			boolean	isGet	= name.startsWith( "get" ) && method.getParameterCount() == 0;
+			if ( !isGet ) {
+				continue;
+			}
+			if ( limited && ( method.getDeclaringClass() == Object.class || method.getDeclaringClass() == Enum.class
+			    || method.getDeclaringClass() == Class.class ) ) {
+				continue;
+			}
+			String key = name.substring( 3 ).toLowerCase();
+			result.putIfAbsent( key, new Member( name, null, method, null, false, false, false, method.getReturnType(), true ) );
 		}
 
 		return result;
@@ -427,6 +471,17 @@ public class StructObjectWrapper implements IStruct, Serializable {
 	}
 
 	/**
+	 * Returns a dynamic object over the wrapped target: over the represented class when the target is a
+	 * Class, otherwise over the instance. Wrapping the Class object itself would look for members on
+	 * java.lang.Class instead of on the class it represents, which breaks static getters and setters.
+	 *
+	 * @return The dynamic object to invoke members through
+	 */
+	private DynamicObject dynamicObject() {
+		return this.targetIsClass ? DynamicObject.of( ( Class<?> ) this.targetObject ) : DynamicObject.of( this.targetObject );
+	}
+
+	/**
 	 * Invokes the no-argument getter backing a key.
 	 *
 	 * @param member  The member to read
@@ -435,10 +490,16 @@ public class StructObjectWrapper implements IStruct, Serializable {
 	 * @return The getter's value, or a {@link NullValue} when it returns null
 	 */
 	private Object invokeGetter( Member member, IBoxContext context ) {
-		DynamicObject	dynObject	= DynamicObject.of( this.targetObject );
-		Object			value		= member.getterIsStatic()
-		    ? dynObject.invokeStatic( contextOrDefault( context ), member.getter().getName() )
-		    : dynObject.invoke( contextOrDefault( context ), member.getter().getName() );
+		IBoxContext	ctx			= contextOrDefault( context );
+		Object		value;
+		if ( member.onClassObject() ) {
+			// A Class object member, such as getName(), is an instance method on the Class value itself
+			value = DynamicObject.of( this.targetObject ).invoke( ctx, member.getter().getName() );
+		} else if ( member.getterIsStatic() ) {
+			value = dynamicObject().invokeStatic( ctx, member.getter().getName() );
+		} else {
+			value = dynamicObject().invoke( ctx, member.getter().getName() );
+		}
 		return value == null ? new NullValue() : value;
 	}
 
@@ -518,7 +579,7 @@ public class StructObjectWrapper implements IStruct, Serializable {
 			);
 		}
 
-		DynamicObject dynObject = DynamicObject.of( this.targetObject );
+		DynamicObject dynObject = member.onClassObject() ? DynamicObject.of( this.targetObject ) : dynamicObject();
 		try {
 			if ( member.setterIsStatic() ) {
 				dynObject.invokeStatic( ctx, member.setter().getName(), coercedValue );
